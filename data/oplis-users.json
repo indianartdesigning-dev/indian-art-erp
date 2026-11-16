@@ -1,0 +1,14 @@
+[
+  {
+    "id": "user-boss",
+    "name": "Boss / Admin",
+    "pin": "1990",
+    "role": "boss"
+  },
+  {
+    "id": "user-mvjaakg1",
+    "name": "atul",
+    "pin": "1234",
+    "role": "staff"
+  }
+]

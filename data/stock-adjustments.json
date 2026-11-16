@@ -1,0 +1,21 @@
+[
+  {
+    "id": 1,
+    "movementReference": "SYT2-STK-2026-27-0001",
+    "date": "2026-10-10",
+    "companyId": 4,
+    "productId": 1791623978300,
+    "productName": "test2",
+    "unit": "Nos",
+    "movementType": "Adjustment In",
+    "quantityIn": 300,
+    "quantityOut": 0,
+    "unitCost": 40,
+    "totalValue": 12000,
+    "sourceType": "manual",
+    "sourceId": null,
+    "location": "",
+    "remarks": "ok done",
+    "idempotencyKey": "e1a36008-239d-4f8c-a87b-5d341a04c75b"
+  }
+]

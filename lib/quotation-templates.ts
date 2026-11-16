@@ -1,0 +1,93 @@
+export const quotationTemplates = [
+  {
+    id: "classic",
+    name: "Classic Corporate",
+    description: "A familiar formal layout for client and tender submissions.",
+    accent: "#245b50",
+    accentText: "#ffffff",
+    layout: "classic",
+  },
+  {
+    id: "modern",
+    name: "Modern Professional",
+    description: "Structured typography with a crisp contemporary header.",
+    accent: "#155e75",
+    accentText: "#ffffff",
+    layout: "modern",
+  },
+  {
+    id: "premium-dark",
+    name: "Premium Dark",
+    description: "A confident dark masthead for premium proposals.",
+    accent: "#17212b",
+    accentText: "#f4d47c",
+    layout: "premium-dark",
+  },
+  {
+    id: "minimal",
+    name: "Clean Minimal",
+    description: "Quiet lines and generous whitespace for clear reading.",
+    accent: "#475569",
+    accentText: "#ffffff",
+    layout: "minimal",
+  },
+  {
+    id: "corporate",
+    name: "Indian Business",
+    description: "A balanced business format with a strong quote summary.",
+    accent: "#984321",
+    accentText: "#ffffff",
+    layout: "indian-business",
+  },
+  {
+    id: "bold-header",
+    name: "Bold Header",
+    description: "A high-contrast title bar that makes the quote easy to scan.",
+    accent: "#263b63",
+    accentText: "#ffffff",
+    layout: "bold-header",
+  },
+  {
+    id: "elegant-gold",
+    name: "Elegant Gold",
+    description: "Restrained gold accents for polished client proposals.",
+    accent: "#8b6a27",
+    accentText: "#fffaf0",
+    layout: "elegant-gold",
+  },
+  {
+    id: "simple-gst",
+    name: "Simple GST Quote",
+    description: "A straightforward tax-first layout with clearly separated GST.",
+    accent: "#17623f",
+    accentText: "#ffffff",
+    layout: "simple-gst",
+  },
+  {
+    id: "tally-classic",
+    name: "Tally Classic / Prime",
+    description: "A premium A4 invoice and quotation with clear GST detail and polished corporate styling.",
+    accent: "#1f2937",
+    accentText: "#ffffff",
+    layout: "tally-classic",
+  },
+  {
+    id: "custom-letterhead",
+    name: "Custom Letterhead Overlay",
+    description: "Use your own full-page A4 letterhead image with calibrated content margins.",
+    accent: "#245b50",
+    accentText: "#ffffff",
+    layout: "minimal",
+  },
+] as const;
+
+export type QuotationTemplateId = (typeof quotationTemplates)[number]["id"];
+export type QuotationTemplate = (typeof quotationTemplates)[number];
+
+export function isQuotationTemplateId(value: unknown): value is QuotationTemplateId {
+  return quotationTemplates.some((template) => template.id === value);
+}
+
+export function getQuotationTemplate(value: unknown): QuotationTemplate {
+  return quotationTemplates.find((template) => template.id === value) ?? quotationTemplates[0];
+}

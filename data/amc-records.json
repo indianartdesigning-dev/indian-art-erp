@@ -1,0 +1,61 @@
+[
+  {
+    "id": "AMC-2026-001",
+    "bank_name": "union Bank of India",
+    "branch_name": "ASHOKA GARDEN",
+    "screen_location": "Branch",
+    "contact_no": "7000048612",
+    "email": "",
+    "second_contact_no": "",
+    "sanction_date": "2024-10-05",
+    "sanction_gem_no": "",
+    "bank_section_no": "RO:BPLC:OPS:2594:2023",
+    "original_bill_no": "253",
+    "screen_amount_without_gst": 675000,
+    "original_invoice_amount": 983180,
+    "warranty_start_date": "2025-10-05",
+    "amc_tenure": "4 year AMC",
+    "amc_base_10_percent": 67500,
+    "amc_total_with_gst": 79650,
+    "year_2": {
+      "due_date": "2026-10-05",
+      "status": "Billed",
+      "manual_invoice_no": "1",
+      "billed_date": "",
+      "billed_amount_base": 67500,
+      "billed_amount_with_gst": 79650
+    },
+    "year_3": {
+      "due_date": "2027-10-05",
+      "status": "Upcoming",
+      "manual_invoice_no": "",
+      "billed_date": "",
+      "billed_amount_base": 0,
+      "billed_amount_with_gst": 0
+    },
+    "year_4": {
+      "due_date": "2028-10-05",
+      "status": "Upcoming",
+      "manual_invoice_no": "",
+      "billed_date": "",
+      "billed_amount_base": 0,
+      "billed_amount_with_gst": 0
+    },
+    "year_5": {
+      "due_date": "2029-10-05",
+      "status": "Upcoming",
+      "manual_invoice_no": "",
+      "billed_date": "",
+      "billed_amount_base": 0,
+      "billed_amount_with_gst": 0
+    },
+    "pixel_pitch_size": "",
+    "access_type": "Front Magnetic",
+    "controller_model_sn": "",
+    "receiving_card_model_sn": "",
+    "smps_power_supply_details": "",
+    "led_module_batch_no": "",
+    "on_site_spares_available": "",
+    "replacement_logs": []
+  }
+]

@@ -1,0 +1,154 @@
+type DocumentPreviewKind = "invoice" | "quotation";
+
+const printStyles = `
+  @page {
+    size: A4;
+    margin: 0;
+  }
+
+  html,
+  body {
+    width: 210mm !important;
+    height: 297mm !important;
+    max-height: 297mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box !important;
+  }
+
+  [data-document-print-root] {
+    width: 210mm !important;
+    max-width: 210mm !important;
+    height: 297mm !important;
+    max-height: 297mm !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background-repeat: no-repeat !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  [data-document-print-root] .overflow-x-auto,
+  [data-document-print-root] .overflow-y-auto {
+    overflow: visible !important;
+  }
+
+  [data-document-print-root] [class~="lg:grid-cols-2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  [data-document-print-root] [class~="lg:grid-cols-3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  [data-document-print-root] [data-print-exclude] {
+    display: none !important;
+  }
+
+  @media print {
+    html,
+    body {
+      width: 210mm !important;
+      height: 297mm !important;
+      max-height: 297mm !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
+
+    [data-document-print-root] {
+      width: 210mm !important;
+      height: 297mm !important;
+      max-height: 297mm !important;
+      overflow: hidden !important;
+    }
+
+    [data-document-print-root] table {
+      width: 100%;
+      break-inside: auto;
+    }
+
+    [data-document-print-root] thead {
+      display: table-header-group;
+    }
+
+    [data-document-print-root] tr {
+      break-inside: avoid;
+      break-after: auto;
+    }
+  }
+`;
+
+export function printDocumentPreview(kind: DocumentPreviewKind, documentNumber: string) {
+  const preview = Array.from(document.querySelectorAll<HTMLElement>("[data-document-preview]"))
+    .find((element) => element.dataset.documentPreview === kind
+      && element.dataset.documentPreviewNumber === documentNumber);
+
+  if (!preview) {
+    throw new Error(`The open ${kind} preview for ${documentNumber} could not be found.`);
+  }
+
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) {
+    throw new Error("The print window was blocked. Allow pop-ups and try again.");
+  }
+
+  const printDocument = printWindow.document;
+  printDocument.documentElement.lang = document.documentElement.lang;
+  printDocument.title = `${documentNumber}.pdf`;
+
+  const base = printDocument.createElement("base");
+  base.href = `${window.location.origin}/`;
+  printDocument.head.appendChild(base);
+
+  const stylesheetPromises = Array.from(document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
+    .map((source) => {
+      const stylesheet = printDocument.importNode(source, true) as HTMLLinkElement;
+      const loaded = new Promise<void>((resolve, reject) => {
+        stylesheet.addEventListener("load", () => resolve(), { once: true });
+        stylesheet.addEventListener("error", () => reject(new Error(`Stylesheet failed to load: ${stylesheet.href}`)), { once: true });
+      });
+      printDocument.head.appendChild(stylesheet);
+      return loaded;
+    });
+
+  document.head.querySelectorAll("style").forEach((source) => {
+    printDocument.head.appendChild(printDocument.importNode(source, true));
+  });
+
+  const printStyleElement = printDocument.createElement("style");
+  printStyleElement.textContent = printStyles;
+  printDocument.head.appendChild(printStyleElement);
+
+  const printRoot = preview.cloneNode(true) as HTMLElement;
+  printRoot.dataset.documentPrintRoot = "";
+  printRoot.querySelectorAll("[data-print-exclude]").forEach((element) => element.remove());
+  printDocument.body.appendChild(printRoot);
+
+  const imagePromises = Array.from(printRoot.querySelectorAll("img")).map((image) => image.decode());
+  void Promise.all(stylesheetPromises)
+    .then(() => Promise.all([printDocument.fonts.ready, ...imagePromises]))
+    .then(() => {
+      printWindow.focus();
+      printWindow.print();
+    })
+    .catch((error: unknown) => {
+      console.error("The document preview could not be prepared for printing.", error);
+      const message = printDocument.createElement("p");
+      message.textContent = "The preview could not be prepared for printing. Close this window and try again.";
+      printDocument.body.prepend(message);
+    });
+}

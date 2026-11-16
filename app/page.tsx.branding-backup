@@ -1,0 +1,301 @@
+﻿"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { financialYearForDate } from "@/lib/accounting-math";
+import type { CompanyProfile } from "@/lib/company-types";
+
+type Summary = {
+  grossSales: number;
+  netSales: number;
+  receivable: number;
+  overdue: number;
+  purchaseGross: number;
+  netPurchases: number;
+  payable: number;
+  expenseTotal: number;
+  grossProfit: number;
+  netProfit: number;
+  netLoss: number;
+  invoiceCount: number;
+  purchaseCount: number;
+  receivedPayments: number;
+  madePayments: number;
+  quotationCount: number;
+  clientsWithActivity: number;
+};
+
+type ReportData = {
+  company: { companyName?: string } | null;
+  summary: Summary;
+  registers: {
+    invoices: Array<{ invoiceNumber: string; invoiceDate: string; billTo?: { name?: string }; companySnapshot?: { companyName?: string }; grandTotal: number; status: string; balanceDue: number; }>;
+    purchases: Array<{ purchaseNumber: string; billDate: string; supplierSnapshot?: { name?: string }; total: number; payable: number; status: string; }>;
+    payments: Array<{ id: number; paymentDate: string; documentNumber: string; direction: "received" | "made"; amount: number; documentType?: string; }>;
+    quotations: Array<{ quotationNumber: string; quotationDate: string; status: string; clientName?: string; grandTotal: number; convertedInvoiceNumber?: string; }>;
+  };
+};
+
+const menuItems = [
+  { label: "Dashboard", href: "/" },
+  { label: "Reports", href: "/reports" },
+  { label: "Companies", href: "/companies" },
+  { label: "Clients", href: "/clients" },
+  { label: "Products", href: "/products" },
+  { label: "Inventory", href: "/inventory" },
+  { label: "Final Work Records", href: "/final-work-records" },
+  { label: "Quotations", href: "/quotations" },
+  { label: "Invoices", href: "/invoices" },
+  { label: "Purchases", href: "/purchases" },
+  { label: "Purchase Orders", href: "/purchase-orders" },
+  { label: "Purchase Returns", href: "/purchase-returns" },
+  { label: "Suppliers", href: "/suppliers" },
+  { label: "Expenses", href: "/expenses" },
+  { label: "Payments", href: "/payments" },
+];
+
+const money = (value: number) => `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatDate = (value: string) => {
+  if (!value) return "-";
+  return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
+
+export default function Home() {
+  const [companies, setCompanies] = useState<CompanyProfile[]>([]);
+  const [companyId, setCompanyId] = useState("all");
+  const [financialYear, setFinancialYear] = useState(financialYearForDate(new Date()));
+  const [report, setReport] = useState<ReportData | null>(null);
+  const [clientCount, setClientCount] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const financialYearOptions = useMemo(() => {
+    const current = financialYearForDate(new Date());
+    const previous = financialYearForDate(new Date(new Date().getFullYear() - 1, 3, 1));
+    const next = financialYearForDate(new Date(new Date().getFullYear() + 1, 3, 1));
+    return ["All Years", current, previous, next].filter((value, index, array) => array.indexOf(value) === index);
+  }, []);
+
+  const loadReport = useCallback(async (selectedCompanyId: string, selectedYear: string) => {
+    const params = new URLSearchParams();
+    if (selectedCompanyId && selectedCompanyId !== "all") params.set("companyId", selectedCompanyId);
+    if (selectedYear && selectedYear !== "All Years") params.set("financialYear", selectedYear);
+    const response = await fetch(`/api/reports?${params.toString()}`, { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Dashboard data could not be loaded.");
+    setReport(data as ReportData);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const init = async () => {
+      const [companyResponse, clientResponse] = await Promise.all([
+        fetch("/api/companies", { cache: "no-store" }),
+        fetch("/api/clients", { cache: "no-store" }),
+      ]);
+      const [data, clientData] = await Promise.all([companyResponse.json(), clientResponse.json()]);
+      if (!companyResponse.ok) throw new Error(data.error || "Companies could not be loaded.");
+      if (!clientResponse.ok) throw new Error(clientData.error || "Clients could not be loaded.");
+      const companyList = Array.isArray(data) ? (data as CompanyProfile[]) : [];
+      const clientList = Array.isArray(clientData) ? (clientData as Array<{ active?: boolean }>) : [];
+      if (!active) return;
+      setCompanies(companyList);
+      setClientCount(clientList.filter((client) => client.active !== false).length);
+      const defaultCompany = companyList.find((company) => company.active) ?? companyList[0] ?? null;
+      const nextCompanyId = defaultCompany ? String(defaultCompany.id) : "all";
+      setCompanyId(nextCompanyId);
+      await loadReport(nextCompanyId, financialYearForDate(new Date()));
+    };
+
+    init().catch((loadError: unknown) => {
+      if (active) setError(loadError instanceof Error ? loadError.message : "Dashboard data could not be loaded.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [loadReport]);
+
+  const stats = [
+    { title: "Client Master", value: String(clientCount ?? 0), icon: "♙" },
+    { title: "Clients with Activity", value: String(report?.summary?.clientsWithActivity ?? 0), icon: "♙" },
+    { title: "Quotations", value: String(report?.summary?.quotationCount ?? 0), icon: "📄" },
+    { title: "Invoices", value: String(report?.summary?.invoiceCount ?? 0), icon: "▤" },
+    { title: "Total Sales", value: money(report?.summary?.netSales ?? 0), icon: "₹" },
+    { title: "Total Purchases", value: money(report?.summary?.purchaseGross ?? 0), icon: "▣" },
+    { title: "Total Expenses", value: money(report?.summary?.expenseTotal ?? 0), icon: "🧾" },
+    { title: "Net Profit / Loss", value: money(report?.summary?.netProfit ?? 0), icon: report && (report.summary.netProfit >= 0 ? "📈" : "📉") },
+    { title: "Customer Outstanding", value: money(report?.summary?.receivable ?? 0), icon: "👥" },
+    { title: "Supplier Outstanding", value: money(report?.summary?.payable ?? 0), icon: "🏭" },
+    { title: "Pending Quotations", value: String(report?.registers.quotations.filter((quote) => !["Rejected", "Converted"].includes(quote.status)).length ?? 0), icon: "📄" },
+  ];
+
+  const recentSales = [...(report?.registers.invoices ?? [])].sort((left, right) => (right.invoiceDate || "").localeCompare(left.invoiceDate || "")).slice(0, 4);
+  const recentPurchases = [...(report?.registers.purchases ?? [])].sort((left, right) => (right.billDate || "").localeCompare(left.billDate || "")).slice(0, 4);
+  const recentPayments = [...(report?.registers.payments ?? [])].sort((left, right) => (right.paymentDate || "").localeCompare(left.paymentDate || "")).slice(0, 5);
+
+  return (
+    <main className="min-h-screen bg-slate-100 text-slate-900">
+      <div className="flex min-h-screen">
+        <aside className="hidden w-64 flex-col bg-slate-950 text-white md:flex">
+          <div className="border-b border-slate-800 px-6 py-6">
+            <div className="text-2xl font-bold tracking-wider">TRUST <span className="text-amber-400">CORE</span></div>
+            <p className="mt-1 text-xs text-slate-400">ERP Management Platform</p>
+          </div>
+
+          <nav className="flex-1 px-3 py-5">
+            <p className="px-3 pb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">Main Menu</p>
+            {menuItems.map((item, index) => (
+              <Link key={item.label} href={item.href} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-sm transition ${item.href === "/" ? "bg-amber-500 font-semibold text-slate-950" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
+                <span className="w-5 text-center">{["⌂", "◎", "◎", "♙", "▤", "▣", "▦", "▤", "▥", "◈", "▦", "♟", "✓", "₹", "✓"][index]}</span>
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="border-t border-slate-800 p-4">
+            <div className="rounded-xl bg-slate-900 p-4">
+              <p className="text-xs text-slate-500">Company</p>
+              <p className="mt-1 text-sm font-semibold">{report?.company?.companyName || "All Companies"}</p>
+              <p className="mt-1 text-xs text-slate-400">Operational overview</p>
+            </div>
+          </div>
+        </aside>
+
+        <section className="flex-1">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+            <div>
+              <h1 className="text-xl font-bold md:text-2xl">Dashboard</h1>
+              <p className="text-xs text-slate-500 md:text-sm">Real-time ERP overview from saved records</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+                <span className="mr-2">Company</span>
+                <select value={companyId} onChange={async (event) => { const value = event.target.value; setCompanyId(value); setLoading(true); try { await loadReport(value, financialYear); } catch (loadError) { setError(loadError instanceof Error ? loadError.message : "Dashboard data could not be loaded."); } finally { setLoading(false); } }} className="bg-transparent font-semibold text-slate-900 outline-none">
+                  <option value="all">All Companies</option>
+                  {companies.map((company) => <option key={company.id} value={String(company.id)}>{company.companyName}</option>)}
+                </select>
+              </label>
+              <label className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+                <span className="mr-2">FY</span>
+                <select value={financialYear} onChange={async (event) => { const value = event.target.value; setFinancialYear(value); setLoading(true); try { await loadReport(companyId, value); } catch (loadError) { setError(loadError instanceof Error ? loadError.message : "Dashboard data could not be loaded."); } finally { setLoading(false); } }} className="bg-transparent font-semibold text-slate-900 outline-none">
+                  {financialYearOptions.map((year) => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>
+            </div>
+          </header>
+
+          <div className="p-5 md:p-8">
+            <div className="mb-7 overflow-hidden rounded-2xl bg-slate-950 p-6 text-white shadow-lg md:p-8">
+              <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+                <div>
+                  <p className="mb-2 text-sm font-semibold tracking-wide"><span>TRUST</span> <span className="text-amber-400">CORE</span></p>
+                  <h2 className="text-2xl font-bold md:text-3xl">Business Overview</h2>
+                  <p className="mt-2 max-w-xl text-sm text-slate-400">Manage clients, quotations, invoices, purchases, expenses and accounting from a single company-aware dashboard.</p>
+                </div>
+                <Link href="/quotations" className="w-fit rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300">+ New Quotation</Link>
+              </div>
+            </div>
+
+            {error && <div role="alert" className="mb-5 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+
+            <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {stats.map((stat) => (
+                <div key={stat.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="mb-4 flex items-center justify-between"><span className="text-2xl">{stat.icon}</span><span className="text-xs font-medium text-emerald-600">Live</span></div>
+                  <p className="text-sm text-slate-500">{stat.title}</p>
+                  <p className="mt-1 text-2xl font-bold">{loading ? "..." : stat.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-span-2">
+                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+                  <div>
+                    <h3 className="font-bold">Recent Sales & Purchase Activity</h3>
+                    <p className="text-xs text-slate-400">Latest records from the active company and FY</p>
+                  </div>
+                  <Link href="/invoices" className="text-sm font-semibold text-amber-600">View All</Link>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {recentSales.length ? recentSales.map((invoice) => (
+                    <div key={invoice.invoiceNumber} className="flex flex-col gap-3 px-6 py-5 md:flex-row md:items-center md:justify-between">
+                      <div>
+                        <p className="font-semibold">{invoice.invoiceNumber}</p>
+                        <p className="mt-1 text-xs text-slate-500">{invoice.billTo?.name || invoice.companySnapshot?.companyName || "Client"} · {formatDate(invoice.invoiceDate)}</p>
+                      </div>
+                      <div className="flex items-center gap-5">
+                        <span className="font-semibold">{money(invoice.grandTotal)}</span>
+                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${invoice.status === "Paid" ? "bg-emerald-100 text-emerald-700" : invoice.status === "Partially Paid" ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-700"}`}>{invoice.status}</span>
+                      </div>
+                    </div>
+                  )) : <div className="px-6 py-6 text-sm text-slate-500">No sales records for this filter.</div>}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 className="font-bold">Quick Actions</h3>
+                <p className="mt-1 text-xs text-slate-400">Frequently used actions</p>
+                <div className="mt-5 space-y-3">
+                  <Link href="/quotations" className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left hover:bg-slate-50"><span className="text-xl">📄</span><div><p className="text-sm font-semibold">Create Quotation</p><p className="text-xs text-slate-400">New client quotation</p></div></Link>
+                  <Link href="/clients" className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left hover:bg-slate-50"><span className="text-xl">👥</span><div><p className="text-sm font-semibold">Add Client</p><p className="text-xs text-slate-400">Create client profile</p></div></Link>
+                  <Link href="/products" className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left hover:bg-slate-50"><span className="text-xl">📦</span><div><p className="text-sm font-semibold">Product Master</p><p className="text-xs text-slate-400">Check stock and rates</p></div></Link>
+                  <Link href="/payments" className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-4 text-left hover:bg-slate-50"><span className="text-xl">₹</span><div><p className="text-sm font-semibold">Payment Register</p><p className="text-xs text-slate-400">Record receipts and payments</p></div></Link>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+                  <div><h3 className="font-bold">Recent Purchases</h3><p className="text-xs text-slate-400">Supplier purchases by company</p></div>
+                  <Link href="/purchases" className="text-sm font-semibold text-amber-600">View</Link>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {recentPurchases.length ? recentPurchases.map((purchase) => (
+                    <div key={purchase.purchaseNumber} className="flex items-center justify-between px-6 py-4">
+                      <div>
+                        <p className="font-semibold">{purchase.purchaseNumber}</p>
+                        <p className="text-xs text-slate-500">{purchase.supplierSnapshot?.name || "Supplier"} · {formatDate(purchase.billDate)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-semibold">{money(purchase.total)}</p>
+                        <p className="text-xs text-slate-500">{purchase.status}</p>
+                      </div>
+                    </div>
+                  )) : <div className="px-6 py-6 text-sm text-slate-500">No purchase records for this filter.</div>}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+                  <div><h3 className="font-bold">Recent Payments</h3><p className="text-xs text-slate-400">Cash receipts and supplier payments</p></div>
+                  <Link href="/payments" className="text-sm font-semibold text-amber-600">View</Link>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {recentPayments.length ? recentPayments.map((payment) => (
+                    <div key={payment.id} className="flex items-center justify-between px-6 py-4">
+                      <div>
+                        <p className="font-semibold">{payment.documentNumber}</p>
+                        <p className="text-xs text-slate-500">{payment.direction === "received" ? "Receipt" : "Payment"} · {formatDate(payment.paymentDate)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className={`font-semibold ${payment.direction === "received" ? "text-emerald-700" : "text-slate-800"}`}>{money(payment.amount)}</p>
+                        <p className="text-xs text-slate-500">{payment.documentType || payment.direction}</p>
+                      </div>
+                    </div>
+                  )) : <div className="px-6 py-6 text-sm text-slate-500">No payment activity for this filter.</div>}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-8 border-t border-slate-200 pt-5 text-center text-xs text-slate-400">Trust Core • Advertising & Signage Management System</div>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

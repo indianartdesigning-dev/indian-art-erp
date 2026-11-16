@@ -1,0 +1,40 @@
+[
+  {
+    "id": 1791623978300,
+    "name": "test2",
+    "category": "test 2",
+    "unit": "Nos",
+    "description": "<p>tes2 new disjjfa;lsdfjksdf lasjdfslda f</p><p><strong>fasldfkjsdalkf</strong></p>",
+    "purchaseRate": 0,
+    "salesRate": 500,
+    "gst": 18,
+    "hsn": "4545",
+    "active": true,
+    "stockTracked": true,
+    "reorderLevel": 500
+  },
+  {
+    "id": 1791541792194,
+    "name": "gsb",
+    "category": "display",
+    "unit": "Sq.ft",
+    "description": "gsb new installs",
+    "purchaseRate": 200,
+    "salesRate": 350,
+    "gst": 18,
+    "hsn": "4584",
+    "active": true
+  },
+  {
+    "id": 1791450360337,
+    "name": "P4 LED Digital Screen",
+    "category": "LED Display",
+    "unit": "Sq.ft",
+    "description": "Outdoor P4 LED Digital Display",
+    "purchaseRate": 1100,
+    "salesRate": 1500,
+    "gst": 18,
+    "hsn": "",
+    "active": true
+  }
+]

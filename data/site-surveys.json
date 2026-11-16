@@ -1,0 +1,350 @@
+[
+  {
+    "surveyDate": "2026-11-12",
+    "surveyor": {
+      "name": "raju",
+      "companyName": "rs",
+      "address": "bhopal",
+      "contactNumber": "46465456465",
+      "selfiePhoto": {
+        "fileName": "PHOTO.jpeg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/2ac36dda-c41a-4c04-b158-23732e6716ba.jpg"
+      },
+      "aadhaarCardPhoto": {
+        "fileName": "aadhaar-card.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/d6a89bef-5bcb-4777-9637-7fa9a61a2468.jpg"
+      },
+      "aadhaarNumber": "465465465465"
+    },
+    "bankClientName": "canara",
+    "branchName": "mg road",
+    "branchCode": "45454",
+    "location": {
+      "mode": "auto",
+      "latitude": "23.287049",
+      "longitude": "77.354083"
+    },
+    "siteIncharge": {
+      "name": "amit",
+      "phone": "979654654",
+      "email": ""
+    },
+    "gsb": {
+      "new": {
+        "availableSize": "3x2 ft",
+        "proposedSize": "3x2 ft",
+        "mountingType": "Wall",
+        "floorLevel": "Ground",
+        "electricalReady": false,
+        "scaffoldingRequired": false
+      },
+      "old": {
+        "availableSize": "3x2 ft",
+        "proposedSize": "3x2 ft",
+        "mountingType": "Wall",
+        "floorLevel": "Ground",
+        "electricalReady": false,
+        "scaffoldingRequired": false
+      }
+    },
+    "branding": {
+      "width": "",
+      "height": "",
+      "unit": "Feet",
+      "material": "Sandwich"
+    },
+    "screens": {
+      "new": {
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      },
+      "old": {
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      }
+    },
+    "items": [
+      {
+        "id": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "label": "GSB Signboard 1",
+        "width": "10",
+        "height": "4",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": true,
+        "category": "gsb",
+        "condition": "New",
+        "availableSize": "10x4 ft",
+        "maximumPossibleSize": "20x4",
+        "scaffoldingSize": "30x4",
+        "mountingType": "Wall"
+      },
+      {
+        "id": "d8336044-dc33-4b50-b75a-fe26447dfe52",
+        "label": "Branch Branding 1",
+        "width": "",
+        "height": "",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": false,
+        "category": "branding",
+        "material": "Sandwich"
+      },
+      {
+        "id": "0dbe0acc-f90b-4ab4-b8ab-16334f8373d5",
+        "label": "Digital Screen 1",
+        "width": "",
+        "height": "",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": false,
+        "category": "screen",
+        "condition": "New",
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      }
+    ],
+    "photos": [
+      {
+        "id": "93cb4388-7235-4c5a-b66a-fa6b3a3a5afa",
+        "caption": "73b864f9-d7d6-4a26-80cb-62cfaf92534b",
+        "capturedAt": "2026-11-12T11:34:47.402Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "fileName": "93cb4388-7235-4c5a-b66a-fa6b3a3a5afa.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/d7168279-5fbf-49d1-958a-36bfe1d156cb.jpg"
+      },
+      {
+        "id": "471d4baf-0bb1-4d9c-a08a-3bb5edb1f8de",
+        "caption": "73b864f9-d7d6-4a26-80cb-62cfaf92534b",
+        "capturedAt": "2026-11-12T11:34:52.465Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "fileName": "471d4baf-0bb1-4d9c-a08a-3bb5edb1f8de.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/eaa93ab0-9e89-4561-be6a-b2d11c28308c.jpg"
+      },
+      {
+        "id": "06011d2d-0746-4dc4-8457-8937a8860d18",
+        "caption": "088a7676-0ce9-428d-95cd-cada8fa7b953",
+        "capturedAt": "2026-11-12T11:34:52.465Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "fileName": "06011d2d-0746-4dc4-8457-8937a8860d18.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/c0c13c0f-0184-46ba-aa04-22655a24e63b.jpg"
+      },
+      {
+        "id": "4ed5034c-d35d-493f-b249-3661c11d7423",
+        "caption": "828a8753-99d9-4967-a9d2-a7cf5882a0c9",
+        "capturedAt": "2026-11-12T11:34:52.465Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "fileName": "4ed5034c-d35d-493f-b249-3661c11d7423.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/63aa9a2f-8a72-4537-b726-dca8644af5ae.jpg"
+      },
+      {
+        "id": "e03cd6e2-018f-4b7b-a81d-2202ca4723ae",
+        "caption": "f9d0bed0-24e6-4e23-9b1f-cd2be28d388d",
+        "capturedAt": "2026-11-12T11:34:52.465Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "4684b70f-8748-4318-b180-fcd8dfdf0fee",
+        "fileName": "e03cd6e2-018f-4b7b-a81d-2202ca4723ae.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/288a3db8-87f5-452e-9952-eb585a38c7b3.jpg"
+      }
+    ],
+    "id": "d3155698-7c7b-45d6-917b-7b86f5cbbc85",
+    "createdAt": "2026-11-12T11:35:03.349Z",
+    "updatedAt": "2026-11-12T11:35:13.566Z",
+    "createdBy": {
+      "id": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+      "name": "Administrator"
+    },
+    "auditHistory": [
+      {
+        "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+        "actorName": "Administrator",
+        "action": "Survey created",
+        "at": "2026-11-12T11:35:03.349Z"
+      },
+      {
+        "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+        "actorName": "Administrator",
+        "action": "Signed and sealed certificate uploaded",
+        "at": "2026-11-12T11:35:13.566Z",
+        "evidenceUrl": "/api/site-survey/media/b23310d8-3e8a-459f-886e-216a22f231ce.jpg"
+      }
+    ],
+    "archivedPdfUrl": "/api/site-survey/media/d3155698-7c7b-45d6-917b-7b86f5cbbc85-4db1dcbe-06b6-4f9b-937c-ed201905a89c.pdf",
+    "signedCertificate": {
+      "fileName": "WhatsApp Image 2026-11-11 at 2.01.37 AM.jpeg",
+      "contentType": "image/jpeg",
+      "uploadedAt": "2026-11-12T11:35:13.566Z",
+      "uploadedBy": "Administrator",
+      "url": "/api/site-survey/media/b23310d8-3e8a-459f-886e-216a22f231ce.jpg"
+    }
+  },
+  {
+    "surveyDate": "2026-11-12",
+    "surveyor": {
+      "name": "adnana",
+      "companyName": "rs",
+      "address": "Bhopal",
+      "contactNumber": "46546545",
+      "selfiePhoto": null,
+      "aadhaarCardPhoto": null,
+      "aadhaarNumber": "887878787877"
+    },
+    "bankClientName": "flsadkjf",
+    "branchName": "ljlkjlk",
+    "branchCode": "45654",
+    "location": {
+      "mode": "auto",
+      "latitude": "23.287049",
+      "longitude": "77.354083"
+    },
+    "siteIncharge": {
+      "name": "fjasdlkfj",
+      "phone": "4654654",
+      "email": ""
+    },
+    "gsb": {
+      "new": {
+        "availableSize": "3x2 ft",
+        "proposedSize": "3x2 ft",
+        "mountingType": "Wall",
+        "floorLevel": "Ground",
+        "electricalReady": false,
+        "scaffoldingRequired": false
+      },
+      "old": {
+        "availableSize": "3x2 ft",
+        "proposedSize": "3x2 ft",
+        "mountingType": "Wall",
+        "floorLevel": "Ground",
+        "electricalReady": false,
+        "scaffoldingRequired": false
+      }
+    },
+    "branding": {
+      "width": "",
+      "height": "",
+      "unit": "Feet",
+      "material": "Sandwich"
+    },
+    "screens": {
+      "new": {
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      },
+      "old": {
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      }
+    },
+    "items": [
+      {
+        "id": "259cf81c-7a6c-454c-98b4-9455a7814a3a",
+        "label": "GSB Signboard 1",
+        "width": "20",
+        "height": "4",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": true,
+        "category": "gsb",
+        "condition": "New",
+        "availableSize": "20x4 ft",
+        "maximumPossibleSize": "15x4",
+        "scaffoldingSize": "30x4",
+        "mountingType": "Wall"
+      },
+      {
+        "id": "0386af92-8d5d-4a8e-a724-9a7d2c23595a",
+        "label": "Branch Branding 1",
+        "width": "",
+        "height": "",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": false,
+        "category": "branding",
+        "material": "Sandwich"
+      },
+      {
+        "id": "6f5d429b-e94c-46b2-821a-6fdf20253722",
+        "label": "Digital Screen 1",
+        "width": "",
+        "height": "",
+        "unit": "Feet",
+        "groundLevel": "Ground",
+        "electricalPoints": "",
+        "scaffoldingRequired": false,
+        "category": "screen",
+        "condition": "New",
+        "screenType": "Indoor LED",
+        "proposedPlacement": "Entrance",
+        "infrastructureChecks": [],
+        "repairCategories": []
+      }
+    ],
+    "photos": [
+      {
+        "id": "70b3f5ea-33cb-49a6-9735-813e69677b21",
+        "caption": "73b864f9-d7d6-4a26-80cb-62cfaf92534b",
+        "capturedAt": "2026-11-12T11:15:30.099Z",
+        "latitude": "23.287049",
+        "longitude": "77.354083",
+        "itemId": "259cf81c-7a6c-454c-98b4-9455a7814a3a",
+        "fileName": "70b3f5ea-33cb-49a6-9735-813e69677b21.jpg",
+        "contentType": "image/jpeg",
+        "url": "/api/site-survey/media/3c6748a1-d3b9-4003-8818-cde04ee31240.jpg"
+      }
+    ],
+    "id": "2e55ed17-53bc-4538-bd58-87e7068dbd8f",
+    "createdAt": "2026-11-12T11:15:56.010Z",
+    "updatedAt": "2026-11-12T11:32:18.479Z",
+    "createdBy": {
+      "id": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+      "name": "Administrator"
+    },
+    "auditHistory": [
+      {
+        "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+        "actorName": "Administrator",
+        "action": "Survey created",
+        "at": "2026-11-12T11:15:56.010Z"
+      },
+      {
+        "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+        "actorName": "Administrator",
+        "action": "Survey updated",
+        "at": "2026-11-12T11:32:18.479Z"
+      }
+    ],
+    "archivedPdfUrl": "/api/site-survey/media/2e55ed17-53bc-4538-bd58-87e7068dbd8f-603907ea-700f-43c9-a829-25be8d662491.pdf"
+  }
+]

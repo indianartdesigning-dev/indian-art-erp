@@ -1,0 +1,36 @@
+[
+  {
+    "id": 2,
+    "name": "SK",
+    "managerName": "Sajid Khan",
+    "phone": "787454214",
+    "email": "sajid@gmail.com",
+    "address": "SHOP 2",
+    "state": "Gwalior",
+    "city": "Gwalior",
+    "category": "Installation",
+    "creditDays": 60,
+    "rating": 1,
+    "remarks": "Not Good Work",
+    "active": true,
+    "createdAt": "2026-11-13T13:10:55.846Z",
+    "updatedAt": "2026-11-13T13:10:55.846Z"
+  },
+  {
+    "id": 1,
+    "name": "RS agancy",
+    "managerName": "Raju",
+    "phone": "9039926358",
+    "email": "rajnedra@gmail.com",
+    "address": "SHOP 2\nAdhiruchi Parisar Ashoka Garden, Airport Road",
+    "state": "Madhya Pradesh",
+    "city": "BHOPAL",
+    "category": "Installation",
+    "creditDays": 30,
+    "rating": 3,
+    "remarks": "only branding work",
+    "active": true,
+    "createdAt": "2026-11-13T13:08:44.916Z",
+    "updatedAt": "2026-11-13T13:08:44.916Z"
+  }
+]

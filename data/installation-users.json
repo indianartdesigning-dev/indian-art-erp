@@ -1,0 +1,83 @@
+[
+  {
+    "id": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "name": "Administrator",
+    "role": "admin",
+    "pinSalt": "cOjiL_PQbp71qY5qLQCVLg",
+    "pinHash": "_BOz2E9QQWjiqhfx06r73KX6Wy7dOfO1ORbGU_4wju7vETh9aTXkFbgi6-VOthjmleWW5oKaetXbHncgm0ZQ7A",
+    "active": true,
+    "createdAt": "2026-10-22T15:10:29.498Z",
+    "updatedAt": "2026-10-22T15:10:29.498Z"
+  },
+  {
+    "id": "a9fc3220-d5d8-4d16-b956-e8ff252ac151",
+    "name": "arish",
+    "role": "field_technician",
+    "pinSalt": "ZRvZfJvj1fv9aIgCCNCPTg",
+    "pinHash": "8j9pLpyrpX6RcrWz3vzfYvjY1PXSKK5XkP1iSPnzOpo2gSryLtAPdlruV9n6FhVRj9DUztgdYpkTp-lxdVP86w",
+    "active": true,
+    "createdAt": "2026-10-22T15:10:42.904Z",
+    "updatedAt": "2026-10-22T15:10:42.904Z"
+  },
+  {
+    "id": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "name": "nomaan",
+    "role": "worker",
+    "phone": "465465465",
+    "username": "nomaan",
+    "passwordSalt": "xuq6NYpNPqPR7y_LJzTPFA",
+    "passwordHash": "yorLgEPGLPTgCyGo_pwWTNpHXFRP635AVe3RZJuo8RWRmDPHLR-amQjbrKBgQtd_rEa1K9IEchJ7Iv8nLvcBhg",
+    "permissions": [
+      "installations"
+    ],
+    "workerScopes": {
+      "installations": {
+        "mode": "own",
+        "branchKeys": []
+      }
+    },
+    "pinSalt": "",
+    "pinHash": "",
+    "active": true,
+    "createdAt": "2026-10-29T14:22:59.844Z",
+    "updatedAt": "2026-11-06T14:00:25.027Z"
+  },
+  {
+    "id": "c7a65698-4e5a-4342-a75c-a751a16a21f4",
+    "name": "aarti",
+    "role": "worker",
+    "phone": "4654987945",
+    "username": "aarti",
+    "passwordSalt": "fkO-kSP9UTLZudIaP20gSg",
+    "passwordHash": "4f4wa18_5xeAqwR3BCruZRbpsciyCRtiWBxCxGEmPQH0azQzom0maTYSnmjRTQanGoKV_7Aci7-nOhcnlaE43Q",
+    "permissions": [
+      "invoices"
+    ],
+    "workerScopes": {},
+    "pinSalt": "",
+    "pinHash": "",
+    "active": true,
+    "createdAt": "2026-10-29T14:55:55.000Z",
+    "updatedAt": "2026-10-29T14:55:55.000Z"
+  },
+  {
+    "id": "63891424-b632-4588-a18d-c814a4b44e37",
+    "name": "sudeep sarkar",
+    "role": "worker",
+    "phone": "7869751702",
+    "username": "sudeep_kolkata",
+    "passwordSalt": "eCnNO1F03xD8xtJcsp0B5A",
+    "passwordHash": "D76FYXEctg7J5jrIBMk7R_nn1EEmuO33NBrXQbAYW4hbDvE3jgPsJTka_ua4JMYTiy8HJyGSgeGqdRtKvNUFXg",
+    "permissions": [
+      "clients",
+      "invoices",
+      "purchase-orders"
+    ],
+    "workerScopes": {},
+    "pinSalt": "",
+    "pinHash": "",
+    "active": true,
+    "createdAt": "2026-11-06T13:39:45.053Z",
+    "updatedAt": "2026-11-06T13:41:55.296Z"
+  }
+]
