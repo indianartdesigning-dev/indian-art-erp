@@ -96,10 +96,10 @@ export default function LoginPage() {
         method: "POST",
         signal: AbortSignal.timeout(30_000),
       });
-      const result = await response.json() as { error?: string };
+      const result = await response.json() as { error?: string; recoveryEmail?: string };
       if (!response.ok) throw new Error(result.error || "Recovery email could not be sent.");
       setRecoveryRequested(true);
-      setMessage("If PIN recovery is available, a single-use reset link has been sent to both registered recovery addresses. Check both inboxes and spam folders.");
+      setMessage(`A single-use administrator PIN reset link has been sent to ${result.recoveryEmail || "the configured recovery inbox"}. Check the inbox and spam folder.`);
     } catch (recoveryError) {
       setError(recoveryError instanceof DOMException && recoveryError.name === "TimeoutError"
         ? "PIN recovery timed out. Check your connection and try again."

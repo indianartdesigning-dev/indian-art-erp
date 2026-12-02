@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import nodemailer from "nodemailer";
 import { NextResponse } from "next/server";
 import {
   authConfigurationError,
@@ -9,36 +8,20 @@ import {
   sessionFromRequest,
   writeInstallationRecovery,
 } from "@/lib/installation-auth";
+import {
+  createInstallationRecoveryTransporter,
+  installationRecoveryMailSettings,
+} from "@/lib/installation-recovery-email";
 
 const RECOVERY_DURATION_MS = 30 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 const MAX_REQUESTS = 3;
 const recoveryRequests = new Map<string, { count: number; resetAt: number }>();
-const recoveryRecipients = ["indianart.admin@gmail.com", "indianart.designing@gmail.com"];
 
 function clientAddress(request: Request): string {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
     || request.headers.get("x-real-ip")
     || "unknown";
-}
-
-function mailConfiguration() {
-  const host = process.env.INSTALLATION_SMTP_HOST?.trim();
-  const port = Number(process.env.INSTALLATION_SMTP_PORT);
-  const user = process.env.INSTALLATION_SMTP_USER;
-  const pass = process.env.INSTALLATION_SMTP_PASSWORD;
-  const from = process.env.INSTALLATION_RECOVERY_FROM?.trim();
-  const publicUrl = process.env.INSTALLATION_PUBLIC_URL?.trim();
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !pass || !from || !publicUrl) return null;
-  let url: URL;
-  try {
-    url = new URL(publicUrl);
-  } catch {
-    return null;
-  }
-  const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (!["http:", "https:"].includes(url.protocol) || (!isLocal && url.protocol !== "https:")) return null;
-  return { host, port, user, pass, from, publicUrl: url.origin, secure: port === 465 };
 }
 
 function rateLimited(address: string, now: number): number {
@@ -80,10 +63,10 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ error: "PIN recovery is not available because account storage could not be read." }, { status: 500 });
   }
   if (configurationError) return NextResponse.json({ error: `PIN recovery is not available. ${configurationError}` }, { status: 503 });
-  const mail = mailConfiguration();
+  const mail = installationRecoveryMailSettings();
   if (!mail) {
     return NextResponse.json({
-      error: "PIN recovery email is not configured. Configure INSTALLATION_SMTP_HOST, INSTALLATION_SMTP_PORT, INSTALLATION_SMTP_USER, INSTALLATION_SMTP_PASSWORD, INSTALLATION_RECOVERY_FROM and INSTALLATION_PUBLIC_URL.",
+      error: "PIN recovery email is not configured. Configure INSTALLATION_SMTP_HOST, INSTALLATION_SMTP_PORT, INSTALLATION_SMTP_USER, INSTALLATION_SMTP_PASSWORD, INSTALLATION_RECOVERY_FROM, INSTALLATION_RECOVERY_TO and INSTALLATION_PUBLIC_URL.",
     }, { status: 503 });
   }
 
@@ -98,17 +81,11 @@ export async function POST(request: Request): Promise<Response> {
     writeInstallationRecovery(recovery);
     const resetUrl = new URL("/login", mail.publicUrl);
     resetUrl.hash = `recovery=${token}`;
-    const transporter = nodemailer.createTransport({
-      host: mail.host,
-      port: mail.port,
-      secure: mail.secure,
-      requireTLS: !mail.secure,
-      auth: { user: mail.user, pass: mail.pass },
-    });
+    const transporter = createInstallationRecoveryTransporter(mail);
     try {
       await transporter.sendMail({
         from: mail.from,
-        to: recoveryRecipients,
+        to: mail.to,
         subject: "Indian Art ERP administrator PIN recovery",
         text: [
           "An administrator PIN recovery was requested for the Indian Art ERP.",
@@ -127,7 +104,7 @@ export async function POST(request: Request): Promise<Response> {
       transporter.close();
     }
 
-    return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ success: true, recoveryEmail: mail.to }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Installation PIN recovery request failed:", getErrorMessage(error));
     return NextResponse.json({ error: "PIN recovery could not be completed." }, { status: 500 });

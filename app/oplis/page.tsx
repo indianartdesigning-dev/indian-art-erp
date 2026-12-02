@@ -72,6 +72,14 @@ export default function OPLISDashboard() {
   const [enteredPin, setEnteredPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const [recoveryToken, setRecoveryToken] = useState('');
+  const [recoveryProfileId, setRecoveryProfileId] = useState('');
+  const [recoveryMessage, setRecoveryMessage] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [requestingRecovery, setRequestingRecovery] = useState(false);
+  const [resettingPin, setResettingPin] = useState(false);
+  const [newRecoveryPin, setNewRecoveryPin] = useState('');
+  const [confirmRecoveryPin, setConfirmRecoveryPin] = useState('');
 
   const [teamModalOpen, setTeamModalOpen] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
@@ -117,9 +125,17 @@ export default function OPLISDashboard() {
   useEffect(() => {
     fetchUsers();
     try {
-      const saved = localStorage.getItem('oplis_active_session');
-      if (saved) {
-        setCurrentUser(JSON.parse(saved));
+      const recoveryParams = new URLSearchParams(window.location.hash.slice(1));
+      const token = recoveryParams.get('oplisReset') ?? '';
+      const profileId = recoveryParams.get('profile') ?? '';
+      const hasRecoveryLink = /^[A-Za-z0-9_-]{43}$/.test(token) && Boolean(profileId) && profileId.length <= 100;
+      if (hasRecoveryLink) {
+        setRecoveryToken(token);
+        setRecoveryProfileId(profileId);
+        localStorage.removeItem('oplis_active_session');
+      } else {
+        const saved = localStorage.getItem('oplis_active_session');
+        if (saved) setCurrentUser(JSON.parse(saved));
       }
     } catch (e) {
       console.error(e);
@@ -186,6 +202,72 @@ export default function OPLISDashboard() {
       }
     } catch {
       setLoginError('Server error, check connection.');
+    }
+  };
+
+  const handleForgotPin = async () => {
+    setRecoveryError('');
+    setRecoveryMessage('');
+    setRequestingRecovery(true);
+    try {
+      const res = await fetch('/api/oplis/forgot-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: selectedLoginUserId }),
+        signal: AbortSignal.timeout(30_000)
+      });
+      const data = await res.json() as { error?: string; message?: string };
+      if (!res.ok) throw new Error(data.error || 'PIN reset email could not be sent.');
+      setRecoveryMessage(data.message || 'If this profile can be recovered, a single-use reset link has been sent to the configured recovery inbox.');
+    } catch (err) {
+      setRecoveryError(err instanceof DOMException && err.name === 'TimeoutError'
+        ? 'PIN recovery timed out. Check your connection and try again.'
+        : err instanceof Error ? err.message : 'PIN reset email could not be sent.');
+    } finally {
+      setRequestingRecovery(false);
+    }
+  };
+
+  const handleResetPin = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setRecoveryError('');
+    setRecoveryMessage('');
+    if (!/^\d{4}$/.test(newRecoveryPin)) {
+      setRecoveryError('Enter a new 4-digit PIN.');
+      return;
+    }
+    if (newRecoveryPin !== confirmRecoveryPin) {
+      setRecoveryError('The PIN entries do not match.');
+      return;
+    }
+    setResettingPin(true);
+    try {
+      const res = await fetch('/api/oplis/reset-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId: recoveryProfileId,
+          token: recoveryToken,
+          pin: newRecoveryPin
+        }),
+        signal: AbortSignal.timeout(15_000)
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'OPLIS PIN could not be reset.');
+      setRecoveryMessage('OPLIS PIN reset successfully. Sign in with your new PIN.');
+      setSelectedLoginUserId(recoveryProfileId);
+      setRecoveryToken('');
+      setRecoveryProfileId('');
+      setNewRecoveryPin('');
+      setConfirmRecoveryPin('');
+      setEnteredPin('');
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    } catch (err) {
+      setRecoveryError(err instanceof DOMException && err.name === 'TimeoutError'
+        ? 'PIN reset timed out. Check your connection and try again.'
+        : err instanceof Error ? err.message : 'OPLIS PIN could not be reset.');
+    } finally {
+      setResettingPin(false);
     }
   };
 
@@ -700,17 +782,62 @@ export default function OPLISDashboard() {
             <div className="w-14 h-14 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center text-3xl mx-auto shadow-inner">
               🔐
             </div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">OPLIS Team Access</h1>
-            <p className="text-xs text-slate-500">Apna profile chuniye aur 4-digit PIN enter karein</p>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{recoveryToken ? 'Reset OPLIS PIN' : 'OPLIS Team Access'}</h1>
+            <p className="text-xs text-slate-500">
+              {recoveryToken ? `Set a new PIN for ${usersList.find((user) => user.id === recoveryProfileId)?.name || 'the selected profile'}.` : 'Apna profile chuniye aur 4-digit PIN enter karein'}
+            </p>
           </div>
 
+          {recoveryToken ? (
+            <form onSubmit={handleResetPin} className="space-y-4">
+              {recoveryError && <div role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold text-center">{recoveryError}</div>}
+              <div>
+                <label htmlFor="oplis-new-pin" className="text-xs font-bold text-slate-700 uppercase tracking-wider">New 4-Digit PIN</label>
+                <input
+                  id="oplis-new-pin"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  required
+                  autoFocus
+                  className="w-full mt-1 border rounded-xl p-3 text-center text-2xl tracking-widest font-mono font-bold bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500"
+                  value={newRecoveryPin}
+                  onChange={(e) => setNewRecoveryPin(e.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor="oplis-confirm-pin" className="text-xs font-bold text-slate-700 uppercase tracking-wider">Confirm New PIN</label>
+                <input
+                  id="oplis-confirm-pin"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  required
+                  className="w-full mt-1 border rounded-xl p-3 text-center text-2xl tracking-widest font-mono font-bold bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500"
+                  value={confirmRecoveryPin}
+                  onChange={(e) => setConfirmRecoveryPin(e.target.value)}
+                />
+              </div>
+              <p className="text-xs text-slate-500">The single-use reset link expires 30 minutes after it was requested.</p>
+              <button type="submit" disabled={resettingPin} className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-lg transition text-sm disabled:opacity-50">
+                {resettingPin ? 'Resetting PIN…' : 'Reset OPLIS PIN'}
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Select Profile</label>
+              <label htmlFor="oplis-profile" className="text-xs font-bold text-slate-700 uppercase tracking-wider">Select Profile</label>
               <select
+                id="oplis-profile"
                 className="w-full mt-1 border rounded-xl p-3 text-sm bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500"
                 value={selectedLoginUserId}
-                onChange={(e) => setSelectedLoginUserId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedLoginUserId(e.target.value);
+                  setRecoveryMessage('');
+                  setRecoveryError('');
+                }}
               >
                 {usersList.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -747,7 +874,19 @@ export default function OPLISDashboard() {
             >
               Unlock OPLIS Dashboard ➔
             </button>
+            <button
+              type="button"
+              disabled={requestingRecovery || !selectedLoginUserId}
+              onClick={() => void handleForgotPin()}
+              className="w-full -mt-2 text-sm font-semibold text-indigo-700 underline underline-offset-2 disabled:text-slate-400"
+            >
+              {requestingRecovery ? 'Requesting reset link…' : 'Forgot PIN?'}
+            </button>
+            {recoveryMessage && <div role="status" className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center">{recoveryMessage}</div>}
+            {recoveryError && <div role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold text-center">{recoveryError}</div>}
           </form>
+          )}
+          {recoveryMessage && recoveryToken && <div role="status" className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center">{recoveryMessage}</div>}
         </div>
       </div>
     );
