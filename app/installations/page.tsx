@@ -109,10 +109,14 @@ export default function InstallationsPage() {
   const [role, setRole] = useState<InstallationRole | null>(null);
   const [workerPermissions, setWorkerPermissions] = useState<WorkerModuleId[]>([]);
   const [currentUser, setCurrentUser] = useState("");
+  const [superOwner, setSuperOwner] = useState(false);
   const [users, setUsers] = useState<PublicInstallationUser[]>([]);
   const [technicianName, setTechnicianName] = useState("");
   const [newPin, setNewPin] = useState("");
   const [userAction, setUserAction] = useState(false);
+  const [adminPin, setAdminPin] = useState("");
+  const [confirmAdminPin, setConfirmAdminPin] = useState("");
+  const [adminPinAction, setAdminPinAction] = useState(false);
   const [pdfId, setPdfId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -164,6 +168,7 @@ export default function InstallationsPage() {
         if (active) {
           setRole(activeRole);
           setCurrentUser(String(sessionData.user.name));
+          setSuperOwner("superOwner" in sessionData.user && sessionData.user.superOwner === true);
           if (activeRole === "worker" && "permissions" in sessionData.user && Array.isArray(sessionData.user.permissions)) {
             setWorkerPermissions(sessionData.user.permissions.filter((permission): permission is WorkerModuleId => typeof permission === "string"));
           }
@@ -372,6 +377,37 @@ export default function InstallationsPage() {
     }
   };
 
+  const resetAdminPin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (adminPin !== confirmAdminPin) {
+      setError("The Admin PIN entries do not match.");
+      return;
+    }
+    setAdminPinAction(true);
+    try {
+      const response = await fetch("/api/auth/admin-credentials", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: adminPin }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "The regular Admin PIN could not be reset.");
+      }
+      setAdminPin("");
+      setConfirmAdminPin("");
+      setNotice("Regular Admin PIN updated. The Master Owner session remains active.");
+    } catch (resetError) {
+      setError(resetError instanceof Error ? resetError.message : "The regular Admin PIN could not be reset.");
+    } finally {
+      setAdminPinAction(false);
+    }
+  };
+
   const signOut = async () => {
     try {
       const response = await fetch("/api/auth", { method: "DELETE" });
@@ -403,6 +439,47 @@ export default function InstallationsPage() {
       <div className="mx-auto max-w-7xl px-5 py-7 md:px-8">
         {error && !modalOpen && <div role="alert" className="mb-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
         {notice && !modalOpen && <div role="status" className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+        {role === "admin" && superOwner && <section className="mb-6 rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
+          <h2 className="font-bold text-amber-950">Admin Settings · Emergency PIN Reset</h2>
+          <p className="mt-1 text-sm text-amber-900">Master Owner access is active. Set a new regular 8-20 digit Admin PIN without the previous PIN.</p>
+          <form onSubmit={resetAdminPin} className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-semibold text-slate-700">
+              New Admin PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{8,20}"
+                minLength={8}
+                maxLength={20}
+                required
+                autoComplete="new-password"
+                value={adminPin}
+                onChange={(event) => setAdminPin(event.target.value.replace(/\D/g, "").slice(0, 20))}
+                className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm tracking-widest outline-none focus:border-amber-600"
+                placeholder="8-20 digits"
+              />
+            </label>
+            <label className="text-sm font-semibold text-slate-700">
+              Confirm Admin PIN
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{8,20}"
+                minLength={8}
+                maxLength={20}
+                required
+                autoComplete="new-password"
+                value={confirmAdminPin}
+                onChange={(event) => setConfirmAdminPin(event.target.value.replace(/\D/g, "").slice(0, 20))}
+                className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm tracking-widest outline-none focus:border-amber-600"
+                placeholder="Enter PIN again"
+              />
+            </label>
+            <button type="submit" disabled={adminPinAction} className="rounded-lg bg-amber-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-900 disabled:opacity-50 sm:col-span-2 sm:justify-self-start">
+              {adminPinAction ? "Updating…" : "Set / Reset Regular Admin PIN"}
+            </button>
+          </form>
+        </section>}
         {role === "admin" && <section className="mb-6 rounded-2xl border border-violet-200 bg-white p-5 shadow-sm">
           <div><h2 className="font-bold">Field Technician PIN Access</h2><p className="mt-1 text-xs text-slate-500">Create PINs for read-only installation access and site-survey submissions. A PIN is displayed only once.</p></div>
           <form onSubmit={createTechnicianPin} className="mt-4 flex flex-wrap gap-2">

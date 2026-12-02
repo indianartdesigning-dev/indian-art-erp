@@ -1,0 +1,35 @@
+[
+  {
+    "id": "bb1a2479-9821-44d1-882d-b3953471b1cf",
+    "title": "Meeting with Rahul",
+    "meetingDate": "2026-11-24",
+    "startTime": "14:00",
+    "endTime": "15:00",
+    "alertLeadMinutes": 30,
+    "mode": "In-person",
+    "location": "",
+    "meetingLink": "",
+    "clientId": null,
+    "clientName": "Rahul",
+    "projectId": null,
+    "projectName": "",
+    "site": "",
+    "attendees": [
+      "Rahul"
+    ],
+    "agenda": "Meeting with Rahul",
+    "notes": "",
+    "companyId": 1,
+    "companySnapshot": {
+      "id": 1,
+      "code": "IA",
+      "companyName": "Indian Art"
+    },
+    "status": "Scheduled",
+    "followUpNotes": "",
+    "createdById": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "createdByName": "Administrator",
+    "createdAt": "2026-11-23T13:14:04.416Z",
+    "updatedAt": "2026-11-23T13:14:04.416Z"
+  }
+]

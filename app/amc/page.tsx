@@ -100,6 +100,25 @@ function formatMoney(value: number): string {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(value || 0);
 }
 
+function csvCell(value: unknown): string {
+  let text = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function hardwareExportText(record: ScreenAmcRecord): string {
+  return [
+    record.controller_model_sn && `Controller: ${record.controller_model_sn}`,
+    record.receiving_card_model_sn && `Receiving card: ${record.receiving_card_model_sn}`,
+    record.receiving_card_serials?.length && `Card serials: ${record.receiving_card_serials.join(", ")}`,
+    record.smps_power_supply_details && `SMPS: ${record.smps_power_supply_details}`,
+    record.smps_batch_no && `SMPS batch: ${record.smps_batch_no}`,
+    record.led_module_batch_no && `LED module batch: ${record.led_module_batch_no}`,
+    record.module_lot_number && `Module lot: ${record.module_lot_number}`,
+    record.on_site_spares_available && `On-site spares: ${record.on_site_spares_available}`,
+  ].filter(Boolean).join(" | ");
+}
+
 function effectiveStatus(year: AmcYearEntry): AmcYearEntry["status"] {
   if (year.status !== "Upcoming" || !year.due_date) return year.status;
   const due = new Date(`${year.due_date}T00:00:00.000Z`).getTime();
@@ -170,6 +189,9 @@ export default function AmcDashboardPage() {
   const [billDraft, setBillDraft] = useState<AmcYearEntry | null>(null);
   const [documentRecordId, setDocumentRecordId] = useState<string | null>(null);
   const [hardwareRecordId, setHardwareRecordId] = useState<string | null>(null);
+  const [viewRecordId, setViewRecordId] = useState<string | null>(null);
+  const [registerPdfGenerating, setRegisterPdfGenerating] = useState(false);
+  const [screenPdfGeneratingId, setScreenPdfGeneratingId] = useState<string | null>(null);
   const [uploadingDocument, setUploadingDocument] = useState(false);
   const [replacementDraft, setReplacementDraft] = useState<HardwareReplacementLog>({
     date: new Date().toISOString().slice(0, 10),
@@ -449,6 +471,93 @@ export default function AmcDashboardPage() {
 
   const openedDocumentRecord = records.find((record: ScreenAmcRecord) => record.id === documentRecordId);
   const hardwareRecord = records.find((record: ScreenAmcRecord) => record.id === hardwareRecordId);
+  const viewRecord = records.find((record: ScreenAmcRecord) => record.id === viewRecordId);
+
+  const downloadRegisterCsv = () => {
+    const headers = [
+      "Sr. No.",
+      "Bank / Client Name",
+      "Branch / Location",
+      "Contact Number",
+      "Sanction Date",
+      "Section / RO No.",
+      "GeM No.",
+      "Screen Amount (No GST)",
+      "Invoice Amount",
+      "Bill / Invoice No.",
+      "Warranty Start Date",
+      "AMC Tenure",
+      "Year 2 Date & Status",
+      "Year 3 Date & Status",
+      "Year 4 Date & Status",
+      "Year 5 Date & Status",
+      "AMC Base (10%)",
+      "AMC Total (+18% GST)",
+      "Hardware / Controller Serial Info",
+    ];
+    const rows = visibleRecords.map((record, index) => [
+      index + 1,
+      record.bank_name,
+      [record.branch_name, record.screen_location].filter(Boolean).join(" · "),
+      [record.contact_no, record.second_contact_no].filter(Boolean).join(" / "),
+      record.sanction_date,
+      record.bank_section_no,
+      record.sanction_gem_no,
+      record.screen_amount_without_gst,
+      record.original_invoice_amount,
+      record.original_bill_no,
+      record.warranty_start_date,
+      record.amc_tenure,
+      ...YEAR_KEYS.map((key) => {
+        const year = record[key];
+        return [
+          formatDate(year.due_date),
+          statusText(year),
+          year.billed_date ? `Billed ${formatDate(year.billed_date)}` : "",
+          year.billed_amount_with_gst ? `Amount ${formatMoney(year.billed_amount_with_gst)}` : "",
+        ].filter(Boolean).join(" · ");
+      }),
+      record.amc_base_10_percent,
+      record.amc_total_with_gst,
+      hardwareExportText(record),
+    ]);
+    const csv = [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const file = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `LED-Screen-AMC-Register-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const downloadRegisterPdf = async () => {
+    setRegisterPdfGenerating(true);
+    setError("");
+    try {
+      const { downloadAmcRegisterPdf } = await import("@/lib/amc-register-pdf");
+      downloadAmcRegisterPdf(visibleRecords);
+    } catch (pdfError) {
+      setError(pdfError instanceof Error ? pdfError.message : "AMC register PDF could not be generated.");
+    } finally {
+      setRegisterPdfGenerating(false);
+    }
+  };
+
+  const downloadScreenPdf = async (record: ScreenAmcRecord) => {
+    setScreenPdfGeneratingId(record.id);
+    setError("");
+    try {
+      const { downloadScreenAmcPdf } = await import("@/lib/amc-register-pdf");
+      downloadScreenAmcPdf(record);
+    } catch (pdfError) {
+      setError(pdfError instanceof Error ? pdfError.message : "Screen AMC PDF could not be generated.");
+    } finally {
+      setScreenPdfGeneratingId(null);
+    }
+  };
 
   return (
     <main className="min-h-screen bg-slate-100 px-3 py-5 text-slate-900 sm:px-6 lg:px-8">
@@ -475,18 +584,23 @@ export default function AmcDashboardPage() {
           <SummaryCard label="🔴 Pending / Due for Billing" value={String(pendingRecordIds.size)} detail="Screen AMC renewals due now or within 30 days" accent="rose" />
         </section>
 
-        <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm md:flex-row md:items-center md:justify-between">
+        <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:justify-between">
           <label className="flex min-w-0 flex-1 items-center gap-2">
             <span aria-hidden="true">⌕</span>
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search branch, section no, GeM no or serial number…" className={`${inputClass} max-w-2xl`} />
           </label>
-          <button
-            onClick={() => setPendingOnly((current) => !current)}
-            aria-pressed={pendingOnly}
-            className={`rounded-lg border px-4 py-2 text-sm font-bold ${pendingOnly ? "border-rose-700 bg-rose-700 text-white" : "border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100"}`}
-          >
-            {pendingOnly ? "Show All Screens" : "Show Pending Bills Only"} ({pendingRecordIds.size})
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingOnly((current) => !current)}
+              aria-pressed={pendingOnly}
+              className={`rounded-lg border px-4 py-2 text-sm font-bold ${pendingOnly ? "border-rose-700 bg-rose-700 text-white" : "border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100"}`}
+            >
+              {pendingOnly ? "Show All Screens" : "Show Pending Bills Only"} ({pendingRecordIds.size})
+            </button>
+            <button type="button" onClick={downloadRegisterCsv} disabled={loading || visibleRecords.length === 0} className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50">Download Excel / CSV</button>
+            <button type="button" onClick={() => void downloadRegisterPdf()} disabled={loading || registerPdfGenerating || visibleRecords.length === 0} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50">{registerPdfGenerating ? "Preparing PDF…" : "Download PDF"}</button>
+          </div>
         </section>
 
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -526,7 +640,7 @@ export default function AmcDashboardPage() {
                     <td className="px-3 py-3 whitespace-nowrap"><div className="font-bold">{formatMoney(record.amc_base_10_percent)} base</div><div className="text-slate-500">+18% GST</div><div className="font-semibold text-indigo-800">{formatMoney(record.amc_total_with_gst)}</div></td>
                     <td className="px-3 py-3"><button onClick={() => setDocumentRecordId(record.id)} className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-100">📁 Work Orders</button><div className="mt-1 text-slate-500">{[record.work_order_file, record.sanction_letter_file, record.installation_report_file].filter(Boolean).length} files</div></td>
                     <td className="px-3 py-3"><button onClick={() => setHardwareRecordId(record.id)} className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 hover:bg-amber-100">🛠️ Parts &amp; Serials</button><div className="mt-1 max-w-36 truncate text-slate-500">{record.controller_model_sn || "No controller SN"}</div></td>
-                    <td className="px-3 py-3"><div className="flex flex-col items-start gap-1.5"><button onClick={() => showEditModal(record)} className="font-semibold text-indigo-700 hover:underline">Edit record</button><button onClick={() => void deleteRecord(record)} className="font-semibold text-rose-700 hover:underline">Delete</button></div></td>
+                    <td className="px-3 py-3"><div className="flex flex-col items-start gap-1.5"><button type="button" onClick={() => setViewRecordId(record.id)} className="font-semibold text-slate-700 hover:underline">View</button><button type="button" onClick={() => showEditModal(record)} className="font-semibold text-indigo-700 hover:underline">Edit record</button><button type="button" onClick={() => void deleteRecord(record)} className="font-semibold text-rose-700 hover:underline">Delete</button></div></td>
                   </tr>
                 ))}
                 {!loading && visibleRecords.length === 0 && <tr><td colSpan={15} className="px-4 py-14 text-center text-slate-500">{records.length === 0 ? "No screen records yet. Add a record to begin." : "No records match these filters."}</td></tr>}
@@ -535,6 +649,114 @@ export default function AmcDashboardPage() {
           </div>
         </section>
       </div>
+
+      {viewRecord && (
+        <Modal title={`Screen AMC Details · ${viewRecord.branch_name}`} onClose={() => setViewRecordId(null)} wide>
+          <div className="screen-amc-print-area space-y-5">
+            <header className="border-b-2 border-amber-500 pb-3">
+              <p className="text-xs font-black uppercase tracking-[0.16em] text-amber-700">Indian Art</p>
+              <h2 className="mt-1 text-xl font-bold text-slate-900">LED Screen AMC &amp; Warranty Details</h2>
+              <p className="mt-1 text-sm text-slate-600">{viewRecord.bank_name} · {viewRecord.branch_name}{viewRecord.screen_location ? ` · ${viewRecord.screen_location}` : ""}</p>
+              <p className="mt-1 text-xs text-slate-500">Record ID: {viewRecord.id}</p>
+            </header>
+
+            <section>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Branch &amp; Contact Details</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <HardwareInfo label="Bank / Client" value={viewRecord.bank_name || "—"} />
+                <HardwareInfo label="Branch" value={viewRecord.branch_name || "—"} />
+                <HardwareInfo label="Screen Location" value={viewRecord.screen_location || "—"} />
+                <HardwareInfo label="Contact Number(s)" value={[viewRecord.contact_no, viewRecord.second_contact_no].filter(Boolean).join(" · ") || "—"} />
+                <HardwareInfo label="Email" value={viewRecord.email || "—"} />
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Sanction, GeM &amp; Financial Summary</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <HardwareInfo label="Sanction Date" value={formatDate(viewRecord.sanction_date)} />
+                <HardwareInfo label="Section / RO No." value={viewRecord.bank_section_no || "—"} />
+                <HardwareInfo label="GeM No." value={viewRecord.sanction_gem_no || "—"} />
+                <HardwareInfo label="Bill / Invoice No." value={viewRecord.original_bill_no || "—"} />
+                <HardwareInfo label="Screen Amount (No GST)" value={formatMoney(viewRecord.screen_amount_without_gst)} />
+                <HardwareInfo label="Invoice Amount" value={formatMoney(viewRecord.original_invoice_amount)} />
+                <HardwareInfo label="AMC Base (10%)" value={formatMoney(viewRecord.amc_base_10_percent)} />
+                <HardwareInfo label="AMC Total (+18% GST)" value={formatMoney(viewRecord.amc_total_with_gst)} />
+                <HardwareInfo label="Warranty Start Date" value={formatDate(viewRecord.warranty_start_date)} />
+                <HardwareInfo label="AMC Tenure" value={viewRecord.amc_tenure || "—"} />
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Year 2–5 Renewal &amp; Billing Timeline</h3>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-3 py-2">Renewal</th><th className="px-3 py-2">Due Date</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Invoice / Billing</th><th className="px-3 py-2">Billed Amount</th><th className="px-3 py-2">Remarks</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {YEAR_KEYS.map((yearKey) => {
+                      const year = viewRecord[yearKey];
+                      return <tr key={yearKey}><th scope="row" className="px-3 py-2 font-semibold">{YEAR_LABELS[yearKey]}</th><td className="px-3 py-2">{formatDate(year.due_date)}</td><td className="px-3 py-2"><span className={`inline-flex rounded-full border px-2 py-1 text-xs font-bold ${billingStatusClass(year)}`}>{statusText(year)}</span></td><td className="px-3 py-2">{[year.manual_invoice_no ? `Invoice ${year.manual_invoice_no}` : "", year.billed_date ? `Billed ${formatDate(year.billed_date)}` : "", year.payment_received_date ? `Paid ${formatDate(year.payment_received_date)}` : ""].filter(Boolean).join(" · ") || "—"}</td><td className="px-3 py-2">{year.billed_amount_with_gst ? formatMoney(year.billed_amount_with_gst) : "—"}</td><td className="px-3 py-2 whitespace-pre-wrap">{year.remarks || "—"}</td></tr>;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Hardware &amp; Serial Information</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <HardwareInfo label="Pixel Pitch / Screen Size" value={viewRecord.pixel_pitch_size || "—"} />
+                <HardwareInfo label="Access Type" value={viewRecord.access_type} />
+                <HardwareInfo label="Controller Model / Serial" value={viewRecord.controller_model_sn || "—"} />
+                <HardwareInfo label="Receiving Card Model / Serial" value={viewRecord.receiving_card_model_sn || "—"} />
+                <HardwareInfo label="Receiving Card Serial Numbers" value={viewRecord.receiving_card_serials?.join(", ") || "—"} />
+                <HardwareInfo label="SMPS / Power Supply" value={viewRecord.smps_power_supply_details || "—"} />
+                <HardwareInfo label="SMPS Batch No." value={viewRecord.smps_batch_no || "—"} />
+                <HardwareInfo label="LED Module Batch No." value={viewRecord.led_module_batch_no || "—"} />
+                <HardwareInfo label="Module Lot Number" value={viewRecord.module_lot_number || "—"} />
+                <HardwareInfo label="On-site Spares" value={viewRecord.on_site_spares_available || viewRecord.on_site_spares?.map((spare) => `${spare.part_name} ×${spare.quantity}${spare.serial_or_batch_no ? ` · ${spare.serial_or_batch_no}` : ""}`).join("\n") || "—"} />
+              </div>
+              {viewRecord.replacement_logs.length > 0 && (
+                <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Replacement Date", "Technician", "Part", "Old Serial", "New Serial"].map((heading) => <th key={heading} className="px-3 py-2">{heading}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{viewRecord.replacement_logs.map((log, index) => <tr key={`${log.date}-${index}`}><td className="px-3 py-2">{formatDate(log.date)}</td><td className="px-3 py-2">{log.technician || "—"}</td><td className="px-3 py-2">{log.part_replaced || "—"}</td><td className="px-3 py-2 font-mono">{log.old_sn || "—"}</td><td className="px-3 py-2 font-mono">{log.new_sn || "—"}</td></tr>)}</tbody></table>
+                </div>
+              )}
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Attached Work Order Files</h3>
+              <div className="space-y-2">
+                {([
+                  ["Original Work Order", viewRecord.work_order_file],
+                  ["GeM Sanction Copy", viewRecord.sanction_letter_file],
+                  ["Installation Report", viewRecord.installation_report_file],
+                ] as Array<[string, AmcDocument | undefined]>).map(([label, document]) => (
+                  <div key={label} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
+                    <div><p className="text-sm font-semibold">{label}</p><p className="text-xs text-slate-500">{document ? `${document.name} · Uploaded ${formatDate(document.uploadedAt.slice(0, 10))}` : "No file attached"}</p></div>
+                    {document && <a href={document.dataUrl} download={document.name} target="_blank" rel="noreferrer" className="screen-amc-print-actions rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100">View / Download</a>}
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {error && <div role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</div>}
+          <div className="screen-amc-print-actions mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+            <button type="button" onClick={() => void downloadScreenPdf(viewRecord)} disabled={screenPdfGeneratingId === viewRecord.id} className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{screenPdfGeneratingId === viewRecord.id ? "Preparing PDF…" : "Download Screen PDF"}</button>
+            <button type="button" onClick={() => window.print()} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Print</button>
+            <button type="button" onClick={() => setViewRecordId(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Close</button>
+          </div>
+          <style jsx global>{`
+            @page { size: A4 portrait; margin: 10mm; }
+            @media print {
+              body * { visibility: hidden !important; }
+              .screen-amc-print-area, .screen-amc-print-area * { visibility: visible !important; }
+              .screen-amc-print-area { position: fixed !important; inset: 0 !important; width: 100% !important; max-height: none !important; overflow: visible !important; padding: 10mm !important; background: white !important; }
+              .screen-amc-print-actions { display: none !important; }
+            }
+          `}</style>
+        </Modal>
+      )}
 
       {draft && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-sm sm:p-6">

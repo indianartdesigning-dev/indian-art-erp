@@ -1,40 +1,44 @@
 [
   {
-    "id": 1791623978300,
-    "name": "test2",
-    "category": "test 2",
-    "unit": "Nos",
-    "description": "<p>tes2 new disjjfa;lsdfjksdf lasjdfslda f</p><p><strong>fasldfkjsdalkf</strong></p>",
-    "purchaseRate": 0,
-    "salesRate": 500,
-    "gst": 18,
-    "hsn": "4545",
-    "active": true,
-    "stockTracked": true,
-    "reorderLevel": 500
-  },
-  {
-    "id": 1791541792194,
-    "name": "gsb",
+    "id": 1796043455797,
+    "name": "Oneway",
     "category": "display",
     "unit": "Sq.ft",
-    "description": "gsb new installs",
-    "purchaseRate": 200,
-    "salesRate": 350,
-    "gst": 18,
-    "hsn": "4584",
-    "active": true
-  },
-  {
-    "id": 1791450360337,
-    "name": "P4 LED Digital Screen",
-    "category": "LED Display",
-    "unit": "Sq.ft",
-    "description": "Outdoor P4 LED Digital Display",
-    "purchaseRate": 1100,
-    "salesRate": 1500,
+    "description": "<p><strong>Design, Composition, Supply, High-Quality Latex Printing (330 GSM) &amp; Installation of Premium</strong> One Way Vision Film on Toughened Glass, including Surface Preparation, Printing, Installation, Finishing and Complete Execution.</p><p>Banch Glass Size : 3x7 = 4, 5x4 = 1</p><p>E-gallery Glass Size 6x7, 3x7</p>",
+    "purchaseRate": 0,
+    "salesRate": 0,
     "gst": 18,
     "hsn": "",
-    "active": true
+    "active": true,
+    "stockTracked": false,
+    "reorderLevel": 0
+  },
+  {
+    "id": 1796039078051,
+    "name": "Sample Haeading",
+    "category": "Display",
+    "unit": "Sq.ft",
+    "description": "<p>Sample Discritpon fasdflksadjfkl</p><p>fasdfjasldkfjsadfkj</p><p>sadfjsad;fkjsad;lfksjadfkl</p>",
+    "purchaseRate": 0,
+    "salesRate": 0,
+    "gst": 18,
+    "hsn": "",
+    "active": true,
+    "stockTracked": false,
+    "reorderLevel": 0
+  },
+  {
+    "id": 1795431507495,
+    "name": "Glow Sign Board Jisme Angle",
+    "category": "Signage",
+    "unit": "Sq.ft",
+    "description": "Glow Sign Board Jisme Angle",
+    "purchaseRate": 0,
+    "salesRate": 100,
+    "gst": 18,
+    "hsn": "",
+    "active": true,
+    "stockTracked": false,
+    "reorderLevel": 0
   }
 ]

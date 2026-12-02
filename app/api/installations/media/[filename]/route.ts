@@ -5,9 +5,6 @@ import { sessionFromRequest } from "@/lib/installation-auth";
 import { branchKeyForRecord, workerCanAccessRecord, workerModuleAccessError } from "@/lib/worker-access";
 import { INSTALLATION_MEDIA_FIELDS, type ScreenInstallationRecord } from "@/lib/types/installation";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");

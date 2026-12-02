@@ -3,7 +3,9 @@ import fs from "fs";
 import path from "path";
 import { financialYearForDate } from "@/lib/accounting-math";
 import { normalizeCustomColumnValues } from "@/lib/document-columns";
+import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
+import { synchronizeTrackingAfterQuotation } from "@/lib/tracking-sync";
 import {
   initialCompany,
   readCompanies,
@@ -13,7 +15,7 @@ import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings,
 import { isQuotationTemplateId, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/ship-to";
 
-type TaxMode = "local" | "interstate";
+type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
 
 type QuotationItem = {
@@ -140,13 +142,11 @@ function finiteNumber(value: unknown, fallback = 0) {
   return Number.isFinite(result) ? result : fallback;
 }
 
-function nextQuotationNumber(quotations: Quotation[], year: number, prefix: string) {
-  const pattern = new RegExp(`^${prefix}-${year}-(\\d+)$`);
-  const highest = quotations.reduce((currentHighest, quotation) => {
-    const match = quotation.quotationNumber.match(pattern);
-    return match ? Math.max(currentHighest, Number(match[1])) : currentHighest;
-  }, 0);
-  return `${prefix}-${year}-${String(highest + 1).padStart(4, "0")}`;
+function nextQuotationNumber(quotations: Quotation[], year: number, prefix: string, companyId: number) {
+  const savedNumbers = quotations
+    .filter((quotation) => quotation.companyId === companyId)
+    .map((quotation) => quotation.quotationNumber);
+  return nextDocumentNumber(savedNumbers, prefix, year);
 }
 
 function normalizeQuotation(
@@ -180,9 +180,9 @@ function normalizeQuotation(
   const itemDiscounts = allocateDiscountAmounts(items.map((item) => item.amount), discountPercent);
   const discountAmount = money(itemDiscounts.reduce((total, amount) => total + amount, 0));
   const taxableAmount = money(subtotal - discountAmount);
-  const totalTax = money(items.reduce((total, item, index) =>
+  const taxMode: TaxMode = data.taxMode === "interstate" || data.taxMode === "without-gst" ? data.taxMode : "local";
+  const totalTax = taxMode === "without-gst" ? 0 : money(items.reduce((total, item, index) =>
     total + money((item.amount - itemDiscounts[index]) * item.gstRate / 100), 0));
-  const taxMode: TaxMode = data.taxMode === "interstate" ? "interstate" : "local";
   const cgst = taxMode === "local" ? money(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? money(totalTax - cgst) : 0;
   const igst = taxMode === "interstate" ? totalTax : 0;
@@ -248,6 +248,9 @@ function validateQuotation(data: QuotationInput) {
   if (!Number(data.companyId) || !isQuotationTemplateId(data.templateId)) {
     return "Select a company and quotation template before saving.";
   }
+  if (data.taxMode !== undefined && !["local", "interstate", "without-gst"].includes(data.taxMode)) {
+    return "Choose a valid tax treatment.";
+  }
   if (data.templateId === "custom-letterhead") {
     const letterheadError = validateDocumentLetterheadSettings(data.letterheadSettings, true);
     if (letterheadError) return letterheadError;
@@ -279,9 +282,27 @@ function validateQuotation(data: QuotationInput) {
   return null;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return NextResponse.json(readQuotations());
+    const url = new URL(request.url);
+    const quotations = readQuotations();
+    const id = Number(url.searchParams.get("id"));
+    if (Number.isInteger(id) && id > 0) {
+      const quotation = quotations.find((entry) => entry.id === id);
+      return quotation
+        ? NextResponse.json(quotation)
+        : NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+    }
+    if (url.searchParams.get("compact") === "1") {
+      return NextResponse.json(quotations.map((quotation) => ({
+        ...quotation,
+        companySnapshot: { ...quotation.companySnapshot, logo: "" },
+        letterheadSettings: undefined,
+        itemCount: quotation.items.length,
+        items: undefined,
+      })));
+    }
+    return NextResponse.json(quotations);
   } catch (error) {
     console.error("Quotations GET error:", error);
     return NextResponse.json({ error: "Quotations could not be loaded." }, { status: 500 });
@@ -304,18 +325,24 @@ export async function POST(request: Request) {
     if (!company) {
       return NextResponse.json({ error: "Selected company is unavailable for new quotations." }, { status: 400 });
     }
+    const requestedNumber = String(data.quotationNumber ?? "").trim();
+    if (requestedNumber && quotations.some((quotation) => quotation.companyId === company.id
+      && quotation.quotationNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
+      return NextResponse.json({ error: "That quotation number is already in use for this company." }, { status: 409 });
+    }
     const id = quotations.reduce((highest, quotation) => Math.max(highest, quotation.id), 0) + 1;
     const year = Number(financialYearForDate(String(data.quotationDate)).replace("FY ", "").slice(0, 4));
     const quotation = normalizeQuotation(
       data,
       id,
-      nextQuotationNumber(quotations, year, company.quotationPrefix || company.code),
+      requestedNumber || nextQuotationNumber(quotations, year, company.quotationPrefix || company.code, company.id),
       company.id,
       snapshotCompany(company),
       data.templateId as QuotationTemplateId
     );
     quotations.unshift(quotation);
     writeQuotations(quotations);
+    synchronizeTrackingAfterQuotation(quotation);
     return NextResponse.json(quotation, { status: 201 });
   } catch (error) {
     console.error("Quotations POST error:", error);
@@ -341,9 +368,8 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
     }
     const existing = quotations[index];
-    if (existing.status === "Converted") {
-      return NextResponse.json({ error: `This quotation is linked to ${existing.convertedInvoiceNumber}.` }, { status: 409 });
-    }
+    const hasInvoiceLink = existing.status.toLowerCase() === "converted"
+      || Boolean(existing.convertedInvoiceId || existing.convertedInvoiceNumber);
     const requestedCompanyId = Number(data.companyId);
     const companyChanged = requestedCompanyId !== existing.companyId;
     const selectedCompany = companyChanged
@@ -352,16 +378,29 @@ export async function PUT(request: Request) {
     if (companyChanged && !selectedCompany) {
       return NextResponse.json({ error: "Selected company is unavailable for new quotations." }, { status: 400 });
     }
+    const requestedNumber = String(data.quotationNumber ?? "").trim() || existing.quotationNumber;
+    const targetCompanyId = companyChanged ? selectedCompany!.id : existing.companyId;
+    if (quotations.some((quotation) => quotation.id !== id && quotation.companyId === targetCompanyId
+      && quotation.quotationNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
+      return NextResponse.json({ error: "That quotation number is already in use for this company." }, { status: 409 });
+    }
+    const updateData: QuotationInput = hasInvoiceLink ? {
+      ...data,
+      status: "Converted",
+      convertedInvoiceId: existing.convertedInvoiceId ?? null,
+      convertedInvoiceNumber: existing.convertedInvoiceNumber ?? "",
+    } : data;
     const updated = normalizeQuotation(
-      data,
+      updateData,
       id,
-      existing.quotationNumber,
+      requestedNumber,
       companyChanged ? selectedCompany!.id : existing.companyId,
       companyChanged ? snapshotCompany(selectedCompany!) : existing.companySnapshot,
       data.templateId as QuotationTemplateId
     );
     quotations[index] = updated;
     writeQuotations(quotations);
+    synchronizeTrackingAfterQuotation(updated, existing);
     return NextResponse.json(updated);
   } catch (error) {
     console.error("Quotations PUT error:", error);
@@ -383,7 +422,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
     }
     const quotation = quotations.find((entry) => entry.id === id);
-    if (quotation?.status === "Converted" || quotation?.convertedInvoiceId || quotation?.convertedInvoiceNumber) {
+    if (quotation?.status.toLowerCase() === "converted" || quotation?.convertedInvoiceId || quotation?.convertedInvoiceNumber) {
       return NextResponse.json({ error: "A converted quotation cannot be deleted while it is linked to an invoice." }, { status: 409 });
     }
     writeQuotations(remaining);

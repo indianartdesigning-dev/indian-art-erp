@@ -12,9 +12,6 @@ import { isWorkerModuleId } from "@/lib/worker-access";
 import type { InstallationUser } from "@/lib/types/installation-user";
 import type { WorkerModuleId, WorkerScopes } from "@/lib/types/worker-access";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -95,6 +92,9 @@ export async function POST(request: Request): Promise<Response> {
     }
     const permissions = parsePermissions(body.permissions);
     if (!permissions) return NextResponse.json({ error: "Select valid worker modules." }, { status: 400 });
+    if ("fullAccess" in body && typeof body.fullAccess !== "boolean") {
+      return NextResponse.json({ error: "Full Permission must be enabled or disabled." }, { status: 400 });
+    }
     const workerScopes = parseScopes(body.workerScopes ?? {}, permissions);
     if (!workerScopes) return NextResponse.json({ error: "Worker data scope contains invalid module or branch assignments." }, { status: 400 });
     if (usernameTaken(body.username)) return NextResponse.json({ error: "That username is already in use." }, { status: 409 });
@@ -111,6 +111,7 @@ export async function POST(request: Request): Promise<Response> {
       passwordHash: hash,
       permissions,
       workerScopes,
+      fullAccess: body.fullAccess === true,
       pinSalt: "",
       pinHash: "",
       active: true,
@@ -153,6 +154,9 @@ export async function PATCH(request: Request): Promise<Response> {
       if (!parsed) return NextResponse.json({ error: "Select valid worker modules." }, { status: 400 });
       permissions = parsed;
     }
+    if ("fullAccess" in body && typeof body.fullAccess !== "boolean") {
+      return NextResponse.json({ error: "Full Permission must be enabled or disabled." }, { status: 400 });
+    }
     const workerScopes = "workerScopes" in body
       ? parseScopes(body.workerScopes, permissions)
       : Object.fromEntries(Object.entries(current.workerScopes ?? {}).filter(([moduleId]) => permissions.includes(moduleId as WorkerModuleId))) as WorkerScopes;
@@ -173,6 +177,7 @@ export async function PATCH(request: Request): Promise<Response> {
       ...(passwordUpdate ? { passwordSalt: passwordUpdate.salt, passwordHash: passwordUpdate.hash } : {}),
       permissions,
       workerScopes,
+      ...("fullAccess" in body ? { fullAccess: body.fullAccess as boolean } : {}),
       ...(typeof body.active === "boolean" ? { active: body.active } : {}),
       updatedAt: new Date().toISOString(),
     };

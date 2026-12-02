@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { GsbMaintenanceRecord, HardwareReplacementLog, ScreenAmcRecord } from "@/lib/types/amc";
@@ -14,6 +15,11 @@ import {
 } from "@/lib/types/service-ticket";
 import type { ScreenInstallationRecord } from "@/lib/types/installation";
 import type { ServiceView } from "./service-management-views";
+
+const AmcProposalGenerator = dynamic(() => import("./amc-proposal-generator"), {
+  ssr: false,
+  loading: () => <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500">Loading AMC proposal tools…</div>,
+});
 
 type TicketDraft = Omit<ServiceTicket, "id" | "ticketNumber" | "targetResponseAt" | "createdAt" | "updatedAt">;
 
@@ -78,6 +84,7 @@ export default function ServiceManagementPage({ view }: { view: ServiceView | nu
   const [draft, setDraft] = useState<TicketDraft>(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [showProposalGenerator, setShowProposalGenerator] = useState(false);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -328,6 +335,17 @@ export default function ServiceManagementPage({ view }: { view: ServiceView | nu
             </div>
           ))}
         </section>
+
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-200 bg-white p-5 shadow-sm">
+          <div>
+            <h2 className="font-bold text-slate-900">AMC proposal generator</h2>
+            <p className="mt-1 text-sm text-slate-600">Load editable Glow Sign Board and Digital LED proposal templates when you need them.</p>
+          </div>
+          <button type="button" onClick={() => setShowProposalGenerator(true)} className="rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400">
+            Open proposal generator
+          </button>
+        </section>
+        {showProposalGenerator && <AmcProposalGenerator />}
 
         <section aria-labelledby="service-workflows-heading">
           <div className="mb-4">

@@ -1,9 +1,11 @@
-import { randomBytes, scryptSync } from "crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import {
   authConfigurationError,
+  createSuperOwnerSessionToken,
   createSessionToken,
   ensureBootstrapAdmin,
+  hasFullPermission,
   INSTALLATION_SESSION_COOKIE,
   isSameOriginRequest,
   readInstallationUsers,
@@ -12,9 +14,6 @@ import {
   verifyPin,
   verifySessionToken,
 } from "@/lib/installation-auth";
-
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 
 const SESSION_MAX_AGE = 8 * 60 * 60;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -56,6 +55,8 @@ export async function GET(request: Request): Promise<Response> {
     ...(user.username ? { username: user.username } : {}),
     ...(user.permissions ? { permissions: user.permissions } : {}),
     ...(user.workerScopes ? { workerScopes: user.workerScopes } : {}),
+    ...(user.fullAccess ? { fullAccess: true } : {}),
+    ...(user.superOwner ? { superOwner: true } : {}),
   } : null }, {
     headers: { "Cache-Control": "no-store" },
   });
@@ -64,13 +65,16 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Login requests must come from this application." }, { status: 403 });
   const configurationError = authConfigurationError();
-  if (configurationError) return NextResponse.json({ error: `PIN sign-in is not configured. ${configurationError}` }, { status: 503 });
+  if (configurationError && (!process.env.MASTER_OWNER_PASSWORD
+    || configurationError.includes("INSTALLATION_SESSION_SECRET"))) {
+    return NextResponse.json({ error: `PIN sign-in is not configured. ${configurationError}` }, { status: 503 });
+  }
 
   const address = clientAddress(request);
   const now = Date.now();
   const attempts = failedAttempts.get(address);
   if (attempts && attempts.resetAt > now && attempts.count >= MAX_ATTEMPTS) {
-    return NextResponse.json({ error: "Too many incorrect PIN attempts. Try again in 15 minutes." }, {
+    return NextResponse.json({ error: "Too many incorrect sign-in attempts. Try again in 15 minutes." }, {
       status: 429,
       headers: { "Retry-After": String(Math.ceil((attempts.resetAt - now) / 1000)) },
     });
@@ -81,7 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json({ error: "Enter a valid PIN." }, { status: 400 });
+      return NextResponse.json({ error: "Enter valid sign-in details." }, { status: 400 });
     }
     if (typeof body === "object" && body !== null && "username" in body && "password" in body) {
       const username = typeof body.username === "string" ? body.username.trim() : "";
@@ -106,6 +110,7 @@ export async function POST(request: Request): Promise<Response> {
         username: matchingWorker.username,
         permissions: matchingWorker.permissions ?? [],
         workerScopes: matchingWorker.workerScopes ?? {},
+        fullAccess: hasFullPermission(matchingWorker),
       } });
       response.cookies.set(INSTALLATION_SESSION_COOKIE, createSessionToken(matchingWorker), {
         httpOnly: true,
@@ -117,16 +122,38 @@ export async function POST(request: Request): Promise<Response> {
       return response;
     }
 
-    const pin = typeof body === "object" && body !== null && "pin" in body && typeof body.pin === "string" ? body.pin : "";
-    if (!/^\d{8,20}$/.test(pin)) {
+    const enteredCredential = typeof body === "object" && body !== null && "pin" in body && typeof body.pin === "string" ? body.pin : "";
+    const credentialLengthValid = enteredCredential.length <= 256;
+    const credential = credentialLengthValid ? enteredCredential : "";
+    const configuredPassword = process.env.MASTER_OWNER_PASSWORD ?? "";
+    const credentialDigest = createHash("sha256").update(credential, "utf8").digest();
+    const configuredDigest = createHash("sha256").update(configuredPassword, "utf8").digest();
+    const masterPasswordMatches = timingSafeEqual(credentialDigest, configuredDigest);
+
+    if (configuredPassword && credential && credentialLengthValid && masterPasswordMatches) {
+      failedAttempts.delete(address);
+      const response = NextResponse.json({
+        user: { id: "super-owner", name: "Super Owner", role: "admin", superOwner: true },
+      });
+      response.cookies.set(INSTALLATION_SESSION_COOKIE, createSuperOwnerSessionToken(), {
+        httpOnly: true,
+        secure: secureCookie(request),
+        sameSite: "strict",
+        path: "/",
+        maxAge: SESSION_MAX_AGE,
+      });
+      return response;
+    }
+
+    if (!/^\d{8,20}$/.test(credential)) {
       recordFailedAttempt(address, attempts, now);
       return NextResponse.json({ error: "PIN was not recognized or is inactive." }, { status: 401 });
     }
 
     const users = ensureBootstrapAdmin();
-    const matchingUser = users.find((user) => verifyPin(pin, user.pinSalt, user.pinHash));
+    const matchingUser = users.find((user) => verifyPin(credential, user.pinSalt, user.pinHash));
     if (!matchingUser || !matchingUser.active) {
-      verifyPin(pin, dummySalt, dummyHash);
+      verifyPin(credential, dummySalt, dummyHash);
       recordFailedAttempt(address, attempts, now);
       return NextResponse.json({ error: "PIN was not recognized or is inactive." }, { status: 401 });
     }

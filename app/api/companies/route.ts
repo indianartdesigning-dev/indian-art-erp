@@ -85,9 +85,25 @@ function validateCompany(data: CompanyInput) {
   return null;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return NextResponse.json(readCompanies());
+    const url = new URL(request.url);
+    const companies = readCompanies();
+    const id = Number(url.searchParams.get("id"));
+    if (Number.isInteger(id) && id > 0) {
+      const company = companies.find((entry) => entry.id === id);
+      return company
+        ? NextResponse.json(company)
+        : NextResponse.json({ error: "Company was not found." }, { status: 404 });
+    }
+    if (url.searchParams.get("compact") === "1") {
+      return NextResponse.json(companies.map((company) => ({
+        ...company,
+        logo: "",
+        letterheadImage: "",
+      })));
+    }
+    return NextResponse.json(companies);
   } catch (error) {
     console.error("Companies GET error:", error);
     return NextResponse.json({ error: "Companies could not be loaded." }, { status: 500 });

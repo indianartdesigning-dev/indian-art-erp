@@ -198,10 +198,9 @@ export default function ProductsPage() {
     }
   };
 
-  // DELETE
-    const archiveProduct = async (id: number) => {
+  const deleteProduct = async (product: Product) => {
     const confirmDelete = window.confirm(
-          "Archive this product? Existing transaction and stock history will be preserved."
+      `Permanently delete ${product.name}? This removes it from Product Master.`
     );
 
     if (!confirmDelete) {
@@ -214,20 +213,20 @@ export default function ProductsPage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id: product.id }),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
         throw new Error(
-              data.error || "Product could not be archived."
+              data.error || "Product could not be deleted."
         );
       }
 
       await loadProducts();
 
-          alert("Product archived; transaction history was preserved.");
+      alert("Product deleted.");
     } catch (error) {
       console.error(error);
 
@@ -411,12 +410,10 @@ export default function ProductsPage() {
 
                           <button
                             type="button"
-                            onClick={() =>
-                              archiveProduct(product.id)
-                            }
+                            onClick={() => deleteProduct(product)}
                             className="rounded-md border border-red-300 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
                           >
-                            {product.active ? "Archive" : "Archived"}
+                            Delete
                           </button>
                         </div>
                       </td>

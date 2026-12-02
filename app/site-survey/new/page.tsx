@@ -245,10 +245,10 @@ function drawPhotoStamp(context: CanvasRenderingContext2D, width: number, height
   context.fillText(`${new Date(capturedAt).toLocaleString("en-IN")}  |  GPS ${latitude}, ${longitude}`, 14, height - stampHeight / 2, width - 28);
 }
 
-function makeCertificateRecord(survey: SurveyDraft, photos: PhotoDraft[], saved?: SiteSurveyRecord): SiteSurveyRecord {
+function makeCertificateRecord(survey: SurveyDraft, photos: PhotoDraft[], saved?: SiteSurveyRecord, draftId = "DRAFT"): SiteSurveyRecord {
   return {
     ...survey,
-    id: saved?.id ?? "DRAFT",
+    id: saved?.id ?? draftId,
     createdAt: saved?.createdAt ?? new Date().toISOString(),
     updatedAt: saved?.updatedAt ?? new Date().toISOString(),
     photos: photos.map((photo) => ({
@@ -311,6 +311,7 @@ export default function NewSiteSurveyPage() {
   const [markingTool, setMarkingTool] = useState<"box" | "arrow">("box");
   const [savedRecord, setSavedRecord] = useState<SiteSurveyRecord | null>(null);
   const [editingId, setEditingId] = useState("");
+  const [draftSurveyId, setDraftSurveyId] = useState("");
   const [recentRecords, setRecentRecords] = useState<SiteSurveyRecord[]>([]);
   const [userName, setUserName] = useState("");
   const [userRole, setUserRole] = useState("");
@@ -323,6 +324,8 @@ export default function NewSiteSurveyPage() {
   const [certUploadingId, setCertUploadingId] = useState("");
   const [loading, setLoading] = useState(true);
   const formRef = useRef<HTMLFormElement>(null);
+  const draftSurveyIdRef = useRef("");
+  const draftSurveyIdRequestRef = useRef<Promise<string> | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const photosRef = useRef<PhotoDraft[]>([]);
@@ -337,6 +340,32 @@ export default function NewSiteSurveyPage() {
     setSavedRecord(null);
     setMessage("");
   }, []);
+  const startNewSurveySession = useCallback((): Promise<string> => {
+    draftSurveyIdRef.current = "";
+    draftSurveyIdRequestRef.current = null;
+    setDraftSurveyId("");
+    const request = (async () => {
+      const response = await fetch("/api/site-survey/draft-id", { method: "POST" });
+      const result: unknown = await response.json();
+      if (!response.ok) throw new Error(errorFromResponse(result, "A unique survey ID could not be allocated."));
+      if (typeof result !== "object" || result === null || !("surveyId" in result)
+        || typeof result.surveyId !== "string" || !/^SUR-\d{4}-\d{4,}$/.test(result.surveyId)) {
+        throw new Error("Survey ID service returned an invalid response.");
+      }
+      draftSurveyIdRef.current = result.surveyId;
+      setDraftSurveyId(result.surveyId);
+      return result.surveyId;
+    })();
+    draftSurveyIdRequestRef.current = request;
+    void request.catch(() => {
+      if (draftSurveyIdRequestRef.current === request) draftSurveyIdRequestRef.current = null;
+    });
+    return request;
+  }, []);
+  const ensureDraftSurveyId = useCallback(() => {
+    if (draftSurveyIdRef.current) return Promise.resolve(draftSurveyIdRef.current);
+    return draftSurveyIdRequestRef.current ?? startNewSurveySession();
+  }, [startNewSurveySession]);
 
   const advanceStep = (nextStep: number) => {
     if (!formRef.current?.reportValidity()) return;
@@ -356,6 +385,7 @@ export default function NewSiteSurveyPage() {
         const [sessionResponse, surveysResponse] = await Promise.all([
           fetch("/api/auth", { cache: "no-store" }),
           fetch("/api/site-survey?includeArchived=1", { cache: "no-store" }),
+          ensureDraftSurveyId(),
         ]);
         const [sessionData, surveysData]: [unknown, unknown] = await Promise.all([sessionResponse.json(), surveysResponse.json()]);
         if (!sessionResponse.ok) throw new Error(errorFromResponse(sessionData, "Your session could not be verified."));
@@ -382,7 +412,7 @@ export default function NewSiteSurveyPage() {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [ensureDraftSurveyId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -569,8 +599,10 @@ export default function NewSiteSurveyPage() {
         longitude: photo.longitude || survey.location.longitude,
         ...(photo.itemId ? { itemId: photo.itemId } : {}),
       }));
+      const surveyId = editingId || await ensureDraftSurveyId();
       const data = {
         ...survey,
+        id: surveyId,
         surveyor: {
           ...survey.surveyor,
           aadhaarNumber: normalizeAadhaarNumber(survey.surveyor.aadhaarNumber ?? ""),
@@ -611,7 +643,7 @@ export default function NewSiteSurveyPage() {
         },
       }));
       setRecentRecords((current) => [record, ...current.filter((item) => item.id !== record.id)]);
-      setMessage(`${editingId ? "Survey updated" : "Survey saved"} successfully${record.id ? ` · ${record.id.slice(0, 8).toUpperCase()}` : ""}. Export the certificate below.`);
+      setMessage(`${editingId ? "Survey updated" : "Survey saved"} successfully${record.id ? ` · ${record.id}` : ""}. Export the certificate below.`);
     } catch (saveError) {
       setPageError(saveError instanceof Error ? saveError.message : "Site survey could not be saved.");
     } finally {
@@ -660,6 +692,10 @@ export default function NewSiteSurveyPage() {
       if (photo.localUrl.startsWith("blob:")) URL.revokeObjectURL(photo.localUrl);
     });
     setSurvey(blankSurvey());
+    setPageError("");
+    void startNewSurveySession().catch((error) => {
+      setPageError(error instanceof Error ? error.message : "A unique survey ID could not be allocated.");
+    });
     setSelfieFile(null);
     setAadhaarCardFile(null);
     setPhotos([]);
@@ -705,7 +741,8 @@ export default function NewSiteSurveyPage() {
     }
   };
 
-  const recordForCertificate = makeCertificateRecord(survey, photos, savedRecord ?? undefined);
+  const currentSurveyId = editingId || savedRecord?.id || draftSurveyId;
+  const recordForCertificate = makeCertificateRecord(survey, photos, savedRecord ?? undefined, currentSurveyId || "DRAFT");
 
   const uploadSignedCertificate = async (record: SiteSurveyRecord, file: File) => {
     setPageError("");
@@ -753,9 +790,17 @@ export default function NewSiteSurveyPage() {
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Digital field survey</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Capture branch measurements, infrastructure checks, and marked GPS-stamped site photos in one field-ready record.</p>
           </div>
-          <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/10 text-lg text-emerald-300">◎</span>
-            <div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Survey date</p><p className="mt-1 text-sm font-semibold text-white">{survey.surveyDate || "Select a date"}</p></div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-2xl border border-emerald-400/30 bg-emerald-400/5 px-4 py-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">Unique Survey ID</p>
+              <p className="mt-1 break-all font-mono text-xs font-bold tracking-wide text-white sm:text-sm" aria-live="polite">
+                {currentSurveyId || "Generating..."}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/10 text-lg text-emerald-300">◎</span>
+              <div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Survey date</p><p className="mt-1 text-sm font-semibold text-white">{survey.surveyDate || "Select a date"}</p></div>
+            </div>
           </div>
         </div>
 
@@ -1120,7 +1165,7 @@ export default function NewSiteSurveyPage() {
             : <div className="mt-4 divide-y divide-slate-800">
               {recentRecords.map((record) => (
                 <div key={record.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
-                  <div><p className="font-semibold text-slate-100">{record.bankClientName} · {record.branchName} {record.archivedAt && <span className="ml-2 rounded-full bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-400">ARCHIVED</span>}</p><p className="mt-1 text-xs text-slate-500">{record.surveyDate} · {record.photos.length} photo{record.photos.length === 1 ? "" : "s"} · {record.id.slice(0, 8).toUpperCase()}</p></div>
+                  <div><p className="font-semibold text-slate-100">{record.bankClientName} · {record.branchName} {record.archivedAt && <span className="ml-2 rounded-full bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-400">ARCHIVED</span>}</p><p className="mt-1 break-all font-mono text-xs text-slate-500">{record.surveyDate} · {record.photos.length} photo{record.photos.length === 1 ? "" : "s"} · {record.id}</p></div>
                   <div className="flex flex-wrap items-center gap-2">
                     {!record.archivedAt && (userRole === "admin" || userRole === "worker") && <>
                       <button type="button" onClick={() => editSurvey(record)} className={buttonClass}>Edit</button>

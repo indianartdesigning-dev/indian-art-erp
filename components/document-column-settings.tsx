@@ -19,10 +19,12 @@ import {
 } from "@/lib/document-columns";
 import { getQuotationTemplate } from "@/lib/quotation-templates";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
+import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 type ProductOption = {
   id: number;
   name: string;
+  description?: string;
   category: string;
   unit: string;
   salesRate: number;
@@ -48,6 +50,7 @@ type DocumentColumnSettingsState = {
 
 const inputClass = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100";
 const buttonClass = "rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-0.5 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4";
 
 function newId() {
   return `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -358,6 +361,7 @@ type DocumentItemTableProps = {
   onFieldChange: (itemId: number, field: "quantity" | "rate" | "gstRate", value: string) => void;
   onCustomValueChange: (itemId: number, columnId: string, value: string) => void;
   onRemove: (itemId: number) => void;
+  taxMode: DocumentTaxMode;
 };
 
 export function DocumentItemTable({
@@ -372,8 +376,11 @@ export function DocumentItemTable({
   onFieldChange,
   onCustomValueChange,
   onRemove,
+  taxMode,
 }: DocumentItemTableProps) {
-  const columns = layout.columns.filter((column) => column.visibleInForm && !isDiscountDocumentColumn(column));
+  const columns = layout.columns.filter((column) => column.visibleInForm
+    && !isDiscountDocumentColumn(column)
+    && (taxMode !== "without-gst" || (column.id !== "gst" && column.type !== "GST (%)")));
   const discounts = allocateDiscountAmounts(items.map((item) => grossItemAmount(item.quantity, item.rate)), globalDiscountPercent);
   const calculated = (item: EditableDocumentItem, index: number) => {
     const gross = grossItemAmount(item.quantity, item.rate);
@@ -383,9 +390,11 @@ export function DocumentItemTable({
         ? roundItemAmount(Number(item.discountAmount ?? 0))
         : roundItemAmount(gross * Number(item.discountPercent ?? 0) / 100);
     const taxable = roundItemAmount(gross - discount);
-    const tax = preserveLineValues && documentType === "invoice"
-      ? roundItemAmount(Number(item.taxAmount ?? 0))
-      : roundItemAmount(taxable * Number(item.gstRate ?? 0) / 100);
+    const tax = taxMode === "without-gst"
+      ? 0
+      : preserveLineValues && documentType === "invoice"
+        ? roundItemAmount(Number(item.taxAmount ?? 0))
+        : roundItemAmount(taxable * Number(item.gstRate ?? 0) / 100);
     return { discount, taxable, tax, total: roundItemAmount(taxable + tax) };
   };
 
@@ -404,7 +413,19 @@ export function DocumentItemTable({
       }
 
       switch (column.id) {
-        case "description": return <td key={column.id} className="min-w-56 px-3 py-2"><select aria-label={column.label} value={item.productId ?? ""} onChange={(event) => onProductChange(item.id, event.target.value)} className={inputClass}><option value="">Choose product or service</option>{item.productId && !products.some((product) => product.id === item.productId) && <option value={item.productId}>{item.productName} (saved snapshot)</option>}{products.filter((product) => product.active !== false).map((product) => <option key={product.id} value={product.id}>{product.name}{product.category ? ` · ${product.category}` : ""}</option>)}</select></td>;
+        case "description": {
+          const productDescription = sanitizeProductDescriptionHtml(item.productDescription?.trim()
+            || products.find((product) => String(product.id) === String(item.productId))?.description
+            || "");
+          return <td key={column.id} className="min-w-56 px-3 py-2">
+            <select aria-label={column.label} value={item.productId ?? ""} onChange={(event) => onProductChange(item.id, event.target.value)} className={inputClass}>
+              <option value="">Choose product or service</option>
+              {item.productId && !products.some((product) => product.id === item.productId) && <option value={item.productId}>{item.productName} (saved snapshot)</option>}
+              {products.filter((product) => product.active !== false).map((product) => <option key={product.id} value={product.id}>{product.name}{product.category ? ` · ${product.category}` : ""}</option>)}
+            </select>
+            {productDescription && <div className={`mt-1 ${productDescriptionClass}`} dangerouslySetInnerHTML={{ __html: productDescription }} />}
+          </td>;
+        }
         case "unit": return <td key={column.id} className="whitespace-nowrap px-3 py-2 text-sm">{item.unit || "-"}</td>;
         case "quantity": return <td key={column.id} className="min-w-28 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={inputClass} /></td>;
         case "rate": return <td key={column.id} className="min-w-32 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={inputClass} /></td>;
@@ -447,7 +468,13 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
         {visibleColumns.map((column) => {
           const numericCustomColumn = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
           const leftAligned = column.id === "description" || (column.custom && !numericCustomColumn);
-          return <td key={column.id} className={`whitespace-normal break-words px-2 py-2 align-top tabular-nums ${leftAligned ? "text-left" : "text-right"}`}>{documentColumnValue(column, item, currency)}</td>;
+          const productDescription = column.id === "description" ? sanitizeProductDescriptionHtml(item.productDescription) : "";
+          return <td key={column.id} className={`whitespace-normal break-words px-2 py-2 align-top tabular-nums ${leftAligned ? "text-left" : "text-right"}`}>
+            {column.id === "description" ? <>
+              <div>{item.productName}</div>
+              <div data-product-description className={productDescriptionClass} dangerouslySetInnerHTML={{ __html: productDescription }} />
+            </> : documentColumnValue(column, item, currency)}
+          </td>;
         })}
       </tr>)}</tbody>
     </table>

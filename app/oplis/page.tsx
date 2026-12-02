@@ -714,7 +714,7 @@ export default function OPLISDashboard() {
               >
                 {usersList.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} {u.role === 'boss' ? '(Boss / Super Admin)' : '(Field Staff)'}
+                    {u.name} {u.role === 'boss' ? '(Admin / Super Admin)' : '(Field Staff)'}
                   </option>
                 ))}
               </select>
@@ -769,7 +769,7 @@ export default function OPLISDashboard() {
                   : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
               }`}
             >
-              {currentUser.role === 'boss' ? '👑 Boss Admin' : '👤 Field Staff'}
+              {currentUser.role === 'boss' ? '👑 Admin' : '👤 Field Staff'}
             </span>
           </div>
           <p className="text-sm text-slate-500">
@@ -862,7 +862,7 @@ export default function OPLISDashboard() {
                 <option value="ALL">All Executives (Combined)</option>
                 {usersList.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} {u.role === 'boss' ? '(Boss)' : ''}
+                    {u.name} {u.role === 'boss' ? '(Admin)' : ''}
                   </option>
                 ))}
               </select>
@@ -1388,7 +1388,7 @@ export default function OPLISDashboard() {
         </div>
       )}
 
-      {/* Boss Only: Manage Team Modal */}
+      {/* Admin Only: Manage Team Modal */}
       {teamModalOpen && currentUser.role === 'boss' && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-5 border">
@@ -1438,7 +1438,7 @@ export default function OPLISDashboard() {
                     className="border rounded p-1 text-xs bg-white font-semibold"
                   >
                     <option value="staff">Field Staff</option>
-                    <option value="boss">Boss / Admin</option>
+                    <option value="boss">Admin</option>
                   </select>
                 </div>
                 <button
@@ -1461,7 +1461,7 @@ export default function OPLISDashboard() {
                     <div>
                       <h4 className="text-xs font-bold text-slate-800">{u.name}</h4>
                       <span className="text-[10px] font-semibold text-slate-500 uppercase">
-                        {u.role === 'boss' ? '👑 Boss Admin' : '👤 Field Staff'}
+                        {u.role === 'boss' ? '👑 Admin' : '👤 Field Staff'}
                       </span>
                     </div>
 

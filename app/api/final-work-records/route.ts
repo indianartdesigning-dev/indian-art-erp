@@ -319,7 +319,7 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const session = sessionFromRequest(request);
-    if (!session) return NextResponse.json({ error: "Sign in with an active account to archive final work records." }, { status: 401 });
+    if (!session) return NextResponse.json({ error: "Sign in with an active account to delete final work records." }, { status: 401 });
     if (session.role === "worker") {
       const accessError = workerModuleAccessError(request, "final-work-records");
       if (accessError) return accessError;
@@ -335,11 +335,26 @@ export async function DELETE(request: Request) {
     if (session.role === "worker" && !workerCanAccessRecord(session, "final-work-records", records[index].createdBy?.id, branchKeyForRecord("final-work-records", records[index]))) {
       return NextResponse.json({ error: "This final work record is outside your assigned data scope." }, { status: 403 });
     }
-    records[index] = { ...records[index], archived: true, updatedAt: new Date().toISOString() };
-    writeRecords("final-work-records.json", records);
-    return NextResponse.json({ success: true, archived: true });
+    const documents = records[index].documents ?? [];
+    const remainingRecords = records.filter((record) => record.id !== id);
+    writeRecords("final-work-records.json", remainingRecords);
+    const retainedStorageKeys = new Set(remainingRecords.flatMap((record) =>
+      (record.documents ?? []).map((document) => document.storageKey)
+    ));
+    const storageKeysToRemove = [...new Set(documents.map((document) => document.storageKey))]
+      .filter((storageKey) => !retainedStorageKeys.has(storageKey));
+    const cleanupResults = await Promise.allSettled(storageKeysToRemove.map(removeWorkDocument));
+    const cleanupFailures = cleanupResults.filter((result) => result.status === "rejected");
+    if (cleanupFailures.length > 0) {
+      console.error("Final work record deleted, but linked document cleanup failed:", cleanupFailures);
+      return NextResponse.json({
+        success: true,
+        warning: "The record was deleted, but one or more linked files could not be removed.",
+      });
+    }
+    return NextResponse.json({ success: true, deleted: true });
   } catch (error) {
-    console.error("Final work record archive error:", error);
-    return NextResponse.json({ error: "Final work record could not be archived." }, { status: 500 });
+    console.error("Final work record DELETE error:", error);
+    return NextResponse.json({ error: "Final work record could not be deleted." }, { status: 500 });
   }
 }

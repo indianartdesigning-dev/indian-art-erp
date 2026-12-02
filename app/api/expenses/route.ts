@@ -122,6 +122,15 @@ export async function PUT(request: Request) {
     if (expenses[index].status === "Cancelled") return NextResponse.json({ error: "A cancelled expense cannot be edited." }, { status: 409 });
     if (Number(data.companyId) !== expenses[index].companyId) return NextResponse.json({ error: "Expense company cannot change after creation." }, { status: 400 });
     const existing = expenses[index];
+    if (data.status === "Cancelled") {
+      if (Number(existing.paidAmount) > 0 || readRecords<import("@/lib/accounting-types").Payment>("payments.json").some((payment) =>
+        payment.documentType === "expense" && payment.documentId === id && payment.status !== "Cancelled")) {
+        return NextResponse.json({ error: "An expense with recorded payments must have those payments reversed before cancellation." }, { status: 409 });
+      }
+      expenses[index] = { ...existing, status: "Cancelled" };
+      writeRecords("expenses.json", expenses);
+      return NextResponse.json({ success: true, expense: expenses[index] });
+    }
     const nextTotal = roundMoney(Number(data.taxableAmount ?? data.amount) * (1 + Number(data.gstRate ?? 0) / 100));
     if (nextTotal + 0.001 < Number(existing.paidAmount ?? 0)) return NextResponse.json({ error: "Expense total cannot be reduced below payments already recorded." }, { status: 400 });
     expenses[index] = normalizeExpense({ ...data, expenseNumber: existing.expenseNumber, paidAmount: existing.paidAmount }, id, existing.companyId, existing.companySnapshot);
@@ -140,13 +149,11 @@ export async function DELETE(request: Request) {
     const expenses = readRecords<Expense>("expenses.json");
     const index = expenses.findIndex((expense) => expense.id === id);
     if (index < 0) return NextResponse.json({ error: "Expense was not found." }, { status: 404 });
-    if (expenses[index].status === "Cancelled") return NextResponse.json({ error: "Expense is already cancelled." }, { status: 409 });
     if (Number(expenses[index].paidAmount) > 0 || readRecords<import("@/lib/accounting-types").Payment>("payments.json").some((payment) => payment.documentType === "expense" && payment.documentId === id && payment.status !== "Cancelled")) {
-      return NextResponse.json({ error: "An expense with recorded payments must have those payments reversed before cancellation." }, { status: 409 });
+      return NextResponse.json({ error: "An expense with recorded payments cannot be deleted. Reverse those payments first." }, { status: 409 });
     }
-    expenses[index] = { ...expenses[index], status: "Cancelled" };
-    writeRecords("expenses.json", expenses);
-    return NextResponse.json({ success: true, expense: expenses[index] });
+    writeRecords("expenses.json", expenses.filter((expense) => expense.id !== id));
+    return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Expenses DELETE error:", error);
     return NextResponse.json({ error: "Expense could not be deleted." }, { status: 500 });

@@ -10,9 +10,6 @@ import type { GsbMaintenanceRecord } from "@/lib/types/amc";
 import type { ScreenInstallationRecord } from "@/lib/types/installation";
 import type { SiteSurveyRecord } from "@/lib/types/site-survey";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");
@@ -33,6 +30,7 @@ export async function GET(request: Request): Promise<Response> {
     const records: Record<string, unknown[]> = {
       dashboard: [],
       "final-work-records": readRecords<FinalWorkRecord>("final-work-records.json").filter((record) => !record.archived),
+      "accounts-finance": [],
       "gsb-amc": readOptionalRecords<GsbMaintenanceRecord>("gsb-amc-records.json"),
       installations: readOptionalRecords<ScreenInstallationRecord>("new-installations.json"),
       "site-survey": readOptionalRecords<SiteSurveyRecord>("site-surveys.json").filter((record) => !record.archivedAt),
@@ -56,7 +54,7 @@ export async function GET(request: Request): Promise<Response> {
       ...ERP_MODULES.map((module) => ({
         id: module.id,
         label: module.label,
-        supportsDataScope: module.workerEnabled,
+        supportsDataScope: module.workerEnabled && module.id !== "accounts-finance",
         branches: workerBranchOptions(module.id, records[module.id]),
       })),
       ...readCustomWorkerModules().map((module) => ({

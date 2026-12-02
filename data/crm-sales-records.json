@@ -1,1 +1,68 @@
-[]
+[
+  {
+    "id": 2,
+    "category": "bank-contacts",
+    "values": {
+      "bankName": "am",
+      "state": "Madhya Pradesh",
+      "city": "BHOPAL",
+      "branchName": "bhopal",
+      "branchCode": "454554",
+      "address": "SHOP 2\nAdhiruchi Parisar Ashoka Garden, Airport Road"
+    },
+    "contacts": [
+      {
+        "id": "2e792a6c-41c4-4add-a0c4-f8af51ad6292",
+        "role": "Branch Manager",
+        "name": "SYED ALI",
+        "phone": "09340967633",
+        "email": "indianart.designing@gmail.com",
+        "status": "transferred",
+        "transferNote": "Transferred Dec 2026",
+        "updatedAt": "2026-12-01T07:49:03.967Z"
+      }
+    ],
+    "createdAt": "2026-12-01T07:49:12.085Z",
+    "updatedAt": "2026-12-01T07:49:12.085Z"
+  },
+  {
+    "id": 1,
+    "category": "leads",
+    "values": {
+      "clientName": "Bank of India",
+      "workSubject": "led",
+      "state": "Madhya Pradesh",
+      "cityDistrict": "BHOPAL",
+      "branch": "vijay",
+      "landlordName": "",
+      "landlordPhone": "09340967633",
+      "bmName": "",
+      "bmPhone": "",
+      "nocStatus": "",
+      "nextFollowUp": "2026-02-01",
+      "resultStatus": "Pending with BM"
+    },
+    "remarks": [
+      {
+        "id": "a10aabb0-cd13-4298-a3c4-6113186c2db8",
+        "at": "2026-12-01T06:58:38.192Z",
+        "callerName": "Administrator",
+        "text": "calling tommaro"
+      },
+      {
+        "id": "5bd3c1fd-6c82-427e-b5aa-3f212c44e580",
+        "at": "2026-12-01T06:59:31.764Z",
+        "callerName": "Administrator",
+        "text": "calling yeaterday"
+      },
+      {
+        "id": "f8065c0c-428c-445f-a3a5-d09b48d60c29",
+        "at": "2026-12-01T11:51:45.776Z",
+        "callerName": "Administrator",
+        "text": "fsadfsdaf"
+      }
+    ],
+    "createdAt": "2026-12-01T06:58:38.192Z",
+    "updatedAt": "2026-12-01T11:51:57.063Z"
+  }
+]

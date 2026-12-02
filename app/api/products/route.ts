@@ -166,7 +166,7 @@ export async function PUT(request: Request) {
 
     if (products[productIndex].stockTracked && data.stockTracked !== true) {
       return NextResponse.json(
-        { error: "Stock tracking cannot be disabled after it has been enabled. Archive the product instead." },
+        { error: "Stock tracking cannot be disabled after it has been enabled." },
         { status: 409 }
       );
     }
@@ -215,7 +215,7 @@ export async function PUT(request: Request) {
 }
 
 // ========================================
-// DELETE - Archive product
+// DELETE - Permanently remove product
 // ========================================
 
 export async function DELETE(request: Request) {
@@ -249,13 +249,13 @@ export async function DELETE(request: Request) {
       );
     }
 
-    products[productIndex] = { ...products[productIndex], active: false };
-    writeProducts(products);
+    const remaining = products.filter((product) => product.id !== productId);
+    writeProducts(remaining);
 
     return NextResponse.json({
       success: true,
-      archived: true,
-      message: "Product archived; transaction history was preserved.",
+      deleted: true,
+      message: "Product deleted.",
     });
   } catch (error) {
     console.error("Products DELETE error:", error);

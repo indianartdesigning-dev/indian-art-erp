@@ -1,0 +1,1086 @@
+[
+  {
+    "id": "d240b210-a9cf-4b2c-b1a1-f2b6f7c61d5d",
+    "occurredAt": "2026-11-30T14:44:42.586Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "4733635e-d87c-4a77-be23-152654b2627f",
+    "occurredAt": "2026-11-30T14:44:41.780Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "79ca879e-7be9-426e-a506-e094b5e404f3",
+    "occurredAt": "2026-11-23T13:14:42.882Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "b46997c3-4742-498d-9192-1be753d66ce0",
+    "occurredAt": "2026-11-23T13:14:41.435Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "6114360b-6188-43bb-9ba1-f9e8c5f99cc2",
+    "occurredAt": "2026-11-23T13:14:04.426Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "execute",
+    "module": "Boss Meetings",
+    "actionId": "386a9b46-1e44-4bac-86fb-17c65bd130f8",
+    "summary": "Completed create action."
+  },
+  {
+    "id": "a1c8b1f2-f3ff-47dd-8f14-d67a625d952a",
+    "occurredAt": "2026-11-23T13:13:53.424Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "proposal",
+    "module": "Boss Meetings",
+    "actionId": "386a9b46-1e44-4bac-86fb-17c65bd130f8",
+    "summary": "Schedule “Meeting with Rahul” on 2026-11-24 from 14:00 to 15:00 with Rahul; alert 30 minutes before."
+  },
+  {
+    "id": "2fdd8ed2-4363-45a1-be25-eb5dec4d1467",
+    "occurredAt": "2026-11-23T13:13:53.404Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "98dbfa6c-95bd-426e-b6f6-28d478d3cd66",
+    "occurredAt": "2026-11-23T13:05:52.574Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "e1de16d7-80aa-4047-80c0-cc2326830f9c",
+    "occurredAt": "2026-11-23T13:05:45.662Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "83ca3186-d700-4516-a3a4-d772de2462a8",
+    "occurredAt": "2026-11-23T12:47:47.389Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "bbd179fc-3161-4cb2-b1d5-71382bbf58cd",
+    "occurredAt": "2026-11-23T12:47:47.378Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "f249b25e-c63b-4733-b427-5ffd274227e6",
+    "occurredAt": "2026-11-23T10:58:27.626Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "execute",
+    "module": "Quotations",
+    "actionId": "17b2e902-6a0e-4176-b4b3-5a916fb9d129",
+    "summary": "Completed create action."
+  },
+  {
+    "id": "79d42478-3ef7-427f-99d1-8c4cc5bf34cd",
+    "occurredAt": "2026-11-23T10:58:23.116Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "proposal",
+    "module": "Quotations",
+    "actionId": "17b2e902-6a0e-4176-b4b3-5a916fb9d129",
+    "summary": "Quotation for Canara Bank (Regional Office): Glow Sign Board Jisme Angle — 20 ft × 30 ft = 600 Sq.ft, ₹100/Sq.ft = ₹60,000; GST 18% (₹10,800), total ₹70,800."
+  },
+  {
+    "id": "870b0991-bebd-4780-a4ce-c838b96d564e",
+    "occurredAt": "2026-11-23T10:58:23.088Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7a39c3bd-4fc6-4f13-b6ae-a7097e89b8b4",
+    "occurredAt": "2026-11-23T10:48:03.585Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "8f33c5c6-94eb-4ce9-9738-409e1d6b11a9",
+    "occurredAt": "2026-11-23T10:20:59.740Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "d74c6eb0-2acc-4ca2-b52f-ddd45129b4c6",
+    "occurredAt": "2026-11-21T14:14:42.540Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7294e8f6-92fa-486f-b0ec-9ee8bfc043bb",
+    "occurredAt": "2026-11-21T14:08:19.673Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "4d5edf13-7256-437a-80a2-2f480da1622d",
+    "occurredAt": "2026-11-21T14:07:34.022Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "89489ffc-3a85-48ea-a895-c56fa54b2e56",
+    "occurredAt": "2026-11-21T14:07:23.021Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "84b93e14-62bd-473c-9034-d23b1794c331",
+    "occurredAt": "2026-11-21T14:07:23.009Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "07c4f712-1466-4621-b88e-2badeeba02de",
+    "occurredAt": "2026-11-21T13:59:18.257Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "652f85cd-f878-4e75-9546-70dad03f4b50",
+    "occurredAt": "2026-11-21T13:59:09.476Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "53a1379c-92bf-40a7-b509-7be75be6c379",
+    "occurredAt": "2026-11-21T13:55:39.759Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "5f6419d7-7d4d-4705-9adb-387771534d8c",
+    "occurredAt": "2026-11-21T13:55:39.749Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "595c8955-7b73-4822-9bd2-80fc9a069f86",
+    "occurredAt": "2026-11-21T13:55:21.540Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "5b4b07b1-36b6-4ffa-a36f-9124ef753095",
+    "occurredAt": "2026-11-21T13:55:21.528Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "36894325-5a9a-43f7-bd8d-39ca9faa675c",
+    "occurredAt": "2026-11-21T13:55:09.668Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "aa9e1ad9-a523-4499-bd8a-7d0163c94fb8",
+    "occurredAt": "2026-11-21T13:55:09.644Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "c97e7073-1758-4331-b3da-f076ab8bcd92",
+    "occurredAt": "2026-11-21T13:26:20.984Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "22fe782c-c9c5-4c06-8580-8417218c7f3d",
+    "occurredAt": "2026-11-21T12:43:43.223Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7661f1c9-60a6-4485-9138-67364d93d2e4",
+    "occurredAt": "2026-11-21T12:43:23.493Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "a9389f09-c4e5-49c9-a201-e4511afc0b3e",
+    "occurredAt": "2026-11-21T12:43:22.164Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "f7765ffb-0182-4739-ab27-cfeac5078032",
+    "occurredAt": "2026-11-21T12:43:15.509Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "0f959789-9f11-4242-bdf3-628fa54ddd1f",
+    "occurredAt": "2026-11-21T12:43:06.808Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "e204907e-c2b8-4cc8-a4ba-a1d852659e21",
+    "occurredAt": "2026-11-21T12:42:45.410Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "9f4be850-4aa7-41e4-ab6f-45964cd524f1",
+    "occurredAt": "2026-11-21T12:42:33.539Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "fcbfc81a-c1d0-4b28-b209-425abc8bfdca",
+    "occurredAt": "2026-11-21T12:42:27.127Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "bfe5ffe7-746e-4ae2-9e1b-87e3429b4793",
+    "occurredAt": "2026-11-21T12:42:27.123Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "dacde33b-0223-4c6c-ba6e-a60fd2c7dae9",
+    "occurredAt": "2026-11-21T12:42:13.744Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "171975a9-c119-420a-8f6c-c00198a8c059",
+    "occurredAt": "2026-11-21T12:42:12.629Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "f466d470-d1a0-46fa-afab-441039c7ec7c",
+    "occurredAt": "2026-11-21T12:39:17.348Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "e3135b44-916b-4e85-8c06-9ac374d0d8f1",
+    "occurredAt": "2026-11-21T12:39:16.074Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "e625f917-8583-4401-b095-abd95ed8d726",
+    "occurredAt": "2026-11-21T12:39:10.786Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "7fafef96-b056-4379-b76b-41a8ce229fb6",
+    "occurredAt": "2026-11-21T12:39:09.372Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "818bf285-e4e8-4bad-9381-0c03ad617201",
+    "occurredAt": "2026-11-21T12:38:49.405Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "523b2b1a-6425-4dc9-bb0c-a87ab3357f3c",
+    "occurredAt": "2026-11-21T12:38:48.118Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "5827a610-734e-4aa0-b1e0-7261f37ffd6c",
+    "occurredAt": "2026-11-21T11:09:34.521Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "38e0416a-8246-4eea-9468-5f48d5997262",
+    "occurredAt": "2026-11-21T11:09:34.514Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "74048e3e-3a4c-4cf9-b9bc-112f9411ee53",
+    "occurredAt": "2026-11-21T11:08:40.028Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "14b80070-0607-4a1d-8c59-3ff87b392ce2",
+    "occurredAt": "2026-11-21T11:08:40.019Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "ccd1ed25-6fee-4296-a1d7-528ec1930fcf",
+    "occurredAt": "2026-11-21T11:08:29.382Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "24bd8b42-bdf7-4a89-82e9-11e5e743b01c",
+    "occurredAt": "2026-11-21T11:08:29.373Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "e7ce383b-4f4a-4241-bd8a-67a852c5e6f1",
+    "occurredAt": "2026-11-21T11:04:52.779Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "d857077d-660b-4467-9b7c-473209802756",
+    "occurredAt": "2026-11-21T11:04:51.162Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "dda413a9-401c-4536-bc7e-3a32ebc37919",
+    "occurredAt": "2026-11-21T10:56:13.656Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "c57429bc-d637-49f1-8bff-d82136381b83",
+    "occurredAt": "2026-11-21T10:56:12.349Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7ddde57a-36a7-43c8-ace2-babf827b9f26",
+    "occurredAt": "2026-11-21T10:54:48.078Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "0f878b11-85ed-4c55-8cfd-fbaf8fa4f219",
+    "occurredAt": "2026-11-21T10:54:48.069Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "dd1469c0-a66d-4c78-b4c5-854fde331062",
+    "occurredAt": "2026-11-21T10:53:52.724Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "7142bdaa-b955-41c1-a02c-954062a1da6c",
+    "occurredAt": "2026-11-21T10:53:52.713Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "b99a1d66-468f-47b2-93f6-cfec324ebb7a",
+    "occurredAt": "2026-11-21T10:52:59.094Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "4c54a825-6395-4ab4-a601-92babcd3be2d",
+    "occurredAt": "2026-11-21T10:52:59.085Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "df982b53-26de-46e7-97b1-97f60448b4b7",
+    "occurredAt": "2026-11-21T10:36:32.982Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "195d47e2-614c-44c2-ad1e-ab5a1ed646bd",
+    "occurredAt": "2026-11-21T10:36:06.058Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "955d8662-3a6a-4652-b84c-4595573432d4",
+    "occurredAt": "2026-11-21T10:36:06.053Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "6a7629de-c646-4a45-925b-3931e547f620",
+    "occurredAt": "2026-11-21T10:35:30.134Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "1838740e-3413-4b6a-afe6-da7b9238f2a5",
+    "occurredAt": "2026-11-21T10:35:30.115Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "bb5d3ac3-f8d3-4b43-9384-86639a1c6ffa",
+    "occurredAt": "2026-11-21T10:35:13.341Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "2807afe0-635c-422f-8b6f-ea18e9532091",
+    "occurredAt": "2026-11-21T10:35:13.336Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "79f018cb-3788-4e2c-b977-a8f3fd107ef2",
+    "occurredAt": "2026-11-21T10:18:03.629Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "d00bf954-8e1b-4837-8b68-d286364e35bd",
+    "occurredAt": "2026-11-21T10:18:02.436Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7eee862b-5ad2-46ce-aa22-f1a1f5354c9e",
+    "occurredAt": "2026-11-21T10:17:36.845Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "5e3317dd-c53f-4af0-b743-24c23a5df8bc",
+    "occurredAt": "2026-11-21T10:17:35.540Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "c03d6078-7080-4922-92c6-af64139b86ed",
+    "occurredAt": "2026-11-21T10:17:18.630Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "2eb6d49d-638c-4a64-b58f-892fb57f1f85",
+    "occurredAt": "2026-11-21T10:17:17.557Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "cf432248-a9cb-4fb0-a42b-2239a0850e71",
+    "occurredAt": "2026-11-21T10:16:57.179Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "3bf14956-3c66-40da-8311-6f481df4cbe6",
+    "occurredAt": "2026-11-21T10:16:55.965Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "ab3a41ec-4108-41cb-b022-3f15baef9fad",
+    "occurredAt": "2026-11-21T10:10:45.541Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "15f84b5c-a14a-4738-89c1-e378b2f0e871",
+    "occurredAt": "2026-11-21T10:10:30.581Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "22f47c54-10b6-4cf9-8754-b44974d62004",
+    "occurredAt": "2026-11-21T10:10:30.579Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "d1ef4ff9-79fd-4193-aafc-0ad2c9769a3e",
+    "occurredAt": "2026-11-21T10:10:07.334Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "0a8c2f7d-3b6a-4f21-b22d-78201b19a7c3",
+    "occurredAt": "2026-11-21T10:10:07.331Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "73426eca-2694-4135-a85a-2cae73b8b80c",
+    "occurredAt": "2026-11-21T09:56:26.434Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "336c8d48-cb19-4c4d-ae84-42e0e2abf729",
+    "occurredAt": "2026-11-21T09:45:38.899Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "c6c81040-7906-44da-8c17-a5bc858cc389",
+    "occurredAt": "2026-11-21T09:43:25.976Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "6d1b7c4d-5b32-4cd5-928c-52e878644df9",
+    "occurredAt": "2026-11-21T09:22:16.851Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "reject",
+    "module": "Invoices",
+    "actionId": "d9598de2-fe01-4d2d-9677-6b86b7adbd98",
+    "summary": "Rejected create action."
+  },
+  {
+    "id": "a56a9a88-ecf4-47c7-b078-aa4bf567212e",
+    "occurredAt": "2026-11-21T09:21:59.174Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "proposal",
+    "module": "Invoices",
+    "actionId": "d9598de2-fe01-4d2d-9677-6b86b7adbd98",
+    "summary": "Invoice for Bank of India (Regional Office, Bhopal): Certificate — 400 Nos × ₹10/Nos = ₹4,000; GST 18% (₹720), total ₹4,720."
+  },
+  {
+    "id": "6c75e052-222c-481f-936f-2d905d6d7e4a",
+    "occurredAt": "2026-11-21T09:21:59.165Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "12c56996-0a8b-4bf0-9f69-15a6294d92fd",
+    "occurredAt": "2026-11-21T09:07:00.129Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "execute",
+    "module": "Quotations",
+    "actionId": "72492058-a94c-4a3e-b4e1-4a1036858b86",
+    "summary": "Completed create action."
+  },
+  {
+    "id": "5517ad03-8589-486e-8c59-373d671474b2",
+    "occurredAt": "2026-11-21T09:06:44.518Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "proposal",
+    "module": "Quotations",
+    "actionId": "72492058-a94c-4a3e-b4e1-4a1036858b86",
+    "summary": "Quotation for Bank of India (bill bana do bank of india ka certicate hai 400 qty hai rate 10 per peace ka regional office me diya hai bank of india, bhopal): ka certicate hai 400 qty hai — 20 ft × 3 ft = 60 Sq.ft, ₹450/Sq.ft = ₹27,000; GST 18% (₹4,860), total ₹31,860."
+  },
+  {
+    "id": "000533b6-4dfb-463b-b1bd-c403e2c01d85",
+    "occurredAt": "2026-11-21T09:06:44.506Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "8bcf0475-edc1-4ac9-a686-c7293bca1d54",
+    "occurredAt": "2026-11-21T09:03:15.521Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "3dbb6198-d292-4cb3-831b-b17c957b76fd",
+    "occurredAt": "2026-11-21T09:02:37.172Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "execute",
+    "module": "Quotations",
+    "actionId": "6d302643-7e8f-4834-ab7d-1e3e7509a0f8",
+    "summary": "Completed create action."
+  },
+  {
+    "id": "7a545ede-7779-4df5-951b-fe321febdc24",
+    "occurredAt": "2026-11-21T09:02:31.952Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "proposal",
+    "module": "Quotations",
+    "actionId": "6d302643-7e8f-4834-ab7d-1e3e7509a0f8",
+    "summary": "Quotation for Canara Bank (Canara Regional Office ka glow sign board quotation bana do, Bhopal): Regional Office Bhopal ka glow sign board quotation bana do — 20 ft × 3 ft = 60 Sq.ft, ₹450/Sq.ft = ₹27,000; GST 18% (₹4,860), total ₹31,860."
+  },
+  {
+    "id": "7943f4bf-61de-48bf-bd3d-4fe8bfc46791",
+    "occurredAt": "2026-11-21T09:02:31.924Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "d0f2cc44-4897-4362-9129-d8f553d30143",
+    "occurredAt": "2026-11-21T08:22:54.253Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "522675a9-3d27-485c-bf4f-80350880fd2f",
+    "occurredAt": "2026-11-21T08:22:43.502Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "4d707227-6fac-4072-acfd-3c87ea1e6175",
+    "occurredAt": "2026-11-20T14:40:54.562Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "4d5a2568-7f26-42be-9cc4-9c56df037f7d",
+    "occurredAt": "2026-11-20T14:40:03.732Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "f6cb0ccb-674b-44b8-b213-583c5d9f7168",
+    "occurredAt": "2026-11-20T14:39:43.532Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "bc29ff61-104d-4828-90e0-781a2108c5a5",
+    "occurredAt": "2026-11-20T14:39:35.891Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "3e5e657a-7e27-4fa2-a3e3-8dbb8164013b",
+    "occurredAt": "2026-11-20T14:39:21.312Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "79ab3813-33ea-44d0-9f55-62854a342b23",
+    "occurredAt": "2026-11-20T14:39:16.869Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "ceb0e020-874b-4062-97ae-29230ef3d848",
+    "occurredAt": "2026-11-20T14:38:46.193Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "24fa9d98-fd68-4258-86f3-032ba24394da",
+    "occurredAt": "2026-11-20T14:38:39.581Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "8263b0c4-ccfb-4531-8021-c6390a0198ac",
+    "occurredAt": "2026-11-20T14:28:16.630Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "4d7204d2-036e-4664-abc5-19dfb311bcfc",
+    "occurredAt": "2026-11-20T14:28:07.899Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "d0085675-edf7-4030-bd35-a60e5787b5c5",
+    "occurredAt": "2026-11-20T14:10:31.686Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "a495947b-b975-438f-a5f7-00a036585fef",
+    "occurredAt": "2026-11-20T14:09:11.669Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "c35484e4-f9e9-4268-9b5a-f942d3c235a9",
+    "occurredAt": "2026-11-20T14:09:09.269Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "6741451b-d514-4a5c-9990-1425e9e322a1",
+    "occurredAt": "2026-11-20T14:08:50.011Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "cf247bd0-5d9b-4f40-aee9-bdb0d3aba5ef",
+    "occurredAt": "2026-11-20T14:08:46.119Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7126bce9-46ab-448f-8f28-b1bdfec70a1d",
+    "occurredAt": "2026-11-20T14:08:36.155Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "0c07f0b0-86d6-4df9-be81-359265b727bc",
+    "occurredAt": "2026-11-20T14:08:34.185Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "eb529e5c-7884-4b91-ae5b-4e245f6b1385",
+    "occurredAt": "2026-11-20T13:51:42.284Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "3000826e-316d-4e08-b378-887008bef881",
+    "occurredAt": "2026-11-20T13:51:31.656Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "cc62e08d-f1ae-4f26-8b91-700198875cd2",
+    "occurredAt": "2026-11-20T13:51:19.226Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "7e13b7b7-5e45-4a11-bb42-2c34d59a45ec",
+    "occurredAt": "2026-11-20T13:51:11.014Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "cf6bb2aa-5776-4595-96de-0be76633c08d",
+    "occurredAt": "2026-11-20T13:50:43.575Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "878c9e78-14cb-4a1f-b8b4-1db189ada131",
+    "occurredAt": "2026-11-20T13:50:34.357Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "0df93670-9f91-42e1-a3bf-911c656267a9",
+    "occurredAt": "2026-11-20T13:50:07.375Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "0f63bafd-2795-4f2c-b874-99588901cb7e",
+    "occurredAt": "2026-11-20T13:49:58.223Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7e26b891-6abe-40c3-baba-0cde5f913d02",
+    "occurredAt": "2026-11-20T13:48:52.707Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "c171c014-78b0-43e4-b3c1-dd2201d1e8fb",
+    "occurredAt": "2026-11-20T13:48:51.072Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "7049d322-2043-4523-85a3-8ff12adeb417",
+    "occurredAt": "2026-11-20T13:48:39.992Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "a85fae5d-3ce6-44bc-9fbd-acfd5db26a26",
+    "occurredAt": "2026-11-20T13:48:38.441Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "c2740321-019d-4ff4-8b24-03d7ee8a5247",
+    "occurredAt": "2026-11-20T13:48:30.540Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "426ee547-3f61-456f-9a21-406e13c70ea3",
+    "occurredAt": "2026-11-20T13:48:22.235Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "22d54b2a-f290-4d9e-9053-b75329e44076",
+    "occurredAt": "2026-11-20T13:27:24.731Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "eea54800-6967-4f6c-b04b-2ce8ba13b827",
+    "occurredAt": "2026-11-20T12:55:39.393Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  },
+  {
+    "id": "b162ddf9-c774-4f7b-9030-72bc2afc3f90",
+    "occurredAt": "2026-11-20T12:55:28.687Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "read",
+    "summary": "JARVIS answered a read-only ERP query."
+  },
+  {
+    "id": "8e194b1f-8e45-4e87-be8b-076650472920",
+    "occurredAt": "2026-11-20T12:55:23.697Z",
+    "userId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "userName": "Administrator",
+    "event": "chat",
+    "summary": "Boss submitted a JARVIS request."
+  }
+]

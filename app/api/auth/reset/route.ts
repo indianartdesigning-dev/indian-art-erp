@@ -10,9 +10,6 @@ import {
   writeInstallationUsers,
 } from "@/lib/installation-auth";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
 const resetAttempts = new Map<string, { count: number; resetAt: number }>();

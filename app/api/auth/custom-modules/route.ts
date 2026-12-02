@@ -9,9 +9,6 @@ import {
 import { isSameOriginRequest, sessionFromRequest } from "@/lib/installation-auth";
 import { ERP_MODULES } from "@/lib/worker-modules";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

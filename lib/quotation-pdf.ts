@@ -30,7 +30,7 @@ type PdfQuotation = {
   sgst: number;
   igst: number;
   grandTotal: number;
-  taxMode: "local" | "interstate";
+  taxMode: "local" | "interstate" | "without-gst";
   description: string;
   notes: string;
   terms: string;
@@ -40,9 +40,17 @@ type PdfQuotation = {
 };
 
 export function downloadQuotationPdf(quotation: PdfQuotation) {
-  printDocumentPreview("quotation", quotation.quotationNumber);
+  printDocumentPreview(
+    "quotation",
+    quotation.quotationNumber,
+    quotation.items.map((item) => item.productDescription),
+  );
 }
 
 export function printQuotationPdf(quotation: PdfQuotation) {
-  printDocumentPreview("quotation", quotation.quotationNumber);
+  printDocumentPreview(
+    "quotation",
+    quotation.quotationNumber,
+    quotation.items.map((item) => item.productDescription),
+  );
 }

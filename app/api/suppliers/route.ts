@@ -141,9 +141,8 @@ export async function DELETE(request: Request) {
     const suppliers = readRecords<Supplier>("suppliers.json");
     const index = suppliers.findIndex((supplier) => supplier.id === id);
     if (index < 0) return NextResponse.json({ error: "Supplier was not found." }, { status: 404 });
-    suppliers[index] = { ...suppliers[index], active: false };
-    writeRecords("suppliers.json", suppliers);
-    return NextResponse.json({ success: true, archived: true });
+    writeRecords("suppliers.json", suppliers.filter((supplier) => supplier.id !== id));
+    return NextResponse.json({ success: true, deleted: true });
   } catch (error) {
     console.error("Suppliers DELETE error:", error);
     return NextResponse.json({ error: "Supplier could not be removed." }, { status: 500 });

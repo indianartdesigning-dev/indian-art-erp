@@ -5,7 +5,6 @@ import { isSameOriginRequest, sessionFromRequest } from "@/lib/installation-auth
 import { branchKeyForRecord, workerCanAccessRecord, workerModuleAccessError } from "@/lib/worker-access";
 import type { FinalWorkDocument, FinalWorkRecord } from "@/lib/accounting-types";
 
-export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: RouteContext) {

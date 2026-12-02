@@ -1,0 +1,27 @@
+[
+  {
+    "id": "ddf1d9fc-4c23-434d-a8b4-c3e542f84efe",
+    "taskNumber": "PW-2026-0001",
+    "title": "design",
+    "description": "urgent design",
+    "category": "Design",
+    "clientId": 1,
+    "clientName": "Canara Bank",
+    "projectId": null,
+    "projectName": "",
+    "assignedToId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "assignedToName": "nomaan",
+    "department": "Regioanl office",
+    "priority": "Critical",
+    "status": "Completed",
+    "startDate": "2026-11-18",
+    "deadline": "2026-12-18",
+    "progress": 100,
+    "remarks": "",
+    "createdById": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "createdByName": "Administrator",
+    "attachmentIds": [],
+    "createdAt": "2026-11-18T13:32:15.904Z",
+    "updatedAt": "2026-11-30T11:54:18.581Z"
+  }
+]

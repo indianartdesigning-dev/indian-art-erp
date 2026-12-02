@@ -11,6 +11,7 @@ type WorkerAccount = PublicInstallationUser & {
   username: string;
   permissions: WorkerModuleId[];
   workerScopes: WorkerScopes;
+  fullAccess?: boolean;
   archivedAt?: string;
 };
 type BranchOption = { key: string; label: string };
@@ -49,16 +50,22 @@ export default function WorkerManagementPanel() {
   const [customModuleHref, setCustomModuleHref] = useState("");
   const [createPermissions, setCreatePermissions] = useState<WorkerModuleId[]>([]);
   const [createScopes, setCreateScopes] = useState<WorkerScopes>({});
+  const [createFullAccess, setCreateFullAccess] = useState(false);
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editUsername, setEditUsername] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [editPermissions, setEditPermissions] = useState<WorkerModuleId[]>([]);
   const [editScopes, setEditScopes] = useState<WorkerScopes>({});
+  const [editFullAccess, setEditFullAccess] = useState(false);
   const moduleOptions: ModuleOption[] = options.modules.length > 0
     ? options.modules
-    : workerModules.map((module) => ({ id: module.id, label: module.label, branches: [], supportsDataScope: true }));
-  const moduleIds = moduleOptions.map((module) => module.id);
+    : workerModules.map((module) => ({
+      id: module.id,
+      label: module.label,
+      branches: [],
+      supportsDataScope: module.workerEnabled && module.id !== "accounts-finance",
+    }));
 
   const loadData = async () => {
     setError("");
@@ -69,15 +76,15 @@ export default function WorkerManagementPanel() {
         fetch("/api/auth/workers/options", { cache: "no-store" }),
       ]);
       const [workerData, optionData] = await Promise.all([workersResponse.json(), optionsResponse.json()]);
-      if (!workersResponse.ok) throw new Error(errorText(workerData, "Worker accounts could not be loaded."));
-      if (!optionsResponse.ok) throw new Error(errorText(optionData, "Worker options could not be loaded."));
+      if (!workersResponse.ok) throw new Error(errorText(workerData, "Staff accounts could not be loaded."));
+      if (!optionsResponse.ok) throw new Error(errorText(optionData, "Staff options could not be loaded."));
       if (!Array.isArray(workerData) || typeof optionData !== "object" || optionData === null || !Array.isArray(optionData.modules)) {
         throw new Error("The worker management API returned an invalid response.");
       }
       setWorkers(workerData as WorkerAccount[]);
       setOptions(optionData as WorkerOptions);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Worker accounts could not be loaded.");
+      setError(loadError instanceof Error ? loadError.message : "Staff accounts could not be loaded.");
     } finally {
       setLoading(false);
     }
@@ -107,17 +114,6 @@ export default function WorkerManagementPanel() {
     });
   };
 
-  const setAllPermissions = (
-    checked: boolean,
-    setSelected: (next: WorkerModuleId[]) => void,
-    setScopes: Dispatch<SetStateAction<WorkerScopes>>,
-    modules: ModuleOption[],
-  ) => {
-    const next = checked ? [...moduleIds] : [];
-    setSelected(next);
-    setScopes(blankScopes(next, modules));
-  };
-
   const addCustomModule = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
@@ -133,7 +129,7 @@ export default function WorkerManagementPanel() {
       if (!response.ok) throw new Error(errorText(data, "Custom module could not be added."));
       setCustomModuleName("");
       setCustomModuleHref("");
-      setMessage("Custom module added and available in worker permissions.");
+      setMessage("Custom module added and available in staff permissions.");
       await loadData();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Custom module could not be added.");
@@ -180,20 +176,22 @@ export default function WorkerManagementPanel() {
           password: createPassword,
           permissions: createPermissions,
           workerScopes: createScopes,
+          fullAccess: createFullAccess,
         }),
       });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorText(data, "Worker account could not be created."));
+      if (!response.ok) throw new Error(errorText(data, "Staff account could not be created."));
       setCreateName("");
       setCreatePhone("");
       setCreateUsername("");
       setCreatePassword("");
       setCreatePermissions([]);
       setCreateScopes({});
-      setMessage("Worker account created.");
+      setCreateFullAccess(false);
+      setMessage("Staff account created.");
       await loadData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Worker account could not be created.");
+      setError(saveError instanceof Error ? saveError.message : "Staff account could not be created.");
     } finally {
       setSubmitting(false);
     }
@@ -209,6 +207,7 @@ export default function WorkerManagementPanel() {
     setEditPassword("");
     setEditPermissions([...worker.permissions]);
     setEditScopes(structuredClone(worker.workerScopes ?? blankScopes(worker.permissions, moduleOptions)));
+    setEditFullAccess(worker.fullAccess === true);
   };
 
   const submitEdit = async (event: FormEvent<HTMLFormElement>) => {
@@ -229,15 +228,16 @@ export default function WorkerManagementPanel() {
           password: editPassword,
           permissions: editPermissions,
           workerScopes: editScopes,
+          fullAccess: editFullAccess,
         }),
       });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorText(data, "Worker account could not be updated."));
+      if (!response.ok) throw new Error(errorText(data, "Staff account could not be updated."));
       setEditingId(null);
-      setMessage("Worker permissions and account details updated.");
+      setMessage("Staff permissions and account details updated.");
       await loadData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Worker account could not be updated.");
+      setError(saveError instanceof Error ? saveError.message : "Staff account could not be updated.");
     } finally {
       setSubmitting(false);
     }
@@ -254,29 +254,29 @@ export default function WorkerManagementPanel() {
         body: JSON.stringify({ id: worker.id, ...changes }),
       });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorText(data, "Worker account could not be updated."));
-      setMessage("Worker access updated.");
+      if (!response.ok) throw new Error(errorText(data, "Staff account could not be updated."));
+      setMessage("Staff access updated.");
       await loadData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Worker account could not be updated.");
+      setError(saveError instanceof Error ? saveError.message : "Staff account could not be updated.");
     } finally {
       setSubmitting(false);
     }
   };
 
   const deleteWorker = async (worker: WorkerAccount) => {
-    if (!window.confirm(`Permanently revoke ${worker.name}'s login? Submitted work records will be retained.`)) return;
+    if (!window.confirm(`Permanently revoke ${worker.name}'s staff login? Submitted work records will be retained.`)) return;
     setError("");
     setMessage("");
     setSubmitting(true);
     try {
       const response = await fetch(`/api/auth/workers?id=${encodeURIComponent(worker.id)}`, { method: "DELETE" });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorText(data, "Worker access could not be revoked."));
-      setMessage("Worker login permanently revoked. Existing work records remain intact.");
+      if (!response.ok) throw new Error(errorText(data, "Staff access could not be revoked."));
+      setMessage("Staff login permanently revoked. Existing work records remain intact.");
       await loadData();
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : "Worker access could not be revoked.");
+      setError(deleteError instanceof Error ? deleteError.message : "Staff access could not be revoked.");
     } finally {
       setSubmitting(false);
     }
@@ -287,12 +287,14 @@ export default function WorkerManagementPanel() {
     setSelected: (next: WorkerModuleId[]) => void,
     scopes: WorkerScopes,
     setScopes: Dispatch<SetStateAction<WorkerScopes>>,
+    fullAccess: boolean,
+    setFullAccess: (value: boolean) => void,
     isEditing: boolean,
   ) => (
     <div className="mt-4 space-y-3">
       <label className="flex items-center gap-3 rounded-lg border border-indigo-400/40 bg-indigo-400/10 p-3 text-sm font-semibold text-indigo-100">
-        <input type="checkbox" checked={moduleIds.every((id) => selected.includes(id))} onChange={(event) => setAllPermissions(event.target.checked, setSelected, setScopes, moduleOptions)} />
-        Full permission — every available module
+        <input type="checkbox" checked={fullAccess} onChange={(event) => setFullAccess(event.target.checked)} />
+        Full Permission — complete Admin dashboard and ERP access
       </label>
       <div className="grid gap-3 md:grid-cols-2">
         {moduleOptions.map((module) => {
@@ -337,11 +339,11 @@ export default function WorkerManagementPanel() {
     <section className="mb-8 rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-lg">
       <div className="flex flex-wrap items-center justify-between gap-3 p-5">
         <div>
-          <h2 className="text-lg font-bold">Worker ID &amp; Permissions</h2>
+          <h2 className="text-lg font-bold">Staff ID &amp; Permissions</h2>
           <p className="mt-1 text-sm text-slate-400">Create accounts, assign module and branch access, and revoke access without deleting work history. Existing API protections remain in effect.</p>
         </div>
         <button type="button" onClick={togglePanel} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500">
-          {expanded ? "Close worker panel" : "Manage workers"}
+          {expanded ? "Close staff panel" : "Manage staff"}
         </button>
       </div>
 
@@ -349,10 +351,10 @@ export default function WorkerManagementPanel() {
         <div className="space-y-6 border-t border-slate-700 p-5">
           {error && <div role="alert" className="rounded-lg border border-red-500/40 bg-red-950/60 p-3 text-sm text-red-200">{error}</div>}
           {message && <div role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-950/60 p-3 text-sm text-emerald-200">{message}</div>}
-          {loading && <p className="text-sm text-slate-400">Loading worker accounts and branch options…</p>}
+          {loading && <p className="text-sm text-slate-400">Loading staff accounts and branch options…</p>}
           <form onSubmit={addCustomModule} className="rounded-xl border border-indigo-400/40 bg-indigo-950/30 p-4">
             <h3 className="font-semibold">Add Custom Module / Button</h3>
-            <p className="mt-1 text-xs text-slate-400">Add an internal destination and make it available as a worker permission option.</p>
+            <p className="mt-1 text-xs text-slate-400">Add an internal destination and make it available as a staff permission option.</p>
             <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
               <input required maxLength={80} value={customModuleName} onChange={(event) => setCustomModuleName(event.target.value)} placeholder="Module or button name" aria-label="Custom module name" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
               <input required maxLength={500} value={customModuleHref} onChange={(event) => setCustomModuleHref(event.target.value)} placeholder="/destination-path" aria-label="Custom module destination path" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
@@ -360,32 +362,33 @@ export default function WorkerManagementPanel() {
             </div>
           </form>
           <form onSubmit={submitCreate} className="rounded-xl border border-slate-700 bg-slate-950/60 p-4">
-            <h3 className="font-semibold">Create worker account</h3>
+            <h3 className="font-semibold">Create staff account</h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input required maxLength={80} value={createName} onChange={(event) => setCreateName(event.target.value)} placeholder="Worker name" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
+              <input required maxLength={80} value={createName} onChange={(event) => setCreateName(event.target.value)} placeholder="Staff name" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
               <input required maxLength={40} value={createPhone} onChange={(event) => setCreatePhone(event.target.value)} placeholder="Mobile number" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
               <input required minLength={3} maxLength={40} pattern="[A-Za-z0-9._-]+" autoComplete="off" value={createUsername} onChange={(event) => setCreateUsername(event.target.value)} placeholder="Username / ID" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
               <input required minLength={12} maxLength={128} type="password" autoComplete="new-password" value={createPassword} onChange={(event) => setCreatePassword(event.target.value)} placeholder="Password (12+ characters)" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-400" />
             </div>
-            {renderPermissionFields(createPermissions, setCreatePermissions, createScopes, setCreateScopes, false)}
-            <button type="submit" disabled={submitting || loading} className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold hover:bg-emerald-500 disabled:opacity-50">Create worker</button>
+            {renderPermissionFields(createPermissions, setCreatePermissions, createScopes, setCreateScopes, createFullAccess, setCreateFullAccess, false)}
+            <button type="submit" disabled={submitting || loading} className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold hover:bg-emerald-500 disabled:opacity-50">Create staff account</button>
           </form>
 
           <div className="space-y-3">
-            <h3 className="font-semibold">Workers ({workers.length})</h3>
-            {workers.length === 0 && !loading && <p className="rounded-lg border border-slate-700 p-4 text-sm text-slate-400">No worker accounts have been created.</p>}
+            <h3 className="font-semibold">Staff ({workers.length})</h3>
+            {workers.length === 0 && !loading && <p className="rounded-lg border border-slate-700 p-4 text-sm text-slate-400">No staff accounts have been created.</p>}
             {workers.map((worker) => (
               <article key={worker.id} className="rounded-xl border border-slate-700 bg-slate-950/40 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <h4 className="font-semibold">{worker.name} <span className="text-xs font-normal text-slate-400">· @{worker.username}</span></h4>
-                    <p className="mt-1 text-xs text-slate-400">{worker.phone || "No phone number"} · {worker.permissions.length} module permission(s)</p>
+                    <p className="mt-1 text-xs text-slate-400">{worker.phone || "No phone number"} · {worker.fullAccess ? "Full Permission" : `${worker.permissions.length} module permission(s)`}</p>
                     <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${worker.archivedAt ? "bg-red-500/15 text-red-200" : worker.active ? "bg-emerald-500/15 text-emerald-200" : "bg-amber-500/15 text-amber-200"}`}>
                       {worker.archivedAt ? "Deleted" : worker.active ? "Active" : "Deactivated"}
                     </span>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {worker.permissions.map((id) => <span key={id} className="rounded-full bg-slate-800 px-2 py-1 text-[11px] text-slate-300">{moduleOptions.find((module) => module.id === id)?.label ?? id}</span>)}
-                      {worker.permissions.length === 0 && <span className="text-xs text-slate-500">No module access</span>}
+                      {worker.fullAccess && <span className="rounded-full bg-indigo-500/20 px-2 py-1 text-[11px] text-indigo-200">Full Permission</span>}
+                      {worker.permissions.length === 0 && !worker.fullAccess && <span className="text-xs text-slate-500">No module access</span>}
                     </div>
                     {worker.archivedAt && <p className="mt-2 text-xs text-red-300">Deleted · access permanently revoked</p>}
                   </div>
@@ -404,12 +407,12 @@ export default function WorkerManagementPanel() {
                   <form onSubmit={submitEdit} className="mt-4 border-t border-slate-700 pt-4">
                     <h4 className="font-semibold">Edit {worker.name}</h4>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                      <input required maxLength={80} value={editName} onChange={(event) => setEditName(event.target.value)} aria-label="Worker name" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
+                      <input required maxLength={80} value={editName} onChange={(event) => setEditName(event.target.value)} aria-label="Staff name" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
                       <input maxLength={40} value={editPhone} onChange={(event) => setEditPhone(event.target.value)} aria-label="Mobile number" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
                       <input required minLength={3} maxLength={40} pattern="[A-Za-z0-9._-]+" value={editUsername} onChange={(event) => setEditUsername(event.target.value)} aria-label="Username" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
                       <input minLength={12} maxLength={128} type="password" autoComplete="new-password" value={editPassword} onChange={(event) => setEditPassword(event.target.value)} placeholder="Leave password blank to keep it" aria-label="New password" className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
                     </div>
-                    {renderPermissionFields(editPermissions, setEditPermissions, editScopes, setEditScopes, true)}
+                    {renderPermissionFields(editPermissions, setEditPermissions, editScopes, setEditScopes, editFullAccess, setEditFullAccess, true)}
                     <div className="mt-4 flex gap-2">
                       <button type="submit" disabled={submitting} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500 disabled:opacity-50">Save changes</button>
                       <button type="button" onClick={() => setEditingId(null)} className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold">Cancel</button>

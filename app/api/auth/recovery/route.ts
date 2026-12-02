@@ -10,9 +10,6 @@ import {
   writeInstallationRecovery,
 } from "@/lib/installation-auth";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const RECOVERY_DURATION_MS = 30 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 const MAX_REQUESTS = 3;

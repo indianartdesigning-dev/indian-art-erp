@@ -5,7 +5,6 @@ import { sessionFromRequest } from "@/lib/installation-auth";
 import { branchKeyForRecord, workerCanAccessRecord, workerModuleAccessError } from "@/lib/worker-access";
 import type { FinalWorkRecord } from "@/lib/accounting-types";
 
-export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ id: string; documentId: string }> };
 
 export async function GET(request: Request, { params }: RouteContext) {

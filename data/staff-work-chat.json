@@ -1,0 +1,102 @@
+[
+  {
+    "id": "632dd400-edd5-4cdd-adab-77143cae0d8d",
+    "staffId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "senderId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "senderName": "Administrator",
+    "senderRole": "admin",
+    "text": "1- size \r\n2- desgin\r\n3- Print",
+    "workTag": "working today",
+    "status": "",
+    "createdAt": "2026-11-30T15:10:11.086Z",
+    "adminReadAt": "2026-11-30T15:10:11.086Z"
+  },
+  {
+    "id": "37e7e096-5004-4880-b86c-0f5cb25e4302",
+    "staffId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "senderId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "senderName": "nomaan",
+    "senderRole": "admin",
+    "text": "1- Printer erroor in machine",
+    "workTag": "word done not possbile today",
+    "status": "",
+    "createdAt": "2026-11-30T15:11:25.285Z",
+    "adminReadAt": "2026-11-30T15:11:25.285Z"
+  },
+  {
+    "id": "c1b0037e-7489-449e-9185-b4879f1f2557",
+    "staffId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "senderId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "senderName": "Administrator",
+    "senderRole": "admin",
+    "text": "fdf",
+    "workTag": "hi",
+    "status": "",
+    "createdAt": "2026-12-01T11:56:21.604Z",
+    "adminReadAt": "2026-12-01T11:56:21.604Z",
+    "threadType": "direct",
+    "threadId": "admin__cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "participantAId": "admin",
+    "participantBId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "readBy": [
+      "cd068d57-9415-4825-8650-8bbf07aef5f7"
+    ]
+  },
+  {
+    "id": "edbd2ba7-6f8e-42fc-b292-c0c37a700563",
+    "staffId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "threadId": "admin__cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "threadType": "direct",
+    "participantAId": "admin",
+    "participantBId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "senderId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "senderName": "Admin",
+    "senderRole": "admin",
+    "text": "45",
+    "workTag": "1- size  2- desgin 3- Print",
+    "status": "",
+    "createdAt": "2026-12-02T09:50:35.114Z",
+    "readBy": [
+      "admin"
+    ],
+    "adminReadAt": "2026-12-02T09:50:35.114Z"
+  },
+  {
+    "id": "a831e0fe-80b2-4bc7-a3bd-02070e522118",
+    "staffId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "threadId": "admin__cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "threadType": "direct",
+    "participantAId": "admin",
+    "participantBId": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "senderId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "senderName": "Admin",
+    "senderRole": "admin",
+    "text": "1- size\r\n2- racky\r\n3- nw",
+    "workTag": "today work",
+    "status": "",
+    "createdAt": "2026-12-02T09:51:10.349Z",
+    "readBy": [
+      "admin"
+    ],
+    "adminReadAt": "2026-12-02T09:51:10.349Z"
+  },
+  {
+    "id": "a818491f-26d1-4405-b480-5b629bcaa951",
+    "staffId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "threadId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5__admin",
+    "threadType": "direct",
+    "participantAId": "84cb48d6-2a70-46f6-a4bd-ad11ff2d3ae5",
+    "participantBId": "admin",
+    "senderId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "senderName": "Admin",
+    "senderRole": "admin",
+    "text": "1- digital screen boi ki \r\n2- New screen canara",
+    "workTag": "",
+    "status": "",
+    "createdAt": "2026-12-02T09:52:14.374Z",
+    "readBy": [
+      "admin"
+    ],
+    "adminReadAt": "2026-12-02T09:52:14.374Z"
+  }
+]

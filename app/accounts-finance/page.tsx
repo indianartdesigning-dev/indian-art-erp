@@ -63,6 +63,7 @@ export default function AccountsFinancePage() {
   const [followUpError, setFollowUpError] = useState("");
   const [followUpLoading, setFollowUpLoading] = useState(true);
   const [followUpDialogOpen, setFollowUpDialogOpen] = useState(false);
+  const [editingFollowUpId, setEditingFollowUpId] = useState<number | null>(null);
   const [followUpForm, setFollowUpForm] = useState({
     clientName: "",
     contactNumber: "",
@@ -176,31 +177,131 @@ export default function AccountsFinancePage() {
     }
   };
 
-  const addFollowUp = async (event: FormEvent<HTMLFormElement>) => {
+  const saveFollowUp = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSavingFollowUp(true);
     setFollowUpError("");
+    const recordId = editingFollowUpId;
     try {
       const response = await fetch("/api/payment-followups", {
-        method: "POST",
+        method: recordId === null ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(followUpForm),
+        body: JSON.stringify(recordId === null ? followUpForm : { id: recordId, ...followUpForm }),
       });
       const data: unknown = await response.json();
       if (!response.ok) {
         const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
           ? data.error
-          : "Payment follow-up could not be saved.";
+          : recordId === null ? "Payment follow-up could not be saved." : "Payment follow-up could not be updated.";
         throw new Error(message);
       }
       const savedFollowUp = data as PaymentFollowUp;
-      setFollowUps((current) => [savedFollowUp, ...current]);
+      setFollowUps((current) => recordId === null
+        ? [savedFollowUp, ...current]
+        : current.map((entry) => entry.id === recordId ? savedFollowUp : entry));
       setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", remarks: "" });
+      setEditingFollowUpId(null);
     } catch (saveError) {
       setFollowUpError(saveError instanceof Error ? saveError.message : "Payment follow-up could not be saved.");
     } finally {
       setSavingFollowUp(false);
     }
+  };
+
+  const startEditFollowUp = (entry: PaymentFollowUp) => {
+    setEditingFollowUpId(entry.id);
+    setFollowUpForm({
+      clientName: entry.clientName,
+      contactNumber: entry.contactNumber,
+      invoiceNumber: entry.invoiceNumber,
+      totalAmount: String(entry.totalAmount),
+      dueDate: entry.dueDate,
+      status: entry.status,
+      remarks: "",
+    });
+    setFollowUpError("");
+  };
+
+  const cancelEditFollowUp = () => {
+    setEditingFollowUpId(null);
+    setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", remarks: "" });
+    setFollowUpError("");
+  };
+
+  const deleteFollowUp = async (entry: PaymentFollowUp) => {
+    if (!window.confirm(`Permanently delete the payment follow-up for invoice ${entry.invoiceNumber}? This cannot be undone.`)) return;
+    setSavingFollowUpId(entry.id);
+    setFollowUpError("");
+    try {
+      const response = await fetch("/api/payment-followups", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.id }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Payment follow-up could not be deleted.";
+        throw new Error(message);
+      }
+      setFollowUps((current) => current.filter((followUp) => followUp.id !== entry.id));
+      if (editingFollowUpId === entry.id) cancelEditFollowUp();
+    } catch (deleteError) {
+      setFollowUpError(deleteError instanceof Error ? deleteError.message : "Payment follow-up could not be deleted.");
+    } finally {
+      setSavingFollowUpId(null);
+    }
+  };
+
+  const downloadFollowUps = (format: "csv" | "xls") => {
+    const remarksCount = Math.max(0, ...followUps.map((entry) => entry.remarksHistory.length));
+    const headers = [
+      "Sr. No.", "Client Name", "Client Contact Number", "Invoice Number", "Total Amount",
+      "Due Date", "Payment Status", "Remarks History",
+      ...Array.from({ length: remarksCount }, (_unused, index) => `Remark ${index + 1}`),
+    ];
+    const rows = followUps.map((entry, index) => {
+      const remarks = [...entry.remarksHistory].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((remark) => {
+        const date = new Date(remark.createdAt);
+        const timestamp = Number.isNaN(date.getTime())
+          ? remark.createdAt
+          : date.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+        return `[${timestamp}]: ${remark.text}`;
+      });
+      return [
+        String(index + 1),
+        entry.clientName,
+        entry.contactNumber,
+        entry.invoiceNumber,
+        String(entry.totalAmount),
+        entry.dueDate,
+        entry.status,
+        remarks.join("\n"),
+        ...Array.from({ length: remarksCount }, (_unused, remarkIndex) => remarks[remarkIndex] ?? ""),
+      ];
+    });
+    const filename = `payment-follow-ups-${new Date().toISOString().slice(0, 10)}`;
+    if (format === "csv") {
+      const csv = [headers, ...rows]
+        .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, "\"\"")}"`).join(","))
+        .join("\r\n");
+      const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${filename}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const table = `<table border="1"><thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td style="white-space:pre-wrap">${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const url = URL.createObjectURL(new Blob([`\ufeff<html><body>${table}</body></html>`], { type: "application/vnd.ms-excel;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${filename}.xls`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const updateFollowUp = async (id: number, changes: { status?: PaymentFollowUp["status"]; contactNumber?: string; newRemark?: string }) => {
@@ -333,11 +434,16 @@ export default function AccountsFinancePage() {
                   <h2 id="payment-follow-up-dialog-title" className="text-xl font-bold tracking-tight text-slate-900">Payment Follow-up</h2>
                   <p className="mt-1 text-sm text-slate-500">Track payments and keep a timestamped history of every client conversation.</p>
                 </div>
-                <button type="button" autoFocus onClick={() => setFollowUpDialogOpen(false)} aria-label="Close payment follow-up" className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800">✕</button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button type="button" onClick={() => downloadFollowUps("xls")} className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 sm:text-sm">Download Excel</button>
+                  <button type="button" onClick={() => downloadFollowUps("csv")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:text-sm">Download CSV</button>
+                  <button type="button" autoFocus onClick={() => setFollowUpDialogOpen(false)} aria-label="Close payment follow-up" className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800">✕</button>
+                </div>
               </header>
 
               <div className="overflow-y-auto p-4 sm:p-6">
-                <form onSubmit={addFollowUp} className="mb-6 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 xl:grid-cols-4">
+                <form onSubmit={saveFollowUp} className="mb-6 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {editingFollowUpId !== null && <p className="sm:col-span-2 xl:col-span-4 text-sm font-bold text-amber-800">Editing payment follow-up #{editingFollowUpId}</p>}
                   <label className="text-xs font-semibold text-slate-600">
                     Client Name
                     <input required maxLength={160} value={followUpForm.clientName} onChange={(event) => setFollowUpForm((current) => ({ ...current, clientName: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
@@ -365,75 +471,88 @@ export default function AccountsFinancePage() {
                       <option value="Paid">Paid</option>
                     </select>
                   </label>
-                  <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
-                    Initial Remark (optional)
-                    <input maxLength={2000} value={followUpForm.remarks} onChange={(event) => setFollowUpForm((current) => ({ ...current, remarks: event.target.value }))} placeholder="Add an initial follow-up note" className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
-                  </label>
+                  {editingFollowUpId === null ? (
+                    <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
+                      Initial Remark (optional)
+                      <input maxLength={2000} value={followUpForm.remarks} onChange={(event) => setFollowUpForm((current) => ({ ...current, remarks: event.target.value }))} placeholder="Add an initial follow-up note" className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                    </label>
+                  ) : <p className="self-center text-xs text-slate-500 sm:col-span-2">Existing remarks history is preserved; add new remarks from the record row.</p>}
                   <div className="sm:col-span-2 xl:col-span-4">
                     <button type="submit" disabled={savingFollowUp} className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60">
-                      {savingFollowUp ? "Saving follow-up..." : "Add Follow-up"}
+                      {savingFollowUp ? "Saving follow-up..." : editingFollowUpId === null ? "Add Follow-up" : "Update Follow-up"}
                     </button>
+                    {editingFollowUpId !== null && <button type="button" onClick={cancelEditFollowUp} disabled={savingFollowUp} className="ml-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">Cancel</button>}
                   </div>
                 </form>
 
                 {followUpError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{followUpError}</p>}
 
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-[1380px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                      <tr>
-                        <th scope="col" className="px-4 py-3 font-semibold">Client Name</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Client Contact Number</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Invoice Number</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Total Amount</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Due Date</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Payment Status</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Remarks History</th>
-                        <th scope="col" className="px-4 py-3 font-semibold">Add Remark</th>
-                      </tr>
+                <div className="space-y-3 xl:hidden">
+                  {followUpLoading ? <p className="rounded-xl border border-slate-200 py-8 text-center text-sm text-slate-500">Loading payment follow-ups...</p>
+                    : followUps.length ? followUps.map((entry, index) => (
+                      <article key={entry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Sr. No. {index + 1} · Invoice {entry.invoiceNumber}</p><h3 className="mt-1 font-bold text-slate-900">{entry.clientName}</h3></div>
+                          <select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => void updateFollowUp(entry.id, { status: event.target.value as PaymentFollowUp["status"] })} className={`rounded-full border px-3 py-1.5 text-xs font-semibold outline-none disabled:opacity-60 ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+                            <option value="Paid">Paid</option><option value="Unpaid">Pending / Unpaid</option>
+                          </select>
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                          <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Client Contact Number</p>{entry.contactNumber ? <a href={`tel:${entry.contactNumber.replace(/[^\d+]/g, "")}`} className="break-all font-medium text-amber-700">{entry.contactNumber}</a> : <p className="text-slate-400">Not provided</p>}</div>
+                          <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Total Amount</p><p className="font-semibold">{money(entry.totalAmount)}</p></div>
+                          <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Due Date</p><p>{new Date(`${entry.dueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</p></div>
+                        </div>
+                        <div className="mt-4 border-t border-slate-100 pt-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Remarks History</p>
+                          <ol className="mt-2 space-y-2">
+                            {entry.remarksHistory.length ? entry.remarksHistory.map((remark, remarkIndex) => (
+                              <li key={`${entry.id}-${remark.createdAt}-${remarkIndex}`} className="border-l-2 border-amber-200 pl-3">
+                                <time dateTime={remark.createdAt} className="block text-[11px] font-medium text-slate-400">{new Date(remark.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "medium" })}</time>
+                                <p className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">{remark.text}</p>
+                              </li>
+                            )) : <li className="text-xs text-slate-400">No remarks yet</li>}
+                          </ol>
+                          <label className="mt-3 block text-xs font-semibold text-slate-600">Add Remark
+                            <textarea aria-label={`New remark for ${entry.invoiceNumber}`} rows={2} maxLength={2000} value={newRemarkDrafts[entry.id] ?? ""} disabled={savingFollowUpId === entry.id} onChange={(event) => setNewRemarkDrafts((current) => ({ ...current, [entry.id]: event.target.value }))} placeholder="Add a dated follow-up note" className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-800 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 disabled:opacity-60" />
+                          </label>
+                          <button type="button" disabled={savingFollowUpId === entry.id || !(newRemarkDrafts[entry.id] ?? "").trim()} onClick={() => void addFollowUpRemark(entry.id)} className="mt-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:border-amber-300 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
+                            {savingFollowUpId === entry.id ? "Saving..." : "Add to History"}
+                          </button>
+                        </div>
+                        <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-3">
+                          <button type="button" onClick={() => startEditFollowUp(entry)} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50">Edit</button>
+                          <button type="button" disabled={savingFollowUpId === entry.id} onClick={() => void deleteFollowUp(entry)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Delete</button>
+                        </div>
+                      </article>
+                    )) : <p className="rounded-xl border border-slate-200 py-8 text-center text-sm text-slate-500">No payment follow-ups yet. Add one using the form above.</p>}
+                </div>
+
+                <div className="hidden overflow-hidden rounded-xl border border-slate-200 xl:block">
+                  <table className="w-full table-fixed text-left text-xs 2xl:text-sm">
+                    <colgroup>
+                      <col style={{ width: "4%" }} /><col style={{ width: "11%" }} /><col style={{ width: "9%" }} />
+                      <col style={{ width: "8%" }} /><col style={{ width: "8%" }} /><col style={{ width: "8%" }} />
+                      <col style={{ width: "9%" }} /><col style={{ width: "19%" }} /><col style={{ width: "14%" }} /><col style={{ width: "10%" }} />
+                    </colgroup>
+                    <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 2xl:text-xs">
+                      <tr>{["Sr. No.", "Client Name", "Client Contact", "Invoice", "Total Amount", "Due Date", "Payment Status", "Remarks History", "Add Remark", "Actions"].map((label) => <th key={label} scope="col" className="break-words px-2 py-3 font-semibold">{label}</th>)}</tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {followUpLoading ? (
-                        <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">Loading payment follow-ups...</td></tr>
-                      ) : followUps.length ? followUps.map((entry) => (
-                        <tr key={entry.id} className="align-top">
-                          <td className="px-4 py-3 font-medium text-slate-800">{entry.clientName}</td>
-                          <td className="px-4 py-3">
-                            {entry.contactNumber
-                              ? <a href={`tel:${entry.contactNumber.replace(/[^\d+]/g, "")}`} className="whitespace-nowrap font-medium text-amber-700 hover:text-amber-800">{entry.contactNumber}</a>
-                              : <span className="text-slate-400">Not provided</span>}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600">{entry.invoiceNumber}</td>
-                          <td className="px-4 py-3 font-medium text-slate-800">{money(entry.totalAmount)}</td>
-                          <td className="px-4 py-3 text-slate-600">{new Date(`${entry.dueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                          <td className="px-4 py-3">
-                            <select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => void updateFollowUp(entry.id, { status: event.target.value as PaymentFollowUp["status"] })} className={`rounded-full border px-3 py-1.5 text-xs font-semibold outline-none disabled:opacity-60 ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
-                              <option value="Paid">Paid</option>
-                              <option value="Unpaid">Pending / Unpaid</option>
-                            </select>
-                          </td>
-                          <td className="px-4 py-3">
-                            <ol className="max-h-44 min-w-64 space-y-3 overflow-y-auto">
-                              {entry.remarksHistory.length ? entry.remarksHistory.map((remark, index) => (
-                                <li key={`${entry.id}-${remark.createdAt}-${index}`} className="border-l-2 border-amber-200 pl-3">
-                                  <time dateTime={remark.createdAt} className="block text-[11px] font-medium text-slate-400">{new Date(remark.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "medium" })}</time>
-                                  <p className="mt-0.5 whitespace-pre-wrap text-xs leading-5 text-slate-700">{remark.text}</p>
-                                </li>
-                              )) : <li className="text-xs text-slate-400">No remarks yet</li>}
-                            </ol>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex min-w-56 flex-col gap-2">
-                              <textarea aria-label={`New remark for ${entry.invoiceNumber}`} rows={2} maxLength={2000} value={newRemarkDrafts[entry.id] ?? ""} disabled={savingFollowUpId === entry.id} onChange={(event) => setNewRemarkDrafts((current) => ({ ...current, [entry.id]: event.target.value }))} placeholder="Add a dated follow-up note" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 disabled:opacity-60" />
-                              <button type="button" disabled={savingFollowUpId === entry.id || !(newRemarkDrafts[entry.id] ?? "").trim()} onClick={() => void addFollowUpRemark(entry.id)} className="self-start whitespace-nowrap rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-amber-300 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
-                                {savingFollowUpId === entry.id ? "Saving..." : "Add to History"}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )) : (
-                        <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No payment follow-ups yet. Add one using the form above.</td></tr>
-                      )}
+                      {followUpLoading ? <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">Loading payment follow-ups...</td></tr>
+                        : followUps.length ? followUps.map((entry, index) => (
+                          <tr key={entry.id} className="align-top">
+                            <td className="px-2 py-3 text-center font-bold text-slate-500">{index + 1}</td>
+                            <td className="break-words px-2 py-3 font-medium text-slate-800">{entry.clientName}</td>
+                            <td className="break-all px-2 py-3">{entry.contactNumber ? <a href={`tel:${entry.contactNumber.replace(/[^\d+]/g, "")}`} className="font-medium text-amber-700 hover:text-amber-800">{entry.contactNumber}</a> : <span className="text-slate-400">Not provided</span>}</td>
+                            <td className="break-words px-2 py-3 text-slate-600">{entry.invoiceNumber}</td>
+                            <td className="break-words px-2 py-3 font-medium text-slate-800">{money(entry.totalAmount)}</td>
+                            <td className="break-words px-2 py-3 text-slate-600">{new Date(`${entry.dueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                            <td className="px-2 py-3"><select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => void updateFollowUp(entry.id, { status: event.target.value as PaymentFollowUp["status"] })} className={`max-w-full rounded-full border px-2 py-1.5 text-[10px] font-semibold outline-none disabled:opacity-60 2xl:text-xs ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}><option value="Paid">Paid</option><option value="Unpaid">Unpaid</option></select></td>
+                            <td className="break-words px-2 py-3"><ol className="max-h-40 space-y-2 overflow-y-auto">{entry.remarksHistory.length ? entry.remarksHistory.map((remark, remarkIndex) => <li key={`${entry.id}-${remark.createdAt}-${remarkIndex}`} className="border-l-2 border-amber-200 pl-2"><time dateTime={remark.createdAt} className="block text-[10px] font-medium text-slate-400">{new Date(remark.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</time><p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-slate-700">{remark.text}</p></li>) : <li className="text-[11px] text-slate-400">No remarks yet</li>}</ol></td>
+                            <td className="px-2 py-3"><div className="flex flex-col gap-2"><textarea aria-label={`New remark for ${entry.invoiceNumber}`} rows={2} maxLength={2000} value={newRemarkDrafts[entry.id] ?? ""} disabled={savingFollowUpId === entry.id} onChange={(event) => setNewRemarkDrafts((current) => ({ ...current, [entry.id]: event.target.value }))} placeholder="Add a dated note" className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-amber-400 disabled:opacity-60" /><button type="button" disabled={savingFollowUpId === entry.id || !(newRemarkDrafts[entry.id] ?? "").trim()} onClick={() => void addFollowUpRemark(entry.id)} className="self-start rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-700 hover:border-amber-300 hover:bg-amber-50 disabled:opacity-50">Add to History</button></div></td>
+                            <td className="px-2 py-3"><div className="flex flex-col gap-2"><button type="button" onClick={() => startEditFollowUp(entry)} className="rounded-lg border border-blue-200 px-2 py-1.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 2xl:text-xs">Edit</button><button type="button" disabled={savingFollowUpId === entry.id} onClick={() => void deleteFollowUp(entry)} className="rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 2xl:text-xs">Delete</button></div></td>
+                          </tr>
+                        )) : <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">No payment follow-ups yet. Add one using the form above.</td></tr>}
                     </tbody>
                   </table>
                 </div>

@@ -40,7 +40,7 @@ export type DocumentColumnSettings = {
   layouts: DocumentColumnLayout[];
 };
 
-export type DocumentTaxMode = "local" | "interstate";
+export type DocumentTaxMode = "local" | "interstate" | "without-gst";
 
 export type DocumentItemValues = {
   productName: string;
@@ -170,7 +170,8 @@ export function documentColumnsForTemplate(
   surface: "pdf" | "print",
 ): DocumentColumn[] {
   const visibleColumns = columns.filter((column) => !isDiscountDocumentColumn(column)
-    && (surface === "pdf" ? column.visibleInPdf : column.visibleInPrint));
+    && (surface === "pdf" ? column.visibleInPdf : column.visibleInPrint)
+    && (taxMode !== "without-gst" || (column.id !== "gst" && column.type !== "GST (%)")));
   if (templateId !== "tally-classic") return visibleColumns;
 
   const makeColumn = (id: string, label: string): DocumentColumn => ({
@@ -189,8 +190,8 @@ export function documentColumnsForTemplate(
     makeColumn("tally-quantity", "Qty / Unit"),
     makeColumn("tally-rate", "Rate"),
     makeColumn("taxable-value", "Taxable Value"),
-    makeColumn("gst", "GST %"),
-    ...(taxMode === "local"
+    ...(taxMode === "without-gst" ? [] : [makeColumn("gst", "GST %")]),
+    ...(taxMode === "without-gst" ? [] : taxMode === "local"
       ? [makeColumn("cgst-value", "CGST"), makeColumn("sgst-value", "SGST")]
       : [makeColumn("igst-value", "IGST")]),
     makeColumn("amount", "Net Amount"),

@@ -34,7 +34,7 @@ export type InvoicePdfData = {
   shipToSameAsBillTo: boolean;
   shipTo: ShipToDetails & { email: string };
   items: InvoicePdfItem[];
-  taxMode: "local" | "interstate";
+  taxMode: "local" | "interstate" | "without-gst";
   paymentTerms: string;
   subtotal: number;
   discountAmount: number;
@@ -53,9 +53,17 @@ export type InvoicePdfData = {
 };
 
 export function downloadInvoicePdf(invoice: InvoicePdfData) {
-  printDocumentPreview("invoice", invoice.invoiceNumber);
+  printDocumentPreview(
+    "invoice",
+    invoice.invoiceNumber,
+    invoice.items.map((item) => item.productDescription),
+  );
 }
 
 export function printInvoicePdf(invoice: InvoicePdfData) {
-  printDocumentPreview("invoice", invoice.invoiceNumber);
+  printDocumentPreview(
+    "invoice",
+    invoice.invoiceNumber,
+    invoice.items.map((item) => item.productDescription),
+  );
 }

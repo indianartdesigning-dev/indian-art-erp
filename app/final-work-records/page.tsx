@@ -86,6 +86,7 @@ export default function FinalWorkRecordsPage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pdfGeneratingId, setPdfGeneratingId] = useState<number | null>(null);
+  const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const pageSize = 25;
@@ -253,13 +254,29 @@ export default function FinalWorkRecordsPage() {
     finally { setSaving(false); }
   };
 
-  const archiveRecord = async (record: FinalWorkRecord) => {
-    if (!window.confirm(`Archive ${record.recordNumber}? The work record and its documents will be preserved.`)) return;
-    const response = await fetch("/api/final-work-records", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: record.id }) });
-    const data = await response.json();
-    if (!response.ok) { setError(data.error || "Record could not be archived."); return; }
-    setSelectedRecord(null);
-    await loadRecords(companyId);
+  const deleteRecord = async (record: FinalWorkRecord) => {
+    if (!window.confirm(`Permanently delete ${record.recordNumber} and all linked documents? This cannot be undone.`)) return;
+    setDeletingRecordId(record.id);
+    setError("");
+    setSuccess("");
+    try {
+      const response = await fetch("/api/final-work-records", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: record.id }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Final work record could not be deleted.");
+      setRecords((current) => current.filter((entry) => entry.id !== record.id));
+      setPage(0);
+      setSelectedRecord(null);
+      setSuccess(`${record.recordNumber} deleted successfully.`);
+      if (typeof data.warning === "string") setError(data.warning);
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Final work record could not be deleted.");
+    } finally {
+      setDeletingRecordId(null);
+    }
   };
 
   const uploadDocument = async (event: FormEvent<HTMLFormElement>) => {
@@ -394,7 +411,27 @@ export default function FinalWorkRecordsPage() {
         <input type="search" aria-label="Search final work records" placeholder="Search record, work order, location" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} className={`${inputClass} sm:col-span-2 xl:col-span-3`} />
       </div>
       <div className="overflow-x-auto rounded-md border border-slate-200 bg-white"><table className="w-full min-w-[1450px]"><thead className="bg-slate-50"><tr className="text-left text-xs font-semibold uppercase text-slate-500"><th className="px-3 py-3">Record No.</th><th className="px-3 py-3">Work / Project</th><th className="px-3 py-3">Department / Client / Company</th><th className="px-3 py-3">Work Order</th><th className="px-3 py-3">Location</th><th className="px-3 py-3 text-right">Value</th><th className="px-3 py-3">Dates</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Certificate</th><th className="px-3 py-3">Authorized Officer</th><th className="px-3 py-3">Documents</th><th className="px-3 py-3">Actions</th></tr></thead><tbody>
-        {loading ? <tr><td colSpan={12} className="p-10 text-center text-sm text-slate-500">Loading records...</td></tr> : pageRecords.length ? pageRecords.map((record) => <tr key={record.id} className="border-t border-slate-100"><td className="px-3 py-3 font-mono text-xs">{record.recordNumber}</td><td className="px-3 py-3 text-sm font-semibold">{record.workName}</td><td className="px-3 py-3 text-sm">{record.workForName}{record.clientName && <span className="block text-xs text-slate-500">{record.clientName}</span>}</td><td className="px-3 py-3 text-sm">{record.workOrderNumber || "-"}<span className="block text-xs text-slate-500">{record.workOrderDate || ""}</span></td><td className="px-3 py-3 text-sm">{record.workLocation || "-"}</td><td className="px-3 py-3 text-right">{money(record.workValue)}</td><td className="px-3 py-3 text-xs">{record.workStartDate || "-"}<span className="block">{record.completionDate || "No completion date"}</span></td><td className="px-3 py-3 text-sm">{record.status}</td><td className="px-3 py-3 text-sm">{record.documents.some((document) => document.kind === "certificate") ? "Available" : "Not uploaded"}</td><td className="px-3 py-3 text-sm">{record.certificateOfficerName || "-"}<span className="block text-xs text-slate-500">{record.certificateOfficerDesignation}</span></td><td className="px-3 py-3 text-sm">{record.documents.length} file{record.documents.length === 1 ? "" : "s"}</td><td className="px-3 py-3 whitespace-nowrap"><button type="button" onClick={() => { setSelectedRecord(record); setError(""); }} className="mr-1 rounded border px-2 py-1 text-xs">View</button><button type="button" onClick={() => openEdit(record)} className="mr-1 rounded border px-2 py-1 text-xs">Edit</button><button type="button" onClick={() => void downloadRecordPdf(record)} disabled={pdfGeneratingId === record.id} className="mr-1 rounded border px-2 py-1 text-xs disabled:opacity-50">{pdfGeneratingId === record.id ? "Preparing..." : "PDF"}</button><button type="button" onClick={() => void archiveRecord(record)} className="rounded border border-red-200 px-2 py-1 text-xs text-red-700">Archive</button></td></tr>) : <tr><td colSpan={12} className="p-10 text-center text-sm text-slate-500">No final work records match these filters.</td></tr>}
+        {loading ? <tr><td colSpan={12} className="p-10 text-center text-sm text-slate-500">Loading records...</td></tr> : pageRecords.length ? pageRecords.map((record) => (
+          <tr key={record.id} className="border-t border-slate-100">
+            <td className="px-3 py-3 font-mono text-xs">{record.recordNumber}</td>
+            <td className="px-3 py-3 text-sm font-semibold">{record.workName}</td>
+            <td className="px-3 py-3 text-sm">{record.workForName}{record.clientName && <span className="block text-xs text-slate-500">{record.clientName}</span>}</td>
+            <td className="px-3 py-3 text-sm">{record.workOrderNumber || "-"}<span className="block text-xs text-slate-500">{record.workOrderDate || ""}</span></td>
+            <td className="px-3 py-3 text-sm">{record.workLocation || "-"}</td>
+            <td className="px-3 py-3 text-right">{money(record.workValue)}</td>
+            <td className="px-3 py-3 text-xs">{record.workStartDate || "-"}<span className="block">{record.completionDate || "No completion date"}</span></td>
+            <td className="px-3 py-3 text-sm">{record.status}</td>
+            <td className="px-3 py-3 text-sm">{record.documents.some((document) => document.kind === "certificate") ? "Available" : "Not uploaded"}</td>
+            <td className="px-3 py-3 text-sm">{record.certificateOfficerName || "-"}<span className="block text-xs text-slate-500">{record.certificateOfficerDesignation}</span></td>
+            <td className="px-3 py-3 text-sm">{record.documents.length} file{record.documents.length === 1 ? "" : "s"}</td>
+            <td className="px-3 py-3 whitespace-nowrap">
+              <button type="button" onClick={() => { setSelectedRecord(record); setError(""); }} className="mr-1 rounded border px-2 py-1 text-xs">View</button>
+              <button type="button" onClick={() => openEdit(record)} className="mr-1 rounded border px-2 py-1 text-xs">Edit</button>
+              <button type="button" onClick={() => void downloadRecordPdf(record)} disabled={pdfGeneratingId === record.id} className="mr-1 rounded border px-2 py-1 text-xs disabled:opacity-50">{pdfGeneratingId === record.id ? "Preparing..." : "PDF"}</button>
+              <button type="button" onClick={() => void deleteRecord(record)} disabled={deletingRecordId === record.id} className="rounded border border-red-200 px-2 py-1 text-xs text-red-700 disabled:opacity-50">{deletingRecordId === record.id ? "Deleting..." : "Delete"}</button>
+            </td>
+          </tr>
+        )) : <tr><td colSpan={12} className="p-10 text-center text-sm text-slate-500">No final work records match these filters.</td></tr>}
       </tbody></table></div>
       <div className="flex items-center justify-between text-sm text-slate-600"><span>{filtered.length ? `${page * pageSize + 1}-${Math.min((page + 1) * pageSize, filtered.length)} of ${filtered.length}` : "0 records"}</span><div className="flex gap-2"><button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))} className="rounded border border-slate-300 px-3 py-1.5 disabled:opacity-40">Previous</button><span className="px-2 py-1.5">Page {page + 1} of {pageCount}</span><button type="button" disabled={page + 1 >= pageCount} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} className="rounded border border-slate-300 px-3 py-1.5 disabled:opacity-40">Next</button></div></div>
     </section>

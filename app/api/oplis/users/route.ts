@@ -2,16 +2,14 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 
-export const dynamic = 'force-dynamic';
-
 const DATA_DIR = path.join(process.cwd(), 'data');
 const USERS_FILE = path.join(DATA_DIR, 'oplis-users.json');
 
-// Default initial user (Boss)
+// Default initial administrator
 const INITIAL_USERS = [
   {
     id: 'user-boss',
-    name: 'Boss / Admin',
+    name: 'Admin',
     pin: '1990',
     role: 'boss'
   }
@@ -140,7 +138,7 @@ export async function DELETE(req: Request) {
 
     if (userId === 'user-boss') {
       return NextResponse.json(
-        { success: false, error: 'Primary Boss account delete nahi kiya ja sakta.' },
+        { success: false, error: 'Primary Admin account delete nahi kiya ja sakta.' },
         { status: 400 }
       );
     }

@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "id": 1,
+    "clientName": "amit",
+    "contactNumber": "6546546546",
+    "invoiceNumber": "4545",
+    "totalAmount": 45454,
+    "dueDate": "2026-10-10",
+    "status": "Paid",
+    "remarksHistory": [
+      {
+        "text": "notin",
+        "createdAt": "2026-12-01T07:33:14.276Z"
+      },
+      {
+        "text": "no",
+        "createdAt": "2026-12-01T07:33:24.476Z"
+      },
+      {
+        "text": "fjsadlfjksdakf",
+        "createdAt": "2026-12-01T11:52:25.780Z"
+      }
+    ],
+    "createdAt": "2026-12-01T07:33:14.276Z"
+  }
+]

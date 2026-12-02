@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
 
-export const dynamic = "force-dynamic";
-
 import { readCompanies } from "@/lib/company-data";
 import { amountInDateRange, financialYearRange, roundMoney } from "@/lib/accounting-math";
 import { readRecords } from "@/lib/accounting-store";

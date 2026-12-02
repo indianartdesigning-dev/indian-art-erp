@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BossMeetingsPanel from "./boss-meetings-panel";
 
 const workflows = [
   {
@@ -69,6 +70,8 @@ export default function OperationsPage() {
             </Link>
           </div>
         </section>
+
+        <BossMeetingsPanel />
 
         <section aria-labelledby="operations-workflows-title">
           <div className="mb-4">

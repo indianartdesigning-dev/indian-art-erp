@@ -4,7 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-type LoginResult = { user?: { role?: string }; error?: string };
+type LoginResult = { user?: { role?: string; fullAccess?: boolean }; error?: string };
 
 function subscribeToLocation(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -60,6 +60,11 @@ export default function LoginPage() {
       }
       if (role === "field_technician") {
         router.replace("/installations");
+        return;
+      }
+      if (role === "worker" && result.user?.fullAccess) {
+        const next = new URLSearchParams(window.location.search).get("next") ?? "/";
+        router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
         return;
       }
       if (role === "worker") {
@@ -157,42 +162,39 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-slate-950 px-5 py-10 text-slate-900">
       <form onSubmit={submit} className="w-full max-w-md rounded-2xl bg-white p-7 shadow-2xl sm:p-9">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-indigo-700">Indian Art ERP</p>
-        <h1 className="mt-3 text-2xl font-bold">{loginMode === "pin" ? "Secure PIN Sign-In" : "Worker Sign-In"}</h1>
-        <p className="mt-2 text-sm text-slate-500">{loginMode === "pin" ? "Enter your administrator or assigned field-worker PIN." : "Use the username and password provided by your administrator."}</p>
+        <h1 className="mt-3 text-2xl font-bold">{loginMode === "pin" ? "Secure PIN Sign-In" : "Staff Sign-In"}</h1>
+        <p className="mt-2 text-sm text-slate-500">{loginMode === "pin" ? "Enter your Admin or assigned technician PIN." : "Use the username and password provided by your Admin."}</p>
         {message && <div role="status" className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{message}</div>}
         {error && <div role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
         <div className="mt-6 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
-          <button type="button" onClick={() => { setLoginMode("pin"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "pin" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Boss / PIN</button>
-          <button type="button" onClick={() => { setLoginMode("worker"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "worker" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Worker ID</button>
+          <button type="button" onClick={() => { setLoginMode("pin"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "pin" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Admin PIN</button>
+          <button type="button" onClick={() => { setLoginMode("worker"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "worker" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Staff ID</button>
         </div>
         {loginMode === "pin" ? (
-        <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="pin">Access PIN</label>
-        ) : (
+          <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="pin">Admin PIN</label>
+        ) : loginMode === "worker" ? (
           <>
-            <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="username">Worker username</label>
+            <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="username">Staff username</label>
             <input id="username" type="text" autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" placeholder="Username / ID" />
             <label className="mt-4 block text-sm font-semibold text-slate-700" htmlFor="worker-password">Password</label>
             <input id="worker-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" placeholder="Password" />
           </>
-        )}
+        ) : null}
         {loginMode === "pin" && (
         <input
           id="pin"
           type="password"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="[0-9]{8,20}"
-          minLength={8}
-          maxLength={20}
+          autoComplete="current-password"
+          maxLength={256}
           required
           value={pin}
-          onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 20))}
+          onChange={(event) => setPin(event.target.value)}
           className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-lg tracking-[0.35em] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-          placeholder="8–20 digits"
+          placeholder="Enter your Admin PIN"
         />
         )}
         <button type="submit" disabled={submitting} className="mt-5 w-full rounded-lg bg-indigo-700 px-4 py-3 font-bold text-white hover:bg-indigo-600 disabled:opacity-60">
-          {submitting ? "Verifying…" : loginMode === "pin" ? "Sign In" : "Worker Sign In"}
+          {submitting ? "Verifying…" : loginMode === "pin" ? "Sign In" : "Staff Sign In"}
         </button>
         {loginMode === "pin" && (
         <>

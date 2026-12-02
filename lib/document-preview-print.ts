@@ -1,3 +1,5 @@
+import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
+
 type DocumentPreviewKind = "invoice" | "quotation";
 
 const printStyles = `
@@ -58,6 +60,15 @@ const printStyles = `
     display: none !important;
   }
 
+  [data-document-print-root] [data-product-description] {
+    font-family: Helvetica, Arial, sans-serif !important;
+  }
+
+  [data-document-print-root] [data-product-description] strong,
+  [data-document-print-root] [data-product-description] b {
+    font-weight: 700 !important;
+  }
+
   @media print {
     html,
     body {
@@ -92,7 +103,11 @@ const printStyles = `
   }
 `;
 
-export function printDocumentPreview(kind: DocumentPreviewKind, documentNumber: string) {
+export function printDocumentPreview(
+  kind: DocumentPreviewKind,
+  documentNumber: string,
+  productDescriptions: Array<string | undefined>,
+) {
   const preview = Array.from(document.querySelectorAll<HTMLElement>("[data-document-preview]"))
     .find((element) => element.dataset.documentPreview === kind
       && element.dataset.documentPreviewNumber === documentNumber);
@@ -136,6 +151,15 @@ export function printDocumentPreview(kind: DocumentPreviewKind, documentNumber: 
   const printRoot = preview.cloneNode(true) as HTMLElement;
   printRoot.dataset.documentPrintRoot = "";
   printRoot.querySelectorAll("[data-print-exclude]").forEach((element) => element.remove());
+  const descriptionElements = Array.from(printRoot.querySelectorAll<HTMLElement>("[data-product-description]"));
+  if (descriptionElements.length > 0) {
+    if (descriptionElements.length !== productDescriptions.length) {
+      throw new Error(`The ${kind} preview descriptions do not match document ${documentNumber}.`);
+    }
+    descriptionElements.forEach((element, index) => {
+      element.innerHTML = sanitizeProductDescriptionHtml(productDescriptions[index]);
+    });
+  }
   printDocument.body.appendChild(printRoot);
 
   const imagePromises = Array.from(printRoot.querySelectorAll("img")).map((image) => image.decode());

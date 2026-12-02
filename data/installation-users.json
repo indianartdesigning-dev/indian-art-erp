@@ -25,8 +25,8 @@
     "role": "worker",
     "phone": "465465465",
     "username": "nomaan",
-    "passwordSalt": "xuq6NYpNPqPR7y_LJzTPFA",
-    "passwordHash": "yorLgEPGLPTgCyGo_pwWTNpHXFRP635AVe3RZJuo8RWRmDPHLR-amQjbrKBgQtd_rEa1K9IEchJ7Iv8nLvcBhg",
+    "passwordSalt": "uaTlmSEznuSsKIMMFeIoRw",
+    "passwordHash": "adOlsmwnHPCPf76afWG4BEAFq0gaHIy4drtM3EuRt8BrupuP-tm8ArjYV-pwoUN4nN88ARRyWC00OhOIanF04g",
     "permissions": [
       "installations"
     ],
@@ -40,7 +40,8 @@
     "pinHash": "",
     "active": true,
     "createdAt": "2026-10-29T14:22:59.844Z",
-    "updatedAt": "2026-11-06T14:00:25.027Z"
+    "updatedAt": "2026-12-01T09:52:56.972Z",
+    "fullAccess": true
   },
   {
     "id": "c7a65698-4e5a-4342-a75c-a751a16a21f4",
@@ -48,17 +49,16 @@
     "role": "worker",
     "phone": "4654987945",
     "username": "aarti",
-    "passwordSalt": "fkO-kSP9UTLZudIaP20gSg",
-    "passwordHash": "4f4wa18_5xeAqwR3BCruZRbpsciyCRtiWBxCxGEmPQH0azQzom0maTYSnmjRTQanGoKV_7Aci7-nOhcnlaE43Q",
-    "permissions": [
-      "invoices"
-    ],
+    "passwordSalt": "",
+    "passwordHash": "",
+    "permissions": [],
     "workerScopes": {},
     "pinSalt": "",
     "pinHash": "",
-    "active": true,
+    "active": false,
     "createdAt": "2026-10-29T14:55:55.000Z",
-    "updatedAt": "2026-10-29T14:55:55.000Z"
+    "updatedAt": "2026-11-30T14:03:49.151Z",
+    "archivedAt": "2026-11-30T14:03:49.151Z"
   },
   {
     "id": "63891424-b632-4588-a18d-c814a4b44e37",
@@ -66,18 +66,57 @@
     "role": "worker",
     "phone": "7869751702",
     "username": "sudeep_kolkata",
-    "passwordSalt": "eCnNO1F03xD8xtJcsp0B5A",
-    "passwordHash": "D76FYXEctg7J5jrIBMk7R_nn1EEmuO33NBrXQbAYW4hbDvE3jgPsJTka_ua4JMYTiy8HJyGSgeGqdRtKvNUFXg",
-    "permissions": [
-      "clients",
-      "invoices",
-      "purchase-orders"
-    ],
+    "passwordSalt": "",
+    "passwordHash": "",
+    "permissions": [],
     "workerScopes": {},
     "pinSalt": "",
     "pinHash": "",
-    "active": true,
+    "active": false,
     "createdAt": "2026-11-06T13:39:45.053Z",
-    "updatedAt": "2026-11-06T13:41:55.296Z"
+    "updatedAt": "2026-11-30T14:03:58.882Z",
+    "archivedAt": "2026-11-30T14:03:58.882Z"
+  },
+  {
+    "id": "d26fb875-7be9-49bb-a50b-be9399a588ab",
+    "name": "sajid",
+    "role": "worker",
+    "phone": "5646546548",
+    "username": "sajid",
+    "passwordSalt": "",
+    "passwordHash": "",
+    "permissions": [],
+    "workerScopes": {},
+    "fullAccess": false,
+    "pinSalt": "",
+    "pinHash": "",
+    "active": false,
+    "createdAt": "2026-12-01T09:55:29.417Z",
+    "updatedAt": "2026-12-01T09:56:24.166Z",
+    "archivedAt": "2026-12-01T09:56:24.166Z"
+  },
+  {
+    "id": "cd068d57-9415-4825-8650-8bbf07aef5f7",
+    "name": "sajid",
+    "role": "worker",
+    "phone": "4654654654",
+    "username": "sajid01",
+    "passwordSalt": "zMvsru4nY4MEcT4Y73vRJQ",
+    "passwordHash": "JfylxG1hPW7bIrD_QWUerJXSTWiooIflKiqtngyvl_6IuL55tbOUQ7f3p3mUYBkgNg0YCJIqZpWOjkNADn43kw",
+    "permissions": [
+      "site-survey"
+    ],
+    "workerScopes": {
+      "site-survey": {
+        "mode": "own",
+        "branchKeys": []
+      }
+    },
+    "fullAccess": false,
+    "pinSalt": "",
+    "pinHash": "",
+    "active": true,
+    "createdAt": "2026-12-01T09:57:08.324Z",
+    "updatedAt": "2026-12-01T09:57:08.324Z"
   }
 ]

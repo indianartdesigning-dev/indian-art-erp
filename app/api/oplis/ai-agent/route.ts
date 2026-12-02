@@ -1,7 +1,5 @@
 import { NextResponse } from 'next/server';
 
-export const dynamic = 'force-dynamic';
-
 // Google API ke latest active models
 const CANDIDATE_MODELS = [
   'gemini-3.5-flash-lite',

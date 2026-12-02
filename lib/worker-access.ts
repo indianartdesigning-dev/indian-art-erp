@@ -13,7 +13,65 @@ const API_MODULES: ReadonlyArray<{ prefix: string; moduleId: WorkerModuleId }> =
   { prefix: "/api/site-survey", moduleId: "site-survey" },
   { prefix: "/api/installations", moduleId: "installations" },
   { prefix: "/api/final-work-records", moduleId: "final-work-records" },
+  { prefix: "/api/accounts-finance", moduleId: "accounts-finance" },
+  { prefix: "/api/quotations", moduleId: "quotations" },
+  { prefix: "/api/invoices", moduleId: "invoices" },
+  { prefix: "/api/purchases", moduleId: "purchases" },
+  { prefix: "/api/purchase-orders", moduleId: "purchase-orders" },
+  { prefix: "/api/purchase-returns", moduleId: "purchase-returns" },
+  { prefix: "/api/expenses", moduleId: "expenses" },
+  { prefix: "/api/payments", moduleId: "payments" },
+  { prefix: "/api/suppliers", moduleId: "suppliers" },
+  { prefix: "/api/clients", moduleId: "clients" },
+  { prefix: "/api/products", moduleId: "products" },
+  { prefix: "/api/inventory", moduleId: "inventory" },
+  { prefix: "/api/companies", moduleId: "companies" },
+  { prefix: "/api/reports", moduleId: "reports" },
+  { prefix: "/api/payment-followups", moduleId: "accounts-finance" },
+  { prefix: "/api/document-columns", moduleId: "accounts-finance" },
+  { prefix: "/api/gst", moduleId: "accounts-finance" },
 ];
+
+const accountsFinanceModules = new Set<WorkerModuleId>([
+  "reports",
+  "companies",
+  "clients",
+  "products",
+  "inventory",
+  "quotations",
+  "invoices",
+  "purchases",
+  "purchase-orders",
+  "purchase-returns",
+  "suppliers",
+  "expenses",
+  "payments",
+]);
+
+function modulePathMatches(pathname: string, href: string): boolean {
+  try {
+    const url = new URL(href, "http://internal.invalid");
+    if (url.origin !== "http://internal.invalid") return false;
+    return pathname === url.pathname || (url.pathname !== "/" && pathname.startsWith(`${url.pathname}/`));
+  } catch {
+    return false;
+  }
+}
+
+export function workerHasModulePermission(
+  permissions: readonly WorkerModuleId[] | undefined,
+  moduleId: WorkerModuleId,
+): boolean {
+  return permissions?.includes(moduleId) === true
+    || (permissions?.includes("accounts-finance") === true && accountsFinanceModules.has(moduleId));
+}
+
+export function isStaffWorkChatPath(pathname: string): boolean {
+  return pathname === "/work-management" || pathname === "/work-management/"
+    || pathname === "/api/work-management/chat"
+    || pathname.startsWith("/api/work-management/chat/")
+    || pathname === "/api/work-management/groups";
+}
 
 export function isWorkerModuleId(value: string): value is WorkerModuleId {
   return ERP_MODULES.some((module) => module.id === value)
@@ -22,18 +80,25 @@ export function isWorkerModuleId(value: string): value is WorkerModuleId {
 
 export function workerModuleForPath(pathname: string): WorkerModuleId | null {
   if (pathname.startsWith("/api/")) {
-    return API_MODULES.find(({ prefix }) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.moduleId ?? null;
+    const explicitModule = API_MODULES.find(({ prefix }) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.moduleId;
+    if (explicitModule) return explicitModule;
+    const apiRoute = pathname.slice("/api".length);
+    const customModule = readCustomWorkerModules().find((module) => modulePathMatches(apiRoute, module.href));
+    if (customModule) return customModule.id;
+    return ERP_MODULES.find((module) => modulePathMatches(apiRoute, module.href))?.id ?? null;
   }
-  const customModule = readCustomWorkerModules().find((module) => pathname === module.href || pathname.startsWith(`${module.href}/`));
+  if (pathname === "/accounts-finance" || pathname.startsWith("/accounts-finance/")
+    || pathname === "/gst" || pathname.startsWith("/gst/")) return "accounts-finance";
+  const customModule = readCustomWorkerModules().find((module) => modulePathMatches(pathname, module.href));
   if (customModule) return customModule.id;
-  return ERP_MODULES.find((module) => pathname === module.href || pathname.startsWith(`${module.href}/`))?.id ?? null;
+  return ERP_MODULES.find((module) => modulePathMatches(pathname, module.href))?.id ?? null;
 }
 
 export function workerModuleAccessError(request: Request, moduleId: WorkerModuleId): Response | null {
   const session = sessionFromRequest(request);
   if (!session) return NextResponse.json({ error: "Sign in with an active account to access this module." }, { status: 401 });
   if (session.role === "admin") return null;
-  if (session.role !== "worker" || !session.permissions?.includes(moduleId)) {
+  if (session.role !== "worker" || !workerHasModulePermission(session.permissions, moduleId)) {
     return NextResponse.json({ error: "Your worker account does not have permission to access this module." }, { status: 403 });
   }
   return null;
@@ -86,9 +151,10 @@ export function branchKeyForRecord(moduleId: WorkerModuleId, value: unknown): st
 
 export type WorkerBranchOption = { key: string; label: string };
 
-export function workerBranchOptions(moduleId: WorkerModuleId, records: unknown[]): WorkerBranchOption[] {
+export function workerBranchOptions(moduleId: WorkerModuleId, records: unknown): WorkerBranchOption[] {
   const options = new Map<string, string>();
-  for (const value of records) {
+  const safeRecords: unknown[] = Array.isArray(records) ? records : [];
+  for (const value of safeRecords) {
     if (typeof value !== "object" || value === null) continue;
     const record = value as Record<string, unknown>;
     const key = branchKeyForRecord(moduleId, value);

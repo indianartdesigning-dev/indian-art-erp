@@ -4,6 +4,7 @@ import { readRecords, writeRecords } from "@/lib/accounting-store";
 import { financialYearForDate, roundMoney } from "@/lib/accounting-math";
 import type { Expense, Payment, Purchase } from "@/lib/accounting-types";
 import { snapshotCompany } from "@/lib/company-types";
+import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 
 type InvoiceRecord = {
   id: number;
@@ -121,6 +122,7 @@ function applyDelta(payment: Payment, delta: number) {
     const result = updateInvoicePayment(invoices, payment.companyId, payment.documentId, delta);
     if (result.error) return { error: result.error };
     writeRecords("invoices.json", invoices);
+    synchronizeTrackingAfterInvoice();
     return { documentNumber: result.invoice!.invoiceNumber, partyName: result.invoice!.billTo.name };
   }
   if (payment.documentType === "expense") {

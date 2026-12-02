@@ -2,14 +2,21 @@ import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafe
 import fs from "fs";
 import path from "path";
 import type { InstallationRole, InstallationSession, InstallationUser } from "@/lib/types/installation-user";
+import { ERP_MODULES } from "@/lib/worker-modules";
 
 export const INSTALLATION_SESSION_COOKIE = "installation_session";
 const SESSION_DURATION_SECONDS = 8 * 60 * 60;
+const fullPermissionModules = ERP_MODULES.filter((module) => module.id !== "accounts-finance");
 const USERS_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");
 const USERS_FILE = path.join(USERS_DIR, "installation-users.json");
 const RECOVERY_FILE = path.join(USERS_DIR, "installation-recovery.json");
+
+export function hasFullPermission(user: Pick<InstallationUser, "role" | "permissions" | "fullAccess">): boolean {
+  return user.role === "worker" && (user.fullAccess === true
+    || fullPermissionModules.every((module) => user.permissions?.includes(module.id)));
+}
 
 export function isSameOriginRequest(request: Request): boolean {
   const source = request.headers.get("origin") || request.headers.get("referer");
@@ -122,11 +129,20 @@ function signature(payload: string): string | null {
   return secret ? createHmac("sha256", secret).update(payload).digest("base64url") : null;
 }
 
+function superOwnerSessionVersion(): string | null {
+  const password = process.env.MASTER_OWNER_PASSWORD;
+  const secret = sessionSecret();
+  return password && secret
+    ? createHmac("sha256", secret).update(`master-owner:${password}`).digest("base64url")
+    : null;
+}
+
 export function createSessionToken(user: InstallationUser): string {
+  const fullAccess = hasFullPermission(user);
   const session: InstallationSession = {
     userId: user.id,
     name: user.name,
-    role: user.role,
+    role: fullAccess ? "admin" : user.role,
     userUpdatedAt: user.updatedAt,
     expiresAt: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
     ...(user.phone ? { phone: user.phone } : {}),
@@ -134,6 +150,25 @@ export function createSessionToken(user: InstallationUser): string {
     ...(user.username ? { username: user.username } : {}),
     ...(user.permissions ? { permissions: [...user.permissions] } : {}),
     ...(user.workerScopes ? { workerScopes: structuredClone(user.workerScopes) } : {}),
+    ...(fullAccess ? { fullAccess: true } : {}),
+  };
+  const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
+  const mac = signature(payload);
+  if (!mac) throw new Error("Installation authentication is not configured.");
+  return `${payload}.${mac}`;
+}
+
+export function createSuperOwnerSessionToken(): string {
+  const version = superOwnerSessionVersion();
+  if (!version) throw new Error("Master Owner authentication is not configured.");
+  const session: InstallationSession = {
+    userId: "super-owner",
+    name: "Super Owner",
+    role: "admin",
+    userUpdatedAt: version,
+    expiresAt: Math.floor(Date.now() / 1000) + SESSION_DURATION_SECONDS,
+    superOwner: true,
+    superOwnerVersion: version,
   };
   const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
   const mac = signature(payload);
@@ -158,12 +193,28 @@ export function verifySessionToken(token: string | undefined): InstallationSessi
       || !["admin", "field_technician", "gsb_worker", "worker"].includes(candidate.role)
       || typeof candidate.userUpdatedAt !== "string"
       || !Number.isInteger(candidate.expiresAt) || candidate.expiresAt <= Math.floor(Date.now() / 1000)) return null;
+    if (candidate.superOwner === true) {
+      const currentVersion = superOwnerSessionVersion();
+      const suppliedVersion = typeof candidate.superOwnerVersion === "string"
+        ? Buffer.from(candidate.superOwnerVersion)
+        : Buffer.alloc(0);
+      const expectedVersion = Buffer.from(currentVersion ?? "");
+      if (candidate.userId !== "super-owner" || candidate.name !== "Super Owner"
+        || candidate.role !== "admin" || !currentVersion || candidate.userUpdatedAt !== currentVersion
+        || suppliedVersion.length !== expectedVersion.length
+        || !timingSafeEqual(suppliedVersion, expectedVersion)) return null;
+      return candidate;
+    }
+    if (candidate.superOwnerVersion !== undefined) return null;
     const user = readInstallationUsers().find((item) => item.id === candidate.userId && item.active);
-    if (!user || user.role !== candidate.role || user.name !== candidate.name || user.updatedAt !== candidate.userUpdatedAt) return null;
+    const fullAccess = user ? hasFullPermission(user) : false;
+    const expectedRole = fullAccess ? "admin" : user?.role;
+    if (!user || expectedRole !== candidate.role || user.name !== candidate.name || user.updatedAt !== candidate.userUpdatedAt
+      || (candidate.fullAccess !== undefined && candidate.fullAccess !== fullAccess)) return null;
     if (candidate.role === "gsb_worker" && (user.phone !== candidate.phone
       || !Array.isArray(user.assignedBranchIds)
       || user.assignedBranchIds.join("|") !== candidate.assignedBranchIds?.join("|"))) return null;
-    if (candidate.role === "worker" && (user.username !== candidate.username
+    if (user.role === "worker" && (user.username !== candidate.username
       || JSON.stringify(user.permissions ?? []) !== JSON.stringify(candidate.permissions ?? [])
       || JSON.stringify(user.workerScopes ?? {}) !== JSON.stringify(candidate.workerScopes ?? {}))) return null;
     return candidate;
@@ -235,6 +286,7 @@ export function safeUser(user: InstallationUser) {
     ...(user.username ? { username: user.username } : {}),
     ...(user.permissions ? { permissions: [...user.permissions] } : {}),
     ...(user.workerScopes ? { workerScopes: structuredClone(user.workerScopes) } : {}),
+    ...(hasFullPermission(user) ? { fullAccess: true } : {}),
     ...(user.archivedAt ? { archivedAt: user.archivedAt } : {}),
     active: user.active,
     createdAt: user.createdAt,

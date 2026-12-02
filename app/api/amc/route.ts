@@ -3,8 +3,6 @@ import path from "path";
 import { NextResponse } from "next/server";
 import type { AmcRecord, AmcYearEntry, ScreenAmcRecord } from "@/lib/types/amc";
 
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "amc-records.json");
 const YEAR_STATUSES = ["Upcoming", "Due / Pending", "Billed", "Paid"];

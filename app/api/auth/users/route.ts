@@ -11,9 +11,6 @@ import {
   writeInstallationUsers,
 } from "@/lib/installation-auth";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 function adminSession(request: Request) {
   const session = verifySessionToken(sessionTokenFromHeader(request.headers.get("cookie")));
   return session?.role === "admin" ? session : null;

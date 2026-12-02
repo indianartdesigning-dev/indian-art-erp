@@ -1,5 +1,6 @@
 export type WorkerModuleId =
   | "dashboard"
+  | "accounts-finance"
   | "reports"
   | "companies"
   | "clients"
@@ -19,6 +20,8 @@ export type WorkerModuleId =
   | "suppliers"
   | "expenses"
   | "payments"
+  | "work-management"
+  | "tracking"
   | `custom-${string}`;
 
 export type WorkerScope = { mode: "own" | "assigned"; branchKeys: string[] };

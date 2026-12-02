@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import WorkflowNavigation from "@/components/workflow-navigation";
 import DocumentTemplateThumbnail from "@/components/document-template-thumbnail";
@@ -10,8 +10,9 @@ import DocumentPreviewPaper from "@/components/document-preview-paper";
 import { defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, snapshotCompany, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
+import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
-import { downloadQuotationPdf, printQuotationPdf } from "@/lib/quotation-pdf";
+import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { shipToFromBillTo, type ShipToDetails } from "@/lib/ship-to";
 
@@ -42,7 +43,7 @@ type Product = {
   active: boolean;
 };
 
-type TaxMode = "local" | "interstate";
+type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
 
 type QuotationItem = {
@@ -60,6 +61,7 @@ type QuotationItem = {
 
 type Quotation = {
   id: number;
+  itemCount?: number;
   quotationNumber: string;
   companyId: number;
   companySnapshot: CompanySnapshot;
@@ -152,6 +154,16 @@ function today() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+function nextQuotationNumber(quotations: Quotation[], company: CompanyProfile, date: string) {
+  const parsedDate = new Date(`${date}T00:00:00`);
+  const year = parsedDate.getMonth() >= 3 ? parsedDate.getFullYear() : parsedDate.getFullYear() - 1;
+  const prefix = company.quotationPrefix || company.code;
+  const savedNumbers = quotations
+    .filter((quotation) => quotation.companyId === company.id)
+    .map((quotation) => quotation.quotationNumber);
+  return nextDocumentNumber(savedNumbers, prefix, year);
+}
+
 function roundMoney(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -235,7 +247,7 @@ function calculateTotals(items: QuotationItem[], discountValue: string, taxMode:
   const discountAmounts = allocateDiscountAmounts(grossAmounts, discountPercent);
   const discountAmount = roundMoney(discountAmounts.reduce((sum, amount) => sum + amount, 0));
   const taxableAmount = roundMoney(subtotal - discountAmount);
-  const totalTax = roundMoney(items.reduce((sum, item, index) =>
+  const totalTax = taxMode === "without-gst" ? 0 : roundMoney(items.reduce((sum, item, index) =>
     sum + roundMoney((grossAmounts[index] - discountAmounts[index]) * Number(item.gstRate || 0) / 100), 0));
   const cgst = taxMode === "local" ? roundMoney(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? roundMoney(totalTax - cgst) : 0;
@@ -259,11 +271,16 @@ function quotationDiscountAmounts(items: QuotationItem[], discountPercent: numbe
 }
 
 function statusClass(status: QuotationStatus) {
-  if (status === "Converted") return "bg-indigo-100 text-indigo-800";
+  if (status.toLowerCase() === "converted") return "bg-indigo-100 text-indigo-800";
   if (status === "Accepted") return "bg-emerald-100 text-emerald-800";
   if (status === "Rejected") return "bg-red-100 text-red-700";
   if (status === "Sent") return "bg-blue-100 text-blue-800";
   return "bg-slate-100 text-slate-700";
+}
+
+function isConvertedOrLinked(quotation: Pick<Quotation, "status" | "convertedInvoiceId" | "convertedInvoiceNumber">) {
+  return quotation.status.toLowerCase() === "converted"
+    || Boolean(quotation.convertedInvoiceId || quotation.convertedInvoiceNumber);
 }
 
 export default function QuotationsPage() {
@@ -271,11 +288,15 @@ export default function QuotationsPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
+  const companyAssetsLoaded = useRef(new Set<number>());
+  const companyAssetRequests = useRef(new Map<number, Promise<CompanyProfile>>());
   const [settings, setSettings] = useState<QuotationSettings>({ defaultCompanyId: 0, defaultTemplateId: "classic" });
   const [search, setSearch] = useState("");
+  const [listPage, setListPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [convertingQuotationId, setConvertingQuotationId] = useState<number | null>(null);
+  const [revertingQuotationId, setRevertingQuotationId] = useState<number | null>(null);
   const [acceptingQuotationId, setAcceptingQuotationId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -291,10 +312,58 @@ export default function QuotationsPage() {
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "quotation");
   const selectedColumnSettings = useDocumentColumnSettings(selectedQuotation?.companyId ?? (Number(form.companyId) || 0), "quotation");
 
+  const loadCompanyAssets = (companyId: number) => {
+    const company = companies.find((entry) => entry.id === companyId);
+    if (company && companyAssetsLoaded.current.has(companyId)) return Promise.resolve(company);
+    const pending = companyAssetRequests.current.get(companyId);
+    if (pending) return pending;
+
+    const request = fetch(`/api/companies?id=${companyId}`, { cache: "no-store" })
+      .then(async (response) => {
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+            ? data.error
+            : "Company branding could not be loaded.";
+          throw new Error(reason);
+        }
+        if (typeof data !== "object" || data === null || !("id" in data) || data.id !== companyId
+          || !("companyName" in data) || typeof data.companyName !== "string"
+          || !("logo" in data) || typeof data.logo !== "string"
+          || !("letterheadImage" in data) || typeof data.letterheadImage !== "string") {
+          throw new Error("Company branding returned an invalid response.");
+        }
+        const fullCompany = data as CompanyProfile;
+        companyAssetsLoaded.current.add(companyId);
+        setCompanies((current) => current.map((entry) => entry.id === companyId ? fullCompany : entry));
+        return fullCompany;
+      })
+      .finally(() => companyAssetRequests.current.delete(companyId));
+    companyAssetRequests.current.set(companyId, request);
+    return request;
+  };
+
+  const loadQuotationDetails = async (quotationId: number) => {
+    const response = await fetch(`/api/quotations?id=${quotationId}`, { cache: "no-store" });
+    const data: unknown = await response.json();
+    if (!response.ok) {
+      const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+        ? data.error
+        : "Quotation details could not be loaded.";
+      throw new Error(reason);
+    }
+    if (typeof data !== "object" || data === null || !("id" in data) || data.id !== quotationId
+      || !("companyId" in data) || typeof data.companyId !== "number"
+      || !("items" in data) || !Array.isArray(data.items)) {
+      throw new Error("Quotation details returned an invalid response.");
+    }
+    return data as Quotation;
+  };
+
   useEffect(() => {
     let active = true;
     Promise.all([
-      fetch("/api/quotations", { cache: "no-store" }).then(async (response) => {
+      fetch("/api/quotations?compact=1", { cache: "no-store" }).then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
         return Array.isArray(data) ? data as Quotation[] : [];
@@ -309,7 +378,7 @@ export default function QuotationsPage() {
         if (!response.ok) throw new Error(data.error || "Products could not be loaded.");
         return Array.isArray(data) ? data as Product[] : [];
       }),
-      fetch("/api/companies", { cache: "no-store" }).then(async (response) => {
+      fetch("/api/companies?compact=1", { cache: "no-store" }).then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Companies could not be loaded.");
         return Array.isArray(data) ? data as CompanyProfile[] : [];
@@ -348,9 +417,14 @@ export default function QuotationsPage() {
   const selectedQuotationDocumentItems = selectedQuotation ? selectedQuotation.items.map((item, index) => {
     const discountAmount = selectedQuotationDiscounts[index] ?? 0;
     const taxableAmount = roundItemAmount(item.amount - discountAmount);
-    const taxAmount = roundItemAmount(taxableAmount * item.gstRate / 100);
+    const taxAmount = selectedQuotation.taxMode === "without-gst"
+      ? 0
+      : roundItemAmount(taxableAmount * item.gstRate / 100);
     return {
       ...item,
+      productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
+        || products.find((product) => product.id === item.productId)?.description
+        || ""),
       discountPercent: selectedQuotation.discountPercent,
       discountAmount,
       taxableAmount,
@@ -419,12 +493,30 @@ export default function QuotationsPage() {
         .includes(query)
     );
   }, [quotations, search]);
+  const quotationPageSize = 50;
+  const quotationPageCount = Math.max(1, Math.ceil(filteredQuotations.length / quotationPageSize));
+  const visibleQuotationPage = Math.min(listPage, quotationPageCount);
+  const pagedQuotations = filteredQuotations.slice(
+    (visibleQuotationPage - 1) * quotationPageSize,
+    visibleQuotationPage * quotationPageSize
+  );
 
   const refreshQuotations = async () => {
-    const response = await fetch("/api/quotations", { cache: "no-store" });
+    const response = await fetch("/api/quotations?compact=1", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
     setQuotations(Array.isArray(data) ? data : []);
+  };
+
+  const openQuotationDetails = async (quotation: Quotation) => {
+    try {
+      const fullQuotation = await loadQuotationDetails(quotation.id);
+      await loadCompanyAssets(fullQuotation.companyId);
+      setSelectedQuotation(fullQuotation);
+      setError("");
+    } catch (detailsError) {
+      setError(detailsError instanceof Error ? detailsError.message : "Quotation details could not be loaded.");
+    }
   };
 
   const markQuotationAccepted = async (quotation: Quotation) => {
@@ -432,10 +524,11 @@ export default function QuotationsPage() {
     try {
       setAcceptingQuotationId(quotation.id);
       setError("");
+      const fullQuotation = await loadQuotationDetails(quotation.id);
       const response = await fetch("/api/quotations", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...quotation, status: "Accepted" }),
+        body: JSON.stringify({ ...fullQuotation, status: "Accepted" }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Quotation could not be marked accepted.");
@@ -446,6 +539,30 @@ export default function QuotationsPage() {
       setError(acceptError instanceof Error ? acceptError.message : "Quotation could not be marked accepted.");
     } finally {
       setAcceptingQuotationId(null);
+    }
+  };
+
+  const revertQuotation = async (quotation: Quotation) => {
+    if (!window.confirm(`Revert ${quotation.quotationNumber} to Accepted? This will delete its linked invoice if one exists. Invoices with recorded payments cannot be removed.`)) return;
+    try {
+      setRevertingQuotationId(quotation.id);
+      setError("");
+      const response = await fetch("/api/invoices", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: quotation.convertedInvoiceId, quotationId: quotation.id }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Quotation could not be reverted.");
+      const updatedQuotation = { ...quotation, status: "Accepted" as const, convertedInvoiceId: null, convertedInvoiceNumber: "" };
+      setQuotations((current) => current.map((entry) => entry.id === quotation.id ? updatedQuotation : entry));
+      setSelectedQuotation((current) => current?.id === quotation.id ? updatedQuotation : current);
+      await refreshQuotations();
+    } catch (revertError) {
+      console.error(revertError);
+      setError(revertError instanceof Error ? revertError.message : "Quotation could not be reverted.");
+    } finally {
+      setRevertingQuotationId(null);
     }
   };
 
@@ -461,6 +578,7 @@ export default function QuotationsPage() {
     try {
       setConvertingQuotationId(quotation.id);
       setError("");
+      const fullQuotation = await loadQuotationDetails(quotation.id);
       const response = await fetch("/api/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -470,37 +588,37 @@ export default function QuotationsPage() {
           invoiceDate: today(),
           dueDate: "",
           companyId: quotation.companyId,
-          companySnapshot: quotation.companySnapshot,
-          clientId: quotation.clientId,
+          companySnapshot: fullQuotation.companySnapshot,
+          clientId: fullQuotation.clientId,
           billTo: {
-            name: quotation.clientName,
-            companyName: quotation.companyName,
-            contactPerson: quotation.contactPerson,
-            mobile: quotation.mobile,
-            email: quotation.email,
-            address: quotation.billingAddress,
-            city: quotation.city,
-            state: quotation.state,
-            pincode: quotation.pincode,
-            gstin: quotation.gstin,
+            name: fullQuotation.clientName,
+            companyName: fullQuotation.companyName,
+            contactPerson: fullQuotation.contactPerson,
+            mobile: fullQuotation.mobile,
+            email: fullQuotation.email,
+            address: fullQuotation.billingAddress,
+            city: fullQuotation.city,
+            state: fullQuotation.state,
+            pincode: fullQuotation.pincode,
+            gstin: fullQuotation.gstin,
           },
-          shipToSameAsBillTo: quotation.shipToSameAsBillTo,
+          shipToSameAsBillTo: fullQuotation.shipToSameAsBillTo,
           shipTo: {
-            ...quotation.shipTo,
-            email: quotation.shipToSameAsBillTo ? quotation.email : "",
+            ...fullQuotation.shipTo,
+            email: fullQuotation.shipToSameAsBillTo ? fullQuotation.email : "",
           },
-          items: quotation.items.map((item) => ({
+          items: fullQuotation.items.map((item) => ({
             ...item,
             category: products.find((product) => product.id === item.productId)?.category ?? "",
-            discountPercent: quotation.discountPercent,
+            discountPercent: fullQuotation.discountPercent,
           })),
-          taxMode: quotation.taxMode,
+          taxMode: fullQuotation.taxMode,
           paymentTerms: client?.paymentTerms || "Immediate",
           paymentReceived: 0,
-          notes: quotation.notes,
+          notes: fullQuotation.notes,
           status: "Draft",
-          templateId: quotation.templateId,
-          letterheadSettings: quotation.letterheadSettings,
+          templateId: fullQuotation.templateId,
+          letterheadSettings: fullQuotation.letterheadSettings,
         }),
       });
       const invoiceData = await response.json();
@@ -531,14 +649,13 @@ export default function QuotationsPage() {
   };
 
   const openNewQuotation = () => {
+    const defaultCompany = companies.find((company) => company.id === settings.defaultCompanyId && company.active)
+      ?? companies.find((company) => company.active)
+      ?? null;
     setEditingId(null);
-    setWizardCompanyId(String(settings.defaultCompanyId || companies.find((company) => company.active)?.id || ""));
+    setWizardCompanyId(defaultCompany ? String(defaultCompany.id) : "");
     setWizardTemplateId(settings.defaultTemplateId);
-    setWizardLetterheadSettings(letterheadSettingsForCompany(
-      companies.find((company) => company.id === settings.defaultCompanyId)
-        ?? companies.find((company) => company.active)
-        ?? null
-    ));
+    setWizardLetterheadSettings(letterheadSettingsForCompany(defaultCompany));
     setWizardStep(1);
     setWizardReturnToForm(false);
     setError("");
@@ -546,7 +663,10 @@ export default function QuotationsPage() {
   };
 
   const openCompanyWizard = () => {
-    const companyId = form.companyId || String(settings.defaultCompanyId || companies.find((company) => company.active)?.id || "");
+    const defaultCompany = companies.find((company) => company.id === settings.defaultCompanyId && company.active)
+      ?? companies.find((company) => company.active)
+      ?? null;
+    const companyId = form.companyId || (defaultCompany ? String(defaultCompany.id) : "");
     setWizardCompanyId(companyId);
     setWizardTemplateId(form.templateId || settings.defaultTemplateId);
     setWizardLetterheadSettings(form.letterheadSettings);
@@ -556,89 +676,115 @@ export default function QuotationsPage() {
     setShowCompanyWizard(true);
   };
 
-  const continueWithCompanyAndTemplate = () => {
-    const company = companies.find((entry) => String(entry.id) === wizardCompanyId && entry.active);
-    if (!company) {
+  const continueWithCompanyAndTemplate = async () => {
+    const companySummary = companies.find((entry) => String(entry.id) === wizardCompanyId && entry.active);
+    if (!companySummary) {
       setError("Choose an active company to continue.");
       return;
     }
-    if (wizardTemplateId === "custom-letterhead") {
-      const letterheadError = validateDocumentLetterheadSettings(wizardLetterheadSettings, true);
-      if (letterheadError) {
-        setError(letterheadError);
-        return;
+    try {
+      const company = await loadCompanyAssets(companySummary.id);
+      const companyChanged = wizardReturnToForm && form.companyId !== String(company.id);
+      const letterheadSettings = wizardReturnToForm && !companyChanged
+        ? wizardLetterheadSettings
+        : letterheadSettingsForCompany(company);
+      if (wizardTemplateId === "custom-letterhead") {
+        const letterheadError = validateDocumentLetterheadSettings(letterheadSettings, true);
+        if (letterheadError) {
+          setError(letterheadError);
+          return;
+        }
       }
+      setWizardLetterheadSettings(letterheadSettings);
+      const selectedSnapshot = snapshotCompany(company);
+      if (wizardReturnToForm) {
+        setForm((current) => {
+          const issuerChanged = current.companyId !== String(company.id);
+          return {
+            ...current,
+            quotationNumber: issuerChanged ? nextQuotationNumber(quotations, company, today()) : current.quotationNumber,
+            companyId: String(company.id),
+            companySnapshot: selectedSnapshot,
+            templateId: wizardTemplateId,
+            letterheadSettings,
+            terms: issuerChanged ? company.termsAndConditions : current.terms,
+          };
+        });
+      } else {
+        setForm({
+          ...createEmptyForm(),
+          quotationNumber: nextQuotationNumber(quotations, company, today()),
+          quotationDate: today(),
+          companyId: String(company.id),
+          companySnapshot: selectedSnapshot,
+          templateId: wizardTemplateId,
+          letterheadSettings,
+          terms: company.termsAndConditions,
+        });
+      }
+      setShowCompanyWizard(false);
+      setShowForm(true);
+      setError("");
+    } catch (companyError) {
+      setError(companyError instanceof Error ? companyError.message : "Company branding could not be loaded.");
     }
-    const selectedSnapshot = snapshotCompany(company);
-    if (wizardReturnToForm) {
-      setForm((current) => ({
-        ...current,
-        companyId: String(company.id),
-        companySnapshot: selectedSnapshot,
-        templateId: wizardTemplateId,
-        letterheadSettings: wizardLetterheadSettings,
-        terms: current.companyId === String(company.id) ? current.terms : company.termsAndConditions,
-      }));
-    } else {
-      setForm({
-        ...createEmptyForm(),
-        quotationDate: today(),
-        companyId: String(company.id),
-        companySnapshot: selectedSnapshot,
-        templateId: wizardTemplateId,
-        letterheadSettings: wizardLetterheadSettings,
-        terms: company.termsAndConditions,
-      });
-    }
-    setShowCompanyWizard(false);
-    setShowForm(true);
   };
 
-  const openEditQuotation = (quotation: Quotation) => {
-    const company = companies.find((entry) => entry.id === quotation.companyId) ?? null;
-    setEditingId(quotation.id);
-    const storedLetterheadSettings = quotation.letterheadSettings ?? letterheadSettingsForCompany(company);
-    const letterheadSettings = quotation.templateId === "custom-letterhead"
-      ? {
-        ...storedLetterheadSettings,
-        letterheadTopMarginMm: Math.max(50, storedLetterheadSettings.letterheadTopMarginMm),
-      }
-      : storedLetterheadSettings;
-    setWizardLetterheadSettings(letterheadSettings);
-    setForm({
-      quotationNumber: quotation.quotationNumber,
-      companyId: String(quotation.companyId),
-      companySnapshot: quotation.companySnapshot,
-      templateId: quotation.templateId,
-      letterheadSettings,
-      quotationDate: quotation.quotationDate,
-      validUntil: quotation.validUntil,
-      clientId: String(quotation.clientId),
-      clientName: quotation.clientName,
-      companyName: quotation.companyName,
-      contactPerson: quotation.contactPerson,
-      mobile: quotation.mobile,
-      email: quotation.email,
-      billingAddress: quotation.billingAddress,
-      city: quotation.city,
-      state: quotation.state,
-      pincode: quotation.pincode,
-      gstin: quotation.gstin,
-      shipToSameAsBillTo: quotation.shipToSameAsBillTo,
-      shipTo: { ...quotation.shipTo },
-      items: quotation.items.map((item) => ({ ...item })),
-      discountPercent: String(quotation.discountPercent),
-      taxMode: quotation.taxMode,
-      description: quotation.description ?? "",
-      notes: quotation.notes,
-      terms: quotation.terms,
-      status: quotation.status,
-      convertedInvoiceId: quotation.convertedInvoiceId ?? null,
-      convertedInvoiceNumber: quotation.convertedInvoiceNumber ?? "",
-    });
-    setSelectedQuotation(null);
-    setError("");
-    setShowForm(true);
+  const openEditQuotation = async (quotation: Quotation) => {
+    try {
+      const fullQuotation = await loadQuotationDetails(quotation.id);
+      const company = await loadCompanyAssets(fullQuotation.companyId);
+      setEditingId(fullQuotation.id);
+      const storedLetterheadSettings = fullQuotation.letterheadSettings ?? letterheadSettingsForCompany(company);
+      const letterheadSettings = fullQuotation.templateId === "custom-letterhead"
+        ? {
+          ...storedLetterheadSettings,
+          letterheadTopMarginMm: Math.max(50, storedLetterheadSettings.letterheadTopMarginMm),
+        }
+        : storedLetterheadSettings;
+      setWizardLetterheadSettings(letterheadSettings);
+      setForm({
+        quotationNumber: fullQuotation.quotationNumber,
+        companyId: String(fullQuotation.companyId),
+        companySnapshot: fullQuotation.companySnapshot,
+        templateId: fullQuotation.templateId,
+        letterheadSettings,
+        quotationDate: fullQuotation.quotationDate,
+        validUntil: fullQuotation.validUntil,
+        clientId: String(fullQuotation.clientId),
+        clientName: fullQuotation.clientName,
+        companyName: fullQuotation.companyName,
+        contactPerson: fullQuotation.contactPerson,
+        mobile: fullQuotation.mobile,
+        email: fullQuotation.email,
+        billingAddress: fullQuotation.billingAddress,
+        city: fullQuotation.city,
+        state: fullQuotation.state,
+        pincode: fullQuotation.pincode,
+        gstin: fullQuotation.gstin,
+        shipToSameAsBillTo: fullQuotation.shipToSameAsBillTo,
+        shipTo: { ...fullQuotation.shipTo },
+        items: fullQuotation.items.map((item) => ({
+          ...item,
+          productDescription: item.productDescription?.trim()
+            || products.find((product) => product.id === item.productId)?.description
+            || "",
+        })),
+        discountPercent: String(fullQuotation.discountPercent),
+        taxMode: fullQuotation.taxMode,
+        description: fullQuotation.description ?? "",
+        notes: fullQuotation.notes,
+        terms: fullQuotation.terms,
+        status: isConvertedOrLinked(fullQuotation) ? "Converted" : fullQuotation.status,
+        convertedInvoiceId: fullQuotation.convertedInvoiceId ?? null,
+        convertedInvoiceNumber: fullQuotation.convertedInvoiceNumber ?? "",
+      });
+      setSelectedQuotation(null);
+      setError("");
+      setShowForm(true);
+    } catch (editError) {
+      setError(editError instanceof Error ? editError.message : "Quotation details could not be loaded.");
+    }
   };
 
   const selectClient = (clientId: string) => {
@@ -782,6 +928,24 @@ export default function QuotationsPage() {
     }
   };
 
+  const downloadQuotationDocument = async (quotation: Quotation) => {
+    try {
+      const { downloadQuotationPdf } = await import("@/lib/quotation-pdf");
+      downloadQuotationPdf({ ...quotationForPdf(quotation), items: selectedQuotationDocumentItems });
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : "Quotation PDF could not be prepared.");
+    }
+  };
+
+  const printQuotationDocument = async (quotation: Quotation) => {
+    try {
+      const { printQuotationPdf } = await import("@/lib/quotation-pdf");
+      printQuotationPdf({ ...quotationForPdf(quotation), items: selectedQuotationDocumentItems });
+    } catch (printError) {
+      setError(printError instanceof Error ? printError.message : "Quotation print view could not be prepared.");
+    }
+  };
+
   const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string) => (
     <div className={`flex items-center justify-between gap-6 ${emphasize ? `border-t pt-3 text-base font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`}>
       <span>{label}</span><span className="tabular-nums">{formatCurrency(value)}</span>
@@ -795,7 +959,7 @@ export default function QuotationsPage() {
           <h1 className="text-2xl font-bold tracking-tight">Quotation Builder</h1>
           <p className="mt-1 text-sm text-slate-500">Prepare, track and manage client quotations</p>
         </div>
-        <button type="button" onClick={openNewQuotation} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300">+ New Quotation</button>
+        <button type="button" onClick={openNewQuotation} disabled={loading} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50">+ New Quotation</button>
       </header>
 
       <section className="space-y-5 p-5 md:p-8">
@@ -845,7 +1009,7 @@ export default function QuotationsPage() {
                   <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
                 ) : filteredQuotations.length === 0 ? (
                   <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">{search ? "No quotations match your search." : "No quotations yet. Create a quotation to get started."}</td></tr>
-                ) : filteredQuotations.map((quotation) => (
+                ) : pagedQuotations.map((quotation) => (
                   <tr key={quotation.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                     <td className="px-4 py-4 font-semibold text-slate-900">{quotation.quotationNumber}</td>
                     <td className="px-4 py-4 text-sm text-slate-600">{formatDate(quotation.quotationDate)}</td>
@@ -854,16 +1018,18 @@ export default function QuotationsPage() {
                       <p className="text-sm font-semibold">{quotation.clientName}</p>
                       <p className="mt-0.5 text-xs text-slate-500">{quotation.companyName || quotation.city || "-"}</p>
                     </td>
-                    <td className="px-4 py-4 text-sm text-slate-600">{quotation.items.length}</td>
+                    <td className="px-4 py-4 text-sm text-slate-600">{quotation.itemCount ?? quotation.items?.length ?? 0}</td>
                     <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{formatCurrency(quotation.grandTotal)}</td>
                     <td className="px-4 py-4"><div className="flex flex-col items-start gap-1"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(quotation.status)}`}>{quotation.status}</span>{quotation.convertedInvoiceNumber && <span className="text-xs text-slate-500">{quotation.convertedInvoiceNumber}</span>}</div></td>
                     <td className="px-4 py-4">
                       <div className="flex flex-wrap gap-1.5">
-                        <button type="button" onClick={() => setSelectedQuotation(quotation)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button>
+                        <button type="button" onClick={() => void openQuotationDetails(quotation)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button>
                         {quotation.status === "Accepted" && !quotation.convertedInvoiceId && !quotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(quotation)} disabled={convertingQuotationId === quotation.id} className="rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{convertingQuotationId === quotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
-                        {quotation.status !== "Accepted" && quotation.status !== "Converted" && <button type="button" onClick={() => void markQuotationAccepted(quotation)} disabled={acceptingQuotationId === quotation.id} className="rounded-md border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">{acceptingQuotationId === quotation.id ? "Updating..." : "Mark Accepted"}</button>}
+                        {!isConvertedOrLinked(quotation) && quotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(quotation)} disabled={acceptingQuotationId === quotation.id} className="rounded-md border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">{acceptingQuotationId === quotation.id ? "Updating..." : "Mark Accepted"}</button>}
                         {(quotation.convertedInvoiceId || quotation.convertedInvoiceNumber) && <a href={quotation.convertedInvoiceId ? `/invoices?invoiceId=${quotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(quotation.convertedInvoiceNumber)}`} className="rounded-md border border-indigo-200 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{quotation.convertedInvoiceNumber ? ` · ${quotation.convertedInvoiceNumber}` : ""}</a>}
-                        {quotation.status !== "Converted" && <><button type="button" onClick={() => openEditQuotation(quotation)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteQuotation(quotation)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></>}
+                        <button type="button" onClick={() => openEditQuotation(quotation)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button>
+                        {isConvertedOrLinked(quotation) && <button type="button" onClick={() => void revertQuotation(quotation)} disabled={revertingQuotationId === quotation.id} className="rounded-md border border-amber-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50">{revertingQuotationId === quotation.id ? "Reverting..." : "Revert to Accepted"}</button>}
+                        {!isConvertedOrLinked(quotation) && <button type="button" onClick={() => void deleteQuotation(quotation)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button>}
                       </div>
                     </td>
                   </tr>
@@ -871,6 +1037,16 @@ export default function QuotationsPage() {
               </tbody>
             </table>
           </div>
+          {filteredQuotations.length > quotationPageSize && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm text-slate-600">
+              <span>Showing {(visibleQuotationPage - 1) * quotationPageSize + 1}–{Math.min(visibleQuotationPage * quotationPageSize, filteredQuotations.length)} of {filteredQuotations.length}</span>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setListPage((page) => Math.max(1, page - 1))} disabled={visibleQuotationPage <= 1} className="rounded-md border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40">Previous</button>
+                <span className="self-center">Page {visibleQuotationPage} of {quotationPageCount}</span>
+                <button type="button" onClick={() => setListPage((page) => Math.min(quotationPageCount, page + 1))} disabled={visibleQuotationPage >= quotationPageCount} className="rounded-md border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40">Next</button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -970,9 +1146,12 @@ export default function QuotationsPage() {
               <section>
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-bold text-slate-800">Quotation details</h3>
-                  <span className="text-xs text-slate-500">{editingId === null ? "Quotation number assigned on save" : form.quotationNumber}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-slate-700">Quotation Number *</span>
+                    <input required value={form.quotationNumber} onChange={(event) => setForm((current) => ({ ...current, quotationNumber: event.target.value }))} className={inputClassName} />
+                  </label>
                   <label className="block">
                     <span className="mb-1 block text-xs font-semibold text-slate-700">Quotation Date *</span>
                     <input required type="date" value={form.quotationDate} onChange={(event) => setForm((current) => ({ ...current, quotationDate: event.target.value }))} className={inputClassName} />
@@ -983,7 +1162,7 @@ export default function QuotationsPage() {
                   </label>
                   <label className="block">
                     <span className="mb-1 block text-xs font-semibold text-slate-700">Status</span>
-                    <select value={form.status} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value as QuotationStatus }))} className={inputClassName}>
+                    <select value={form.status} disabled={form.status.toLowerCase() === "converted" || Boolean(form.convertedInvoiceId || form.convertedInvoiceNumber)} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value as QuotationStatus }))} className={inputClassName}>
                       {form.status === "Converted" && <option value="Converted" disabled>Converted</option>}
                       {statusOptions.map((status) => <option key={status}>{status}</option>)}
                     </select>
@@ -993,6 +1172,7 @@ export default function QuotationsPage() {
                     <select value={form.taxMode} onChange={(event) => setForm((current) => ({ ...current, taxMode: event.target.value as TaxMode }))} className={inputClassName}>
                       <option value="local">Local: CGST + SGST</option>
                       <option value="interstate">Interstate: IGST</option>
+                      <option value="without-gst">Without GST</option>
                     </select>
                   </label>
                   <label className="block sm:col-span-2 lg:col-span-4">
@@ -1083,7 +1263,7 @@ export default function QuotationsPage() {
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">Items &amp; services</h3>
-                    <p className="mt-0.5 text-xs text-slate-500">Choose a product to load its unit, selling rate and GST.</p>
+                    <p className="mt-0.5 text-xs text-slate-500">Choose a product to load its description, unit, selling rate and GST.</p>
                   </div>
                   <div className="flex gap-2">
                     <DocumentColumnSettingsButton {...columnSettings} companyId={Number(form.companyId) || 0} />
@@ -1096,6 +1276,7 @@ export default function QuotationsPage() {
                   products={products}
                   currency={formatCurrency}
                   documentType="quotation"
+                  taxMode={form.taxMode}
                   globalDiscountPercent={Number(form.discountPercent) || 0}
                   onProductChange={selectProduct}
                   onFieldChange={updateItem}
@@ -1122,14 +1303,14 @@ export default function QuotationsPage() {
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
                   {renderSummaryRow("Subtotal", totals.subtotal)}
                   {totals.discountAmount > 0 && renderSummaryRow(`Discount (${Number(form.discountPercent || 0)}%)`, -totals.discountAmount)}
-                  <div className="border-t border-slate-200 pt-3">
+                  {form.taxMode !== "without-gst" && <div className="border-t border-slate-200 pt-3">
                     {form.taxMode === "local" ? (
                       <div className="space-y-2">
                         {renderSummaryRow("CGST", totals.cgst)}
                         {renderSummaryRow("SGST", totals.sgst)}
                       </div>
                     ) : renderSummaryRow("IGST", totals.igst)}
-                  </div>
+                  </div>}
                   {renderSummaryRow("Grand Total", totals.grandTotal, true)}
                 </div>
               </section>
@@ -1218,7 +1399,7 @@ export default function QuotationsPage() {
               </div>
               <div className="sm:col-span-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Tax treatment</p>
-                <p className="mt-1 text-sm font-medium">{selectedQuotation.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</p>
+                <p className="mt-1 text-sm font-medium">{selectedQuotation.taxMode === "without-gst" ? "Without GST" : selectedQuotation.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</p>
               </div>
             </div>
             <DocumentItemPreviewTable columns={selectedQuotationLayout.columns} items={selectedQuotationDocumentItems} currency={formatCurrency} surface="pdf" templateId={selectedQuotation.templateId} taxMode={selectedQuotation.taxMode} leftPaddingMm={selectedQuotationHorizontalMarginMm} rightPaddingMm={selectedQuotationRightMarginMm} />
@@ -1239,7 +1420,7 @@ export default function QuotationsPage() {
               }`} style={{ borderColor: selectedQuotationTemplate.accent }}>
                 {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout)}
                 {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout)}
-                {selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout)}
+                {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout))}
                 {renderSummaryRow("Grand Total", selectedQuotation.grandTotal, true, selectedQuotationTemplate.layout)}
               </div>
             </div>
@@ -1252,12 +1433,13 @@ export default function QuotationsPage() {
               />
             </div>
             <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
-              {selectedQuotation.status !== "Accepted" && selectedQuotation.status !== "Converted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
+              {!isConvertedOrLinked(selectedQuotation) && selectedQuotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
               {selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
               {(selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
-              <button type="button" onClick={() => downloadQuotationPdf({ ...quotationForPdf(selectedQuotation), items: selectedQuotationDocumentItems })} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button>
-              <button type="button" onClick={() => printQuotationPdf({ ...quotationForPdf(selectedQuotation), items: selectedQuotationDocumentItems })} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Print</button>
-              {selectedQuotation.status !== "Converted" && <button type="button" onClick={() => openEditQuotation(selectedQuotation)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Quotation</button>}
+              {isConvertedOrLinked(selectedQuotation) && <button type="button" onClick={() => void revertQuotation(selectedQuotation)} disabled={revertingQuotationId === selectedQuotation.id} className="rounded-lg border border-amber-200 px-4 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">{revertingQuotationId === selectedQuotation.id ? "Reverting..." : "Revert to Accepted"}</button>}
+              <button type="button" onClick={() => void downloadQuotationDocument(selectedQuotation)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button>
+              <button type="button" onClick={() => void printQuotationDocument(selectedQuotation)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Print</button>
+              <button type="button" onClick={() => openEditQuotation(selectedQuotation)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Quotation</button>
               <button type="button" onClick={() => setSelectedQuotation(null)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Close</button>
             </footer>
           </article>

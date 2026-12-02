@@ -346,7 +346,7 @@ function WorkerFieldPortal({
         </header>
         {error && <div role="alert" className="mb-5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</div>}
         <section className="mb-5 grid gap-3 sm:grid-cols-3">
-          <SummaryCard label="Assigned branches" value={String(records.length)} detail="Visible to this worker account only" />
+          <SummaryCard label="Assigned branches" value={String(records.length)} detail="Visible to this staff account only" />
           <SummaryCard label="Scheduled tasks" value={String(allCycles.length)} detail="Monthly cleaning + quarterly maintenance" />
           <SummaryCard label="Completed tasks" value={String(completed)} detail={`${allCycles.length - completed} pending`} />
         </section>
@@ -420,8 +420,8 @@ export default function GsbAmcPage() {
   const loadWorkers = useCallback(async () => {
     const response = await fetch("/api/auth/users", { cache: "no-store" });
     const data: unknown = await response.json();
-    if (!response.ok) throw new Error(errorMessage(data, "GSB worker accounts could not be loaded."));
-    if (!Array.isArray(data)) throw new Error("Worker account API returned an invalid response.");
+    if (!response.ok) throw new Error(errorMessage(data, "GSB staff accounts could not be loaded."));
+    if (!Array.isArray(data)) throw new Error("Staff account API returned an invalid response.");
     setWorkers(data as PublicInstallationUser[]);
   }, []);
 
@@ -454,16 +454,16 @@ export default function GsbAmcPage() {
         body: JSON.stringify({ name: workerName, phone: workerPhone, role: "gsb_worker", assignedBranchIds: [] }),
       });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorMessage(data, "GSB worker account could not be created."));
+      if (!response.ok) throw new Error(errorMessage(data, "GSB staff account could not be created."));
       if (typeof data !== "object" || data === null || !("pin" in data) || typeof data.pin !== "string") {
-        throw new Error("Worker account API returned an invalid PIN response.");
+        throw new Error("Staff account API returned an invalid PIN response.");
       }
       setNewWorkerPin(data.pin);
       setWorkerName("");
       setWorkerPhone("");
       await loadWorkers();
     } catch (createError) {
-      setError(createError instanceof Error ? createError.message : "GSB worker account could not be created.");
+      setError(createError instanceof Error ? createError.message : "GSB staff account could not be created.");
     } finally {
       setWorkerAction(false);
     }
@@ -479,10 +479,10 @@ export default function GsbAmcPage() {
         body: JSON.stringify({ id: worker.id, active: !worker.active }),
       });
       const data: unknown = await response.json();
-      if (!response.ok) throw new Error(errorMessage(data, "GSB worker account could not be updated."));
+      if (!response.ok) throw new Error(errorMessage(data, "GSB staff account could not be updated."));
       await loadWorkers();
     } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : "GSB worker account could not be updated.");
+      setError(updateError instanceof Error ? updateError.message : "GSB staff account could not be updated.");
     } finally {
       setWorkerAction(false);
     }
@@ -717,7 +717,7 @@ export default function GsbAmcPage() {
           <SummaryCard label="Branches with Bills Due" value={String(pendingIds.size)} detail="Overdue or within 30 days" />
           <SummaryCard label="Scheduled Cycles" value={String(records.reduce((total, record) => total + record.monthly_cleaning_cycles.length + record.quarterly_amc_cycles.length, 0))} detail="Monthly cleaning and quarterly AMC" />
           <SummaryCard label="Field Tasks Pending" value={String(fieldTaskStats.pending)} detail="Monthly cleaning and quarterly maintenance" />
-          <SummaryCard label="Field Tasks Completed" value={String(fieldTaskStats.completed)} detail="Evidence submitted by assigned workers" />
+          <SummaryCard label="Field Tasks Completed" value={String(fieldTaskStats.completed)} detail="Evidence submitted by assigned staff" />
         </section>
 
         <section className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-4">
@@ -729,15 +729,15 @@ export default function GsbAmcPage() {
 
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="mb-4">
-            <h2 className="text-lg font-bold">GSB Worker Access</h2>
-            <p className="mt-1 text-sm text-slate-400">Create field PIN accounts and deactivate access immediately. Assign workers to branches in each branch contract.</p>
+            <h2 className="text-lg font-bold">GSB Staff Access</h2>
+            <p className="mt-1 text-sm text-slate-400">Create field PIN accounts and deactivate access immediately. Assign staff to branches in each branch contract.</p>
           </div>
           <form onSubmit={(event) => void createWorker(event)} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-            <input required maxLength={80} value={workerName} onChange={(event) => setWorkerName(event.target.value)} placeholder="Worker name" aria-label="Worker name" className={inputClass} />
-            <input maxLength={40} value={workerPhone} onChange={(event) => setWorkerPhone(event.target.value)} placeholder="Contact number" aria-label="Worker contact number" className={inputClass} />
-            <button type="submit" disabled={workerAction} className="rounded-lg bg-emerald-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{workerAction ? "Saving…" : "＋ Create worker"}</button>
+            <input required maxLength={80} value={workerName} onChange={(event) => setWorkerName(event.target.value)} placeholder="Staff name" aria-label="Staff name" className={inputClass} />
+            <input maxLength={40} value={workerPhone} onChange={(event) => setWorkerPhone(event.target.value)} placeholder="Contact number" aria-label="Staff contact number" className={inputClass} />
+            <button type="submit" disabled={workerAction} className="rounded-lg bg-emerald-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{workerAction ? "Saving…" : "＋ Create staff account"}</button>
           </form>
-          {newWorkerPin && <p role="status" className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-sm text-emerald-200">Worker PIN created: <strong className="font-mono text-lg tracking-widest">{newWorkerPin}</strong> · Share it securely now; it is shown only once.</p>}
+          {newWorkerPin && <p role="status" className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-sm text-emerald-200">Staff PIN created: <strong className="font-mono text-lg tracking-widest">{newWorkerPin}</strong> · Share it securely now; it is shown only once.</p>}
           <div className="mt-4 grid gap-2 lg:grid-cols-2">
             {workers.filter((worker) => worker.role === "gsb_worker").map((worker) => {
               const assignedBranches = records.filter((record) => record.assigned_worker_ids?.includes(worker.id));
@@ -746,7 +746,7 @@ export default function GsbAmcPage() {
                 <button type="button" disabled={workerAction} onClick={() => void toggleWorker(worker)} className={`rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${worker.active ? "border-rose-900 bg-rose-950/40 text-rose-200" : "border-emerald-900 bg-emerald-950/40 text-emerald-200"}`}>{worker.active ? "Deactivate" : "Activate"}</button>
               </div>;
             })}
-            {!workers.some((worker) => worker.role === "gsb_worker") && <p className="text-sm text-slate-500">No worker accounts created yet.</p>}
+            {!workers.some((worker) => worker.role === "gsb_worker") && <p className="text-sm text-slate-500">No staff accounts created yet.</p>}
           </div>
         </section>
 
@@ -764,7 +764,7 @@ export default function GsbAmcPage() {
               <thead className="bg-slate-950/70 text-[11px] uppercase tracking-wide text-slate-400"><tr>{["Branch / Contract", "Area", "Monthly Cleaning · ₹15 / sq. ft.", "Quarterly AMC · ₹10 / sq. ft.", "Field Evidence", "Documents & Reports", "Actions"].map((heading) => <th key={heading} className="border-b border-slate-800 px-3 py-3 font-bold">{heading}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-800">
                 {visibleRecords.map((record) => <tr key={record.id} className="align-top hover:bg-slate-800/30">
-                  <td className="px-3 py-3"><p className="font-bold">{record.branch_name} <span className="text-xs text-slate-400">{record.branch_code || ""}</span></p><p className="text-slate-400">{record.bank_name} · {record.screen_location || "GSB"}</p><p className="mt-1 text-slate-400">{record.branch_address || "Address not recorded"}</p><p className="mt-1 text-slate-400">Section: {record.bank_section_no || "—"} · GeM: {record.sanction_gem_no || "—"}</p><p className="mt-1">{formatDate(record.contract_start_date)} – {formatDate(record.contract_end_date)}</p><p className="mt-1 text-xs text-emerald-300">Workers: {workers.filter((worker) => record.assigned_worker_ids?.includes(worker.id)).map((worker) => worker.name).join(", ") || "Unassigned"}</p></td>
+                  <td className="px-3 py-3"><p className="font-bold">{record.branch_name} <span className="text-xs text-slate-400">{record.branch_code || ""}</span></p><p className="text-slate-400">{record.bank_name} · {record.screen_location || "GSB"}</p><p className="mt-1 text-slate-400">{record.branch_address || "Address not recorded"}</p><p className="mt-1 text-slate-400">Section: {record.bank_section_no || "—"} · GeM: {record.sanction_gem_no || "—"}</p><p className="mt-1">{formatDate(record.contract_start_date)} – {formatDate(record.contract_end_date)}</p><p className="mt-1 text-xs text-emerald-300">Staff: {workers.filter((worker) => record.assigned_worker_ids?.includes(worker.id)).map((worker) => worker.name).join(", ") || "Unassigned"}</p></td>
                   <td className="px-3 py-3 whitespace-nowrap">{record.board_area_sq_ft.toLocaleString("en-IN")} sq. ft.</td>
                   {([
                     { kind: "Monthly Cleaning" as const, cycles: record.monthly_cleaning_cycles },
@@ -832,7 +832,7 @@ export default function GsbAmcPage() {
             <Field label="Backlit Board Area (Sq. Ft.)"><input required type="number" min="0.01" step="0.01" value={draft.board_area_sq_ft || ""} onChange={(event) => setDraft({ ...draft, board_area_sq_ft: Number(event.target.value) || 0 })} className={inputClass} /></Field>
           </div>
           <fieldset className="rounded-xl border border-slate-700 p-3">
-            <legend className="px-1 text-sm font-bold text-slate-200">Assigned field workers</legend>
+            <legend className="px-1 text-sm font-bold text-slate-200">Assigned field staff</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {workers.filter((worker) => worker.role === "gsb_worker").map((worker) => {
                 const assigned = (draft.assigned_worker_ids ?? []).includes(worker.id);
@@ -845,7 +845,7 @@ export default function GsbAmcPage() {
                 }} className="accent-emerald-400" />{worker.name}{worker.phone ? ` · ${worker.phone}` : ""}{!worker.active ? " · inactive (unassign only)" : ""}
               </label>;
               })}
-              {!workers.some((worker) => worker.role === "gsb_worker" && worker.active) && <p className="text-sm text-slate-500">Create and activate a worker account to assign this branch.</p>}
+              {!workers.some((worker) => worker.role === "gsb_worker" && worker.active) && <p className="text-sm text-slate-500">Create and activate a staff account to assign this branch.</p>}
             </div>
           </fieldset>
           <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-3 text-sm text-emerald-100"><p>Monthly cleaning estimate: <strong>{formatMoney(draft.board_area_sq_ft * 15)}</strong></p><p>Quarterly AMC estimate: <strong>{formatMoney(draft.board_area_sq_ft * 10)}</strong></p><p className="mt-1 text-xs text-emerald-200/80">Billing cycles are generated for the service period. Invoice references and billing dates are entered manually.</p></div>

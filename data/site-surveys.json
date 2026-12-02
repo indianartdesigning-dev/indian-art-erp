@@ -326,7 +326,7 @@
     ],
     "id": "2e55ed17-53bc-4538-bd58-87e7068dbd8f",
     "createdAt": "2026-11-12T11:15:56.010Z",
-    "updatedAt": "2026-11-12T11:32:18.479Z",
+    "updatedAt": "2026-12-01T09:36:32.410Z",
     "createdBy": {
       "id": "e82d5ad5-e178-4387-a443-a137bed5ced0",
       "name": "Administrator"
@@ -343,8 +343,22 @@
         "actorName": "Administrator",
         "action": "Survey updated",
         "at": "2026-11-12T11:32:18.479Z"
+      },
+      {
+        "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+        "actorName": "Administrator",
+        "action": "Signed and sealed certificate uploaded",
+        "at": "2026-12-01T09:36:32.410Z",
+        "evidenceUrl": "/api/site-survey/media/c3141b92-82f7-435e-8c45-317bb2ac432a.jpg"
       }
     ],
-    "archivedPdfUrl": "/api/site-survey/media/2e55ed17-53bc-4538-bd58-87e7068dbd8f-603907ea-700f-43c9-a829-25be8d662491.pdf"
+    "archivedPdfUrl": "/api/site-survey/media/2e55ed17-53bc-4538-bd58-87e7068dbd8f-eb3e96b0-06bb-4ae1-b1ea-9e36983ae880.pdf",
+    "signedCertificate": {
+      "fileName": "4f25026f-b47a-4426-b324-280359adface.jpg",
+      "contentType": "image/jpeg",
+      "uploadedAt": "2026-12-01T09:36:32.410Z",
+      "uploadedBy": "Administrator",
+      "url": "/api/site-survey/media/c3141b92-82f7-435e-8c45-317bb2ac432a.jpg"
+    }
   }
 ]

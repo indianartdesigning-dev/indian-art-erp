@@ -15,6 +15,7 @@ export interface InstallationUser {
   passwordHash?: string;
   permissions?: WorkerModuleId[];
   workerScopes?: WorkerScopes;
+  fullAccess?: boolean;
   archivedAt?: string;
   active: boolean;
   createdAt: string;
@@ -24,7 +25,7 @@ export interface InstallationUser {
 export type PublicInstallationUser = Pick<
   InstallationUser,
   | "id" | "name" | "role" | "active" | "createdAt" | "updatedAt"
-  | "phone" | "assignedBranchIds" | "username" | "permissions" | "workerScopes" | "archivedAt"
+  | "phone" | "assignedBranchIds" | "username" | "permissions" | "workerScopes" | "fullAccess" | "archivedAt"
 >;
 
 export interface InstallationSession {
@@ -33,9 +34,12 @@ export interface InstallationSession {
   role: InstallationRole;
   userUpdatedAt: string;
   expiresAt: number;
+  superOwner?: boolean;
+  superOwnerVersion?: string;
   phone?: string;
   assignedBranchIds?: string[];
   username?: string;
   permissions?: WorkerModuleId[];
   workerScopes?: WorkerScopes;
+  fullAccess?: boolean;
 }

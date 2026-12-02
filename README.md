@@ -16,6 +16,20 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## JARVIS Boss Assistant
+
+JARVIS is a boss-only conversational assistant available from the main dashboard. Configure `GEMINI_API_KEY` in the server environment. Optionally set `GEMINI_JARVIS_MODEL` to override the preferred Gemini model and `GEMINI_JARVIS_FALLBACK_MODEL` to override its fast fallback.
+
+For local development, copy `.env.example` to `.env.local`, add the Gemini API key obtained from Google AI Studio, and restart the Next.js server. `.env.local` is ignored by Git; `.env.example` contains no credentials.
+
+JARVIS supports browser speech recognition where available and text chat in Hindi, Hinglish, English, and other languages supported by the configured Gemini model. Read-only queries can return summaries directly. Create, update, delete, and generate requests always produce an in-chat preview that must be explicitly approved before execution.
+Quotation previews calculate area and line subtotals from dimensions and per-area rates. When the Boss explicitly requests creating a missing client or product, JARVIS includes that prerequisite in the same approval, rechecks for an existing record at approval time, and only then submits the quotation. A quotation preview flags the ERP's default GST when the Boss did not specify a rate.
+JARVIS tries the configured primary and fallback models first, then the supported Gemini Flash models in order. Models unavailable to the configured API key are skipped; temporary overload and timeout errors trigger a retry or the next model. Conversation turns are passed through to preserve details across follow-up questions. If all models remain busy, JARVIS returns a brief message matching the Boss's language; no ERP action is executed.
+
+JARVIS loads bounded context only for modules relevant to the current message. During development, the server logs `[JARVIS timing]` with auth, context, Gemini, audit, and total durations; it does not log the message or API key.
+
+JARVIS routes are restricted to administrator/PIN sessions on the server. Its pending approvals and audit entries are stored under the configured trust-core data directory in `jarvis-pending.json` and `jarvis-audit.json`. Never commit API keys, PINs, passwords, or Aadhaar data.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 ## Final Work Record Documents

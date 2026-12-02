@@ -3,8 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import type { OfficerProfile } from '@/lib/types/oplis';
 
-export const dynamic = 'force-dynamic';
-
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'oplis-officers.json');
 

@@ -5,9 +5,6 @@ import { sessionFromRequest } from "@/lib/installation-auth";
 import { branchKeyForRecord, workerCanAccessRecord, workerModuleAccessError } from "@/lib/worker-access";
 import type { SiteSurveyRecord } from "@/lib/types/site-survey";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");
@@ -47,7 +44,7 @@ export async function GET(
     if (accessError) return accessError;
   }
   const { filename } = await context.params;
-  if (!/^[\da-f-]{36}(?:-[\da-f-]{36})?\.(jpg|png|webp|pdf)$/i.test(filename)) {
+  if (!/^(?:SUR-\d{4}-\d{4,}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})(?:-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})?\.(jpg|png|webp|pdf)$/i.test(filename)) {
     return NextResponse.json({ error: "Survey photo not found." }, { status: 404 });
   }
 

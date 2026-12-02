@@ -16,9 +16,6 @@ import {
 import { isSameOriginRequest, sessionFromRequest } from "@/lib/installation-auth";
 import { branchKeyForRecord, workerCanAccessRecord, workerCanCreateRecord, workerModuleAccessError } from "@/lib/worker-access";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");

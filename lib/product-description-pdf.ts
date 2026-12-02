@@ -1,16 +1,11 @@
-import DOMPurify from "dompurify";
 import type { jsPDF } from "jspdf";
 import type { Cell } from "jspdf-autotable";
-
-const allowedTags = ["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "span"];
+import { cleanProductDescription, sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 type TextStyle = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
-  fontFamily: "helvetica" | "times" | "courier";
-  fontSize: number;
-  color: [number, number, number] | null;
 };
 
 type RichRun = { text: string; style: TextStyle };
@@ -20,58 +15,12 @@ const defaultStyle: TextStyle = {
   bold: false,
   italic: false,
   underline: false,
-  fontFamily: "helvetica",
-  fontSize: 8,
-  color: null,
 };
-
-function safeHtml(value: string) {
-  return DOMPurify.sanitize(value, {
-    ALLOWED_TAGS: allowedTags,
-    ALLOWED_ATTR: ["style"],
-    ALLOW_DATA_ATTR: false,
-  });
-}
-
-function parseColor(value: string): [number, number, number] | null {
-  const hex = value.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1];
-  if (hex) {
-    const full = hex.length === 3 ? [...hex].map((part) => part + part).join("") : hex;
-    return [0, 2, 4].map((offset) => Number.parseInt(full.slice(offset, offset + 2), 16)) as [number, number, number];
-  }
-  const rgb = value.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
-  return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
-}
-
-function fontFamily(value: string): TextStyle["fontFamily"] {
-  const family = value.split(",")[0].replace(/["']/g, "").trim().toLowerCase();
-  if (/times|georgia|serif/.test(family)) return "times";
-  if (/courier|mono/.test(family)) return "courier";
-  return "helvetica";
-}
-
-function inlineStyle(element: Element, inherited: TextStyle): TextStyle {
-  const result = { ...inherited };
-  const style = (element as HTMLElement).style;
-  if (style.fontWeight === "bold" || Number.parseInt(style.fontWeight, 10) >= 600) result.bold = true;
-  if (style.fontStyle === "italic") result.italic = true;
-  if (style.textDecorationLine.includes("underline") || style.textDecoration.includes("underline")) result.underline = true;
-  if (style.fontFamily) result.fontFamily = fontFamily(style.fontFamily);
-  if (style.fontSize) {
-    const size = style.fontSize.match(/^(\d+(?:\.\d+)?)(pt|px)?$/i);
-    if (size) {
-      const points = Number(size[1]) * (size[2]?.toLowerCase() === "px" ? 0.75 : 1);
-      result.fontSize = Math.max(6, Math.min(14, points));
-    }
-  }
-  if (style.color) result.color = parseColor(style.color) ?? inherited.color;
-  return result;
-}
 
 function richRuns(value: string): RichRun[] {
   if (!value.trim()) return [];
   const parser = new DOMParser();
-  const document = parser.parseFromString(safeHtml(value), "text/html");
+  const document = parser.parseFromString(sanitizeProductDescriptionHtml(value), "text/html");
   const runs: RichRun[] = [];
   const add = (text: string, style: TextStyle) => {
     if (text) runs.push({ text, style });
@@ -83,13 +32,12 @@ function richRuns(value: string): RichRun[] {
     }
     if (!(node instanceof Element)) return;
     const tag = node.tagName.toLowerCase();
-    const style = inlineStyle(node, {
-      ...inherited,
+    const style: TextStyle = {
       bold: inherited.bold || tag === "b" || tag === "strong",
       italic: inherited.italic || tag === "i" || tag === "em",
       underline: inherited.underline || tag === "u",
-    });
-    if (tag === "p" || tag === "li") {
+    };
+    if (tag === "p" || tag === "div" || tag === "li") {
       if (tag === "li") {
         if (runs.length && !runs.at(-1)?.text.endsWith("\n")) add("\n", inherited);
         const list = node.parentElement;
@@ -117,7 +65,7 @@ function richRuns(value: string): RichRun[] {
 }
 
 export function productDescriptionPlainText(value: string | undefined) {
-  return richRuns(value ?? "").map((run) => run.text).join("").trim();
+  return cleanProductDescription(value);
 }
 
 export function productDescriptionCellText(name: string, description: string | undefined) {
@@ -127,12 +75,13 @@ export function productDescriptionCellText(name: string, description: string | u
 
 function setRunFont(doc: jsPDF, style: TextStyle) {
   const fontStyle = style.bold && style.italic ? "bolditalic" : style.bold ? "bold" : style.italic ? "italic" : "normal";
-  doc.setFont(style.fontFamily, fontStyle);
-  doc.setFontSize(style.fontSize);
+  doc.setFont("helvetica", fontStyle);
+  doc.setFontSize(8);
 }
 
-export function productDescriptionMaxFontSize(value: string | undefined) {
-  return Math.max(defaultStyle.fontSize, ...richRuns(value ?? "").map((run) => run.style.fontSize));
+export function productDescriptionMaxFontSize(_value: string | undefined) {
+  void _value;
+  return 8;
 }
 
 function wrappedLines(doc: jsPDF, runs: RichRun[], width: number) {
@@ -180,16 +129,15 @@ function drawRuns(doc: jsPDF, runs: RichRun[], x: number, y: number, width: numb
   const lines = wrappedLines(doc, runs, width);
   let cursorY = y;
   for (const line of lines) {
-    const lineHeight = Math.max(3.2, ...line.map((run) => run.style.fontSize * 0.42));
+    const lineHeight = Math.max(3.2, ...line.map(() => 8 * 0.42));
     let cursorX = x;
     for (const run of line) {
       setRunFont(doc, run.style);
-      if (run.style.color) doc.setTextColor(...run.style.color);
-      else doc.setTextColor(45, 52, 60);
+      doc.setTextColor(45, 52, 60);
       doc.text(run.text, cursorX, cursorY);
       const runWidth = doc.getTextWidth(run.text);
       if (run.style.underline) {
-        doc.setDrawColor(...(run.style.color ?? [45, 52, 60]));
+        doc.setDrawColor(45, 52, 60);
         doc.setLineWidth(0.2);
         doc.line(cursorX, cursorY + 0.5, cursorX + runWidth, cursorY + 0.5);
       }

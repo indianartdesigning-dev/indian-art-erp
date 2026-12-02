@@ -5,13 +5,15 @@ import { readCompanies } from "@/lib/company-data";
 import { readRecords } from "@/lib/accounting-store";
 import type { Payment } from "@/lib/accounting-types";
 import { financialYearForDate } from "@/lib/accounting-math";
+import { nextDocumentNumber } from "@/lib/document-numbering";
 import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { normalizeCustomColumnValues } from "@/lib/document-columns";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
+import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 import { normalizeShipTo, type ShipToDetails } from "@/lib/ship-to";
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
-type TaxMode = "local" | "interstate";
+type TaxMode = "local" | "interstate" | "without-gst";
 
 type PartyDetails = {
   name: string;
@@ -186,13 +188,11 @@ function number(value: unknown, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function nextInvoiceNumber(invoices: Invoice[], year: number, prefix: string) {
-  const pattern = new RegExp(`^${prefix}-${year}-(\\d+)$`);
-  const sequence = invoices.reduce((highest, invoice) => {
-    const match = invoice.invoiceNumber.match(pattern);
-    return match ? Math.max(highest, Number(match[1])) : highest;
-  }, 0);
-  return `${prefix}-${year}-${String(sequence + 1).padStart(4, "0")}`;
+function nextInvoiceNumber(invoices: Invoice[], year: number, prefix: string, companyId: number) {
+  const savedNumbers = invoices
+    .filter((invoice) => invoice.companyId === companyId)
+    .map((invoice) => invoice.invoiceNumber);
+  return nextDocumentNumber(savedNumbers, prefix, year);
 }
 
 function normalizeInvoice(
@@ -232,6 +232,7 @@ function normalizeInvoice(
     email: sameAsBillTo ? billTo.email : String(data.shipTo?.email ?? "").trim(),
   };
 
+  const taxMode: TaxMode = data.taxMode === "interstate" || data.taxMode === "without-gst" ? data.taxMode : "local";
   const rawItems = Array.isArray(data.items) ? data.items as InvoiceItemInput[] : [];
   const items = rawItems.map((item, index) => {
     const quantity = number(item.quantity);
@@ -242,9 +243,11 @@ function normalizeInvoice(
       ? money(Math.min(grossAmount, Math.max(0, number(item.discountAmount))))
       : money(grossAmount * discountPercent / 100);
     const taxableAmount = money(grossAmount - discountAmount);
-    const taxAmount = data.quotationId
-      ? money(number(item.taxAmount))
-      : money(taxableAmount * number(item.gstRate) / 100);
+    const taxAmount = taxMode === "without-gst"
+      ? 0
+      : data.quotationId
+        ? money(number(item.taxAmount))
+        : money(taxableAmount * number(item.gstRate) / 100);
     return {
       id: Number(item.id) || index + 1,
       productId: Number(item.productId) || null,
@@ -267,8 +270,7 @@ function normalizeInvoice(
   const subtotal = money(items.reduce((sum, item) => sum + item.grossAmount, 0));
   const discountAmount = money(items.reduce((sum, item) => sum + item.discountAmount, 0));
   const taxableAmount = money(items.reduce((sum, item) => sum + item.taxableAmount, 0));
-  const totalTax = money(items.reduce((sum, item) => sum + item.taxAmount, 0));
-  const taxMode: TaxMode = data.taxMode === "interstate" ? "interstate" : "local";
+  const totalTax = taxMode === "without-gst" ? 0 : money(items.reduce((sum, item) => sum + item.taxAmount, 0));
   const cgst = taxMode === "local" ? money(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? money(totalTax - cgst) : 0;
   const igst = taxMode === "interstate" ? totalTax : 0;
@@ -320,6 +322,7 @@ function normalizeInvoice(
 
 function validateInvoice(data: InvoiceInput) {
   if (!Number(data.companyId)) return "Select a company.";
+  if (data.taxMode !== undefined && !["local", "interstate", "without-gst"].includes(data.taxMode)) return "Choose a valid tax treatment.";
   if (data.templateId === "custom-letterhead") {
     const letterheadError = validateDocumentLetterheadSettings(data.letterheadSettings, true);
     if (letterheadError) return letterheadError;
@@ -342,7 +345,8 @@ function validateInvoice(data: InvoiceInput) {
 export async function GET(request: Request) {
   try {
     const today = new Date().toISOString().slice(0, 10);
-    const companyId = Number(new URL(request.url).searchParams.get("companyId"));
+    const url = new URL(request.url);
+    const companyId = Number(url.searchParams.get("companyId"));
     const invoices = readInvoices().map((invoice) => {
       const overdue = invoice.dueDate < today
         && invoice.balanceDue > 0
@@ -351,7 +355,23 @@ export async function GET(request: Request) {
         && invoice.status !== "Paid";
       return overdue && invoice.status !== "Overdue" ? { ...invoice, status: "Overdue" as const } : invoice;
     });
-    return NextResponse.json(companyId ? invoices.filter((invoice) => invoice.companyId === companyId) : invoices);
+    const id = Number(url.searchParams.get("id"));
+    if (Number.isInteger(id) && id > 0) {
+      const invoice = invoices.find((entry) => entry.id === id);
+      return invoice
+        ? NextResponse.json(invoice)
+        : NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+    }
+    const filteredInvoices = companyId ? invoices.filter((invoice) => invoice.companyId === companyId) : invoices;
+    if (url.searchParams.get("compact") === "1") {
+      return NextResponse.json(filteredInvoices.map((invoice) => ({
+        ...invoice,
+        companySnapshot: { ...invoice.companySnapshot, logo: "" },
+        letterheadSettings: undefined,
+        items: undefined,
+      })));
+    }
+    return NextResponse.json(filteredInvoices);
   } catch (error) {
     console.error("Invoices GET error:", error);
     return NextResponse.json({ error: "Invoices could not be loaded." }, { status: 500 });
@@ -374,6 +394,11 @@ export async function POST(request: Request) {
     const company = readCompanies().find((entry) => entry.id === Number(data.companyId) && (quotation ? true : entry.active));
     if (!company) return NextResponse.json({ error: "Selected company is unavailable." }, { status: 400 });
     const invoices = readInvoices();
+    const requestedNumber = String(data.invoiceNumber ?? "").trim();
+    if (requestedNumber && invoices.some((invoice) => invoice.companyId === company.id
+      && invoice.invoiceNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
+      return NextResponse.json({ error: "That invoice number is already in use for this company." }, { status: 409 });
+    }
     if (quotationId && invoices.some((invoice) => invoice.quotationId === quotationId)) return NextResponse.json({ error: "An invoice already exists for this quotation." }, { status: 409 });
     const id = invoices.reduce((highest, invoice) => Math.max(highest, invoice.id), 0) + 1;
     const companySnapshot = quotation?.companySnapshot as CompanySnapshot | undefined;
@@ -414,13 +439,14 @@ export async function POST(request: Request) {
         : quotation.letterheadSettings,
     } : data;
     const fiscalYear = financialYearForDate(String(data.invoiceDate)).replace("FY ", "").slice(0, 4);
-    const invoice = normalizeInvoice(invoiceData, id, nextInvoiceNumber(invoices, Number(fiscalYear), company.invoicePrefix || `${company.code}-INV`), company.id, companySnapshot ?? snapshotCompany(company));
+    const invoice = normalizeInvoice(invoiceData, id, requestedNumber || nextInvoiceNumber(invoices, Number(fiscalYear), company.invoicePrefix || `${company.code}-INV`, company.id), company.id, companySnapshot ?? snapshotCompany(company));
     invoices.unshift(invoice);
     writeInvoices(invoices);
     if (quotation && quotationRecords) {
       quotationRecords[quoteIndex] = { ...quotation, status: "Converted", convertedInvoiceId: invoice.id, convertedInvoiceNumber: invoice.invoiceNumber };
       writeQuotationRecords(quotationRecords);
     }
+    synchronizeTrackingAfterInvoice();
     return NextResponse.json(invoice, { status: 201 });
   } catch (error) {
     console.error("Invoices POST error:", error);
@@ -444,6 +470,11 @@ export async function PUT(request: Request) {
     }
     const companyChanged = Number(data.companyId) !== existing.companyId;
     if (companyChanged) return NextResponse.json({ error: "An issued invoice cannot be moved to another company. Duplicate it to create a new company invoice." }, { status: 400 });
+    const requestedNumber = String(data.invoiceNumber ?? "").trim() || existing.invoiceNumber;
+    if (invoices.some((invoice) => invoice.id !== id && invoice.companyId === existing.companyId
+      && invoice.invoiceNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
+      return NextResponse.json({ error: "That invoice number is already in use for this company." }, { status: 409 });
+    }
     const invoicePayments = readRecords<Payment>("payments.json").filter((payment) =>
       payment.status !== "Cancelled" && payment.documentType === "invoice" && payment.documentId === id && payment.companyId === existing.companyId);
     const linkedPaymentTotal = invoicePayments.reduce((sum, payment) => sum + payment.amount, 0);
@@ -451,7 +482,7 @@ export async function PUT(request: Request) {
     const updated = normalizeInvoice(
       { ...data, paymentReceived: unlinkedPaymentTotal + linkedPaymentTotal },
       id,
-      existing.invoiceNumber,
+      requestedNumber,
       existing.companyId,
       existing.companySnapshot
     );
@@ -463,6 +494,7 @@ export async function PUT(request: Request) {
     }
     invoices[index] = updated;
     writeInvoices(invoices);
+    synchronizeTrackingAfterInvoice();
     return NextResponse.json(updated);
   } catch (error) {
     console.error("Invoices PUT error:", error);
@@ -472,38 +504,74 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const data = await request.json() as { id?: unknown };
+    const data = await request.json() as { id?: unknown; quotationId?: unknown };
     const id = Number(data.id);
-    if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid invoice ID is required." }, { status: 400 });
+    const requestedQuotationId = Number(data.quotationId);
+    const hasInvoiceId = Number.isInteger(id) && id > 0;
+    const hasQuotationId = Number.isInteger(requestedQuotationId) && requestedQuotationId > 0;
+    if (!hasInvoiceId && !hasQuotationId) return NextResponse.json({ error: "A valid invoice or quotation ID is required." }, { status: 400 });
     const invoices = readInvoices();
-    const invoice = invoices.find((entry) => entry.id === id);
-    if (!invoice) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+    const quotations = hasQuotationId ? readQuotationRecords() : null;
+    const quotationIndex = quotations?.findIndex((quotation) => quotation.id === requestedQuotationId) ?? -1;
+    const quotation = quotationIndex >= 0 ? quotations?.[quotationIndex] : undefined;
+    const invoice = (hasInvoiceId ? invoices.find((entry) => entry.id === id) : undefined)
+      ?? (hasQuotationId
+        ? invoices.find((entry) => Number(entry.quotationId) === requestedQuotationId)
+          ?? (quotation?.convertedInvoiceId ? invoices.find((entry) => entry.id === Number(quotation.convertedInvoiceId)) : undefined)
+          ?? (quotation?.convertedInvoiceNumber
+            ? invoices.find((entry) => entry.invoiceNumber.toLocaleLowerCase() === String(quotation.convertedInvoiceNumber).toLocaleLowerCase())
+            : undefined)
+        : undefined);
+    if (!invoice) {
+      if (!hasQuotationId || quotationIndex < 0 || !quotation
+        || (String(quotation.status ?? "").toLowerCase() !== "converted" && !quotation.convertedInvoiceId && !quotation.convertedInvoiceNumber)) {
+        return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      }
+      if (hasInvoiceId && quotation.convertedInvoiceId && Number(quotation.convertedInvoiceId) !== id) {
+        return NextResponse.json({ error: "The invoice is not linked to this quotation." }, { status: 409 });
+      }
+      quotations![quotationIndex] = { ...quotation, status: "Accepted", convertedInvoiceId: null, convertedInvoiceNumber: "" };
+      writeQuotationRecords(quotations!);
+      synchronizeTrackingAfterInvoice();
+      return NextResponse.json({ success: true });
+    }
+    if (hasQuotationId && invoice.quotationId && Number(invoice.quotationId) !== requestedQuotationId) {
+      return NextResponse.json({ error: "The invoice is not linked to this quotation." }, { status: 409 });
+    }
+    if (hasQuotationId && !invoice.quotationId && (!quotation
+      || (Number(quotation.convertedInvoiceId) !== invoice.id
+        && String(quotation.convertedInvoiceNumber ?? "").toLocaleLowerCase() !== invoice.invoiceNumber.toLocaleLowerCase()))) {
+      return NextResponse.json({ error: "The invoice is not linked to this quotation." }, { status: 409 });
+    }
     const linkedPayments = readRecords<Payment>("payments.json").some((payment) =>
-      payment.status !== "Cancelled" && payment.documentType === "invoice" && payment.documentId === id && payment.companyId === invoice.companyId);
+      payment.status !== "Cancelled" && payment.documentType === "invoice" && payment.documentId === invoice.id && payment.companyId === invoice.companyId);
     if (linkedPayments) return NextResponse.json({ error: "An invoice with recorded payments cannot be deleted. Cancel its payments first." }, { status: 409 });
-    const remaining = invoices.filter((invoice) => invoice.id !== id);
+    const remaining = invoices.filter((entry) => entry.id !== invoice.id);
     writeInvoices(remaining);
-    if (invoice.quotationId) {
-      const quotations = readQuotationRecords();
-      const quotationIndex = quotations.findIndex((quotation) => quotation.id === invoice.quotationId);
-      if (quotationIndex >= 0) {
-        const quotation = quotations[quotationIndex];
-        if (Number(quotation.convertedInvoiceId) === invoice.id) {
-          quotations[quotationIndex] = {
-            ...quotation,
-            status: "Accepted",
-            convertedInvoiceId: null,
-            convertedInvoiceNumber: "",
-          };
-          try {
-            writeQuotationRecords(quotations);
-          } catch (error) {
-            writeInvoices(invoices);
-            throw error;
-          }
+    const linkedQuotationId = Number(invoice.quotationId) || (hasQuotationId ? requestedQuotationId : 0);
+    const linkedQuotations = quotations ?? (linkedQuotationId ? readQuotationRecords() : null);
+    const linkedQuotationIndex = linkedQuotations?.findIndex((entry) => entry.id === linkedQuotationId) ?? -1;
+    if (linkedQuotations && linkedQuotationIndex >= 0) {
+      const linkedQuotation = linkedQuotations[linkedQuotationIndex];
+      const isLinkedInvoice = invoice.quotationId === linkedQuotation.id
+        || Number(linkedQuotation.convertedInvoiceId) === invoice.id
+        || String(linkedQuotation.convertedInvoiceNumber ?? "").toLocaleLowerCase() === invoice.invoiceNumber.toLocaleLowerCase();
+      if (isLinkedInvoice) {
+        linkedQuotations[linkedQuotationIndex] = {
+          ...linkedQuotation,
+          status: "Accepted",
+          convertedInvoiceId: null,
+          convertedInvoiceNumber: "",
+        };
+        try {
+          writeQuotationRecords(linkedQuotations);
+        } catch (error) {
+          writeInvoices(invoices);
+          throw error;
         }
       }
     }
+    synchronizeTrackingAfterInvoice();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Invoices DELETE error:", error);

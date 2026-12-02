@@ -3,6 +3,7 @@ import type { WorkerModuleId } from "@/lib/types/worker-access";
 export const ERP_MODULES = [
   { id: "dashboard", label: "Dashboard", href: "/", icon: "⌂", workerEnabled: false },
   { id: "reports", label: "Reports", href: "/reports", icon: "◎", workerEnabled: false },
+  { id: "accounts-finance", label: "Accounts & Finance", href: "/accounts-finance", icon: "₹", workerEnabled: true },
   { id: "companies", label: "Companies", href: "/companies", icon: "◎", workerEnabled: false },
   { id: "clients", label: "Clients", href: "/clients", icon: "♙", workerEnabled: false },
   { id: "products", label: "Products", href: "/products", icon: "▤", workerEnabled: false },
@@ -21,4 +22,6 @@ export const ERP_MODULES = [
   { id: "suppliers", label: "Suppliers", href: "/suppliers", icon: "₹", workerEnabled: false },
   { id: "expenses", label: "Expenses", href: "/expenses", icon: "✓", workerEnabled: false },
   { id: "payments", label: "Payments", href: "/payments", icon: "₹", workerEnabled: false },
+  { id: "work-management", label: "Staff Work", href: "/work-management", icon: "✓", workerEnabled: true },
+  { id: "tracking", label: "Tracking", href: "/tracking", icon: "◷", workerEnabled: false },
 ] as const satisfies ReadonlyArray<{ id: WorkerModuleId; label: string; href: string; icon: string; workerEnabled: boolean }>;

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { sessionTokenFromHeader, verifySessionToken } from "@/lib/installation-auth";
-import { workerModuleForPath } from "@/lib/worker-access";
+import { isStaffWorkChatPath, workerHasModulePermission, workerModuleForPath } from "@/lib/worker-access";
 
 function isApi(pathname: string): boolean {
   return pathname.startsWith("/api/");
@@ -36,6 +36,7 @@ export function proxy(request: NextRequest) {
 
   if (session.role === "gsb_worker") {
     if (pathname === "/login") return NextResponse.redirect(new URL("/gsb-amc", request.url));
+    if (pathname === "/api/global-search") return NextResponse.next();
     if (pathname === "/gsb-amc" || pathname.startsWith("/gsb-amc/")) return NextResponse.next();
     if (pathname === "/api/gsb-amc" || pathname.startsWith("/api/gsb-amc/")) return NextResponse.next();
     if (isPublicAuthPath(pathname)) return NextResponse.next();
@@ -46,8 +47,10 @@ export function proxy(request: NextRequest) {
   if (session.role === "worker") {
     if (pathname === "/login") return NextResponse.redirect(new URL("/worker", request.url));
     if (pathname === "/worker" || pathname.startsWith("/worker/") || isPublicAuthPath(pathname)) return NextResponse.next();
+    if (pathname === "/api/global-search") return NextResponse.next();
+    if (isStaffWorkChatPath(pathname)) return NextResponse.next();
     const moduleId = workerModuleForPath(pathname);
-    if (moduleId && session.permissions?.includes(moduleId)) return NextResponse.next();
+    if (moduleId && workerHasModulePermission(session.permissions, moduleId)) return NextResponse.next();
     if (isApi(pathname)) return NextResponse.json({ error: "Your worker account does not have permission to access this module." }, { status: 403 });
     return NextResponse.redirect(new URL("/worker", request.url));
   }
@@ -57,6 +60,7 @@ export function proxy(request: NextRequest) {
   if (pathname === "/api/installations" || pathname.startsWith("/api/installations/")) return NextResponse.next();
   if (pathname === "/site-survey" || pathname.startsWith("/site-survey/")) return NextResponse.next();
   if (pathname === "/api/site-survey" || pathname.startsWith("/api/site-survey/")) return NextResponse.next();
+  if (pathname === "/api/global-search") return NextResponse.next();
   if (isPublicAuthPath(pathname)) return NextResponse.next();
 
   if (isApi(pathname)) return NextResponse.json({ error: "Field technician access is limited to installation and site survey records." }, { status: 403 });
@@ -64,5 +68,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|favicon\\.ico$|sw\\.js$|manifest\\.json$|icon-[^/]+\\.png$|apple-touch-icon\\.png$).*)"],
 };

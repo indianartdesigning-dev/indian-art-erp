@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { financialYearRange, roundMoney } from "@/lib/accounting-math";
 import { readRecords, writeRecords } from "@/lib/accounting-store";
 import { readCompanies } from "@/lib/company-data";
+import type { GstTaxHeads } from "@/lib/gst-calculations";
 
 type OpeningItcRecord = {
   id: number;
   companyId: number;
   financialYear: string;
   amount: number;
+  heads?: GstTaxHeads;
   updatedAt: string;
 };
 
@@ -15,6 +17,8 @@ type OpeningItcInput = {
   companyId?: unknown;
   financialYear?: unknown;
   amount?: unknown;
+  heads?: unknown;
+  reconcileLegacyAggregate?: unknown;
 };
 
 export async function GET(request: Request) {
@@ -43,7 +47,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const data = await request.json() as OpeningItcInput;
+    const body: unknown = await request.json();
+    if (typeof body !== "object" || body === null) {
+      return NextResponse.json({ error: "Opening ITC details are required." }, { status: 400 });
+    }
+    const data = body as OpeningItcInput;
     const companyId = Number(data.companyId);
     const financialYear = String(data.financialYear ?? "").trim();
     const amount = Number(data.amount);
@@ -54,7 +62,34 @@ export async function POST(request: Request) {
     if (!financialYearRange(financialYear)) {
       return NextResponse.json({ error: "Select a valid financial year." }, { status: 400 });
     }
-    if (data.amount === undefined || data.amount === null || String(data.amount).trim() === "" || !Number.isFinite(amount) || amount < 0) {
+    let heads: GstTaxHeads | undefined;
+    if (data.heads !== undefined) {
+      if (typeof data.heads !== "object" || data.heads === null) {
+        return NextResponse.json({ error: "Enter valid opening ITC values for each tax head." }, { status: 400 });
+      }
+      const inputHeads = data.heads as Record<string, unknown>;
+      const rawValues = [inputHeads.igst, inputHeads.cgst, inputHeads.sgst, inputHeads.cess];
+      if (rawValues.some((value) =>
+        (typeof value !== "number" && typeof value !== "string") || String(value).trim() === "",
+      )) {
+        return NextResponse.json({ error: "Enter an amount for each opening ITC tax head." }, { status: 400 });
+      }
+      const parsedHeads = {
+        igst: Number(inputHeads.igst),
+        cgst: Number(inputHeads.cgst),
+        sgst: Number(inputHeads.sgst),
+        cess: Number(inputHeads.cess),
+      };
+      if (Object.values(parsedHeads).some((value) => !Number.isFinite(value) || value < 0)) {
+        return NextResponse.json({ error: "Opening ITC for each tax head must be a non-negative amount." }, { status: 400 });
+      }
+      heads = {
+        igst: roundMoney(parsedHeads.igst),
+        cgst: roundMoney(parsedHeads.cgst),
+        sgst: roundMoney(parsedHeads.sgst),
+        cess: roundMoney(parsedHeads.cess),
+      };
+    } else if (data.amount === undefined || data.amount === null || String(data.amount).trim() === "" || !Number.isFinite(amount) || amount < 0) {
       return NextResponse.json({ error: "Opening ITC must be a non-negative amount." }, { status: 400 });
     }
     if (!readCompanies().some((company) => company.id === companyId)) {
@@ -63,11 +98,23 @@ export async function POST(request: Request) {
 
     const records = readRecords<OpeningItcRecord>("gst-opening-itc.json");
     const index = records.findIndex((record) => record.companyId === companyId && record.financialYear === financialYear);
+    if (
+      heads
+      && index >= 0
+      && !records[index].heads
+      && Number(records[index].amount) > 0
+      && data.reconcileLegacyAggregate !== true
+    ) {
+      return NextResponse.json({ error: "Confirm reconciliation of the existing aggregate opening balance before replacing it with tax-head values." }, { status: 409 });
+    }
     const saved: OpeningItcRecord = {
       id: index >= 0 ? records[index].id : Math.max(0, ...records.map((record) => record.id)) + 1,
       companyId,
       financialYear,
-      amount: roundMoney(amount),
+      amount: heads
+        ? roundMoney(heads.igst + heads.cgst + heads.sgst + heads.cess)
+        : roundMoney(amount),
+      ...(heads ? { heads } : {}),
       updatedAt: new Date().toISOString(),
     };
     if (index >= 0) records[index] = saved;

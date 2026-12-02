@@ -115,6 +115,38 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PUT(request: Request) {
+  try {
+    const body: unknown = await request.json();
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return NextResponse.json({ error: "A payment follow-up update is required." }, { status: 400 });
+    }
+    const data = body as PaymentFollowUpInput & { id?: unknown };
+    const id = Number(data.id);
+    if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid follow-up ID is required." }, { status: 400 });
+    const validationError = validateNewFollowUp(data);
+    if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+
+    const followUps = readRecords<LegacyPaymentFollowUp>("payment-followups.json").map(normalizeFollowUp);
+    const index = followUps.findIndex((entry) => entry.id === id);
+    if (index < 0) return NextResponse.json({ error: "Payment follow-up was not found." }, { status: 404 });
+    followUps[index] = {
+      ...followUps[index],
+      clientName: (data.clientName as string).trim(),
+      contactNumber: (data.contactNumber as string).trim(),
+      invoiceNumber: (data.invoiceNumber as string).trim(),
+      totalAmount: Math.round(Number(data.totalAmount) * 100) / 100,
+      dueDate: data.dueDate as string,
+      status: data.status as PaymentFollowUp["status"],
+    };
+    writeRecords("payment-followups.json", followUps);
+    return NextResponse.json(followUps[index]);
+  } catch (error) {
+    console.error("Payment follow-ups PUT error:", error);
+    return NextResponse.json({ error: "Payment follow-up could not be updated." }, { status: 500 });
+  }
+}
+
 export async function PATCH(request: Request) {
   try {
     const body: unknown = await request.json();
@@ -156,5 +188,25 @@ export async function PATCH(request: Request) {
   } catch (error) {
     console.error("Payment follow-ups PATCH error:", error);
     return NextResponse.json({ error: "Payment follow-up could not be updated." }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const body: unknown = await request.json();
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return NextResponse.json({ error: "A payment follow-up ID is required." }, { status: 400 });
+    }
+    const id = Number("id" in body ? body.id : NaN);
+    if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid follow-up ID is required." }, { status: 400 });
+
+    const followUps = readRecords<LegacyPaymentFollowUp>("payment-followups.json").map(normalizeFollowUp);
+    const updatedFollowUps = followUps.filter((entry) => entry.id !== id);
+    if (updatedFollowUps.length === followUps.length) return NextResponse.json({ error: "Payment follow-up was not found." }, { status: 404 });
+    writeRecords("payment-followups.json", updatedFollowUps);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("Payment follow-ups DELETE error:", error);
+    return NextResponse.json({ error: "Payment follow-up could not be deleted." }, { status: 500 });
   }
 }

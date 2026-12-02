@@ -23,9 +23,6 @@ import {
   type SurveyorSelfiePhoto,
 } from "@/lib/types/site-survey";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
   : path.join(process.cwd(), "data");
@@ -35,6 +32,7 @@ const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const MAX_REQUEST_SIZE = 40 * 1024 * 1024;
 const MAX_SELFIE_SIZE = 8 * 1024 * 1024;
 const MAX_AADHAAR_CARD_SIZE = 8 * 1024 * 1024;
+const SURVEY_ID_PATTERN = /^(?:SUR-\d{4}-\d{4,}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i;
 const MEDIA_TYPES = {
   "image/jpeg": { extension: ".jpg", contentType: "image/jpeg" },
   "image/png": { extension: ".png", contentType: "image/png" },
@@ -261,8 +259,10 @@ function validateSurveyItem(value: unknown): value is SurveyItem {
   return false;
 }
 
-function validateSurvey(value: unknown): value is Omit<SiteSurveyRecord, "id" | "createdAt" | "updatedAt"> {
-  if (!isObject(value) || !validDate(value.surveyDate)
+function validateSurvey(value: unknown): value is Omit<SiteSurveyRecord, "id" | "createdAt" | "updatedAt"> & { id?: string } {
+  if (!isObject(value) || (value.id !== undefined
+    && (typeof value.id !== "string" || !SURVEY_ID_PATTERN.test(value.id)))
+    || !validDate(value.surveyDate)
     || !isObject(value.surveyor)
     || !text(value.surveyor.name, 120, true)
     || !text(value.surveyor.companyName, 200)
@@ -427,6 +427,7 @@ async function parseRequest(
   request: Request,
   requirePhotoUploads = true,
 ): Promise<{
+  surveyId?: string;
   survey: Omit<SiteSurveyRecord, "id" | "createdAt" | "updatedAt">;
   uploads: Upload[];
   selfieFile: File | null;
@@ -447,6 +448,7 @@ async function parseRequest(
     throw new InvalidSurveyRequest("Survey details are malformed.");
   }
   if (!validateSurvey(survey)) throw new InvalidSurveyRequest("Complete the required site details and provide valid GPS coordinates.");
+  const surveyId = typeof survey.id === "string" ? survey.id : undefined;
 
   const uploads: Upload[] = [];
   for (const photo of survey.photos) {
@@ -485,7 +487,7 @@ async function parseRequest(
       throw new InvalidSurveyRequest("Upload one valid JPG or PNG Aadhaar card photo.");
     }
   }
-  return { survey: sanitizeSurvey(survey), uploads, selfieFile, aadhaarCardFile };
+  return { surveyId, survey: sanitizeSurvey(survey), uploads, selfieFile, aadhaarCardFile };
 }
 
 async function saveUploads(uploads: Upload[]): Promise<SiteSurveyPhoto[]> {
@@ -607,7 +609,7 @@ export async function POST(request: Request): Promise<Response> {
   let savedAadhaarCardPhoto: SurveyorAadhaarCardPhoto | null = null;
   let generatedPdfPath = "";
   try {
-    const { survey, uploads, selfieFile, aadhaarCardFile } = await parseRequest(request);
+    const { surveyId, survey, uploads, selfieFile, aadhaarCardFile } = await parseRequest(request);
     if (survey.surveyor.selfiePhoto && !selfieFile) {
       throw new InvalidSurveyRequest("A new surveyor selfie must be uploaded with the survey.");
     }
@@ -621,6 +623,10 @@ export async function POST(request: Request): Promise<Response> {
     )) {
       return NextResponse.json({ error: "Your worker account is not assigned to this branch." }, { status: 403 });
     }
+    const records = readRecords();
+    if (surveyId && records.some((record) => record.id === surveyId)) {
+      throw new InvalidSurveyRequest("This Survey ID is already in use. Start a new survey session and try again.");
+    }
     savedPhotos = await saveUploads(uploads);
     if (selfieFile) savedSelfie = await saveSurveyorSelfie(selfieFile);
     if (aadhaarCardFile) savedAadhaarCardPhoto = await saveSurveyorAadhaarCardPhoto(aadhaarCardFile);
@@ -632,7 +638,7 @@ export async function POST(request: Request): Promise<Response> {
         selfiePhoto: savedSelfie,
         aadhaarCardPhoto: savedAadhaarCardPhoto,
       },
-      id: randomUUID(),
+      id: surveyId ?? randomUUID(),
       createdAt: now,
       updatedAt: now,
       photos: savedPhotos,
@@ -640,7 +646,6 @@ export async function POST(request: Request): Promise<Response> {
       auditHistory: [{ actorId: session.userId, actorName: session.name, action: "Survey created", at: now }],
     };
     generatedPdfPath = archivePdf(record);
-    const records = readRecords();
     records.unshift(record);
     writeRecords(records);
     return NextResponse.json(publicSurveyRecord(record), { status: 201, headers: { "Cache-Control": "no-store" } });
@@ -728,7 +733,7 @@ export async function PATCH(request: Request): Promise<Response> {
     if (!validateSurvey(body)) return NextResponse.json({ error: "Complete the required site details and provide valid GPS coordinates." }, { status: 400 });
     if (uploads.length) return NextResponse.json({ error: "Existing survey photos cannot be replaced during a survey edit." }, { status: 400 });
     const surveyId = new URL(request.url).searchParams.get("id")?.trim() ?? "";
-    if (!/^[\da-f-]{36}$/i.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
+    if (!SURVEY_ID_PATTERN.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
     const records = readRecords();
     const index = records.findIndex((record) => record.id === surveyId && !record.archivedAt);
     if (index < 0) return NextResponse.json({ error: "Site survey was not found." }, { status: 404 });
@@ -881,7 +886,7 @@ export async function DELETE(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Survey changes must come from this application." }, { status: 403 });
   try {
     const surveyId = searchParams.get("id")?.trim() ?? "";
-    if (!/^[\da-f-]{36}$/i.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
+    if (!SURVEY_ID_PATTERN.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
     const records = readRecords();
     const index = records.findIndex((record) => record.id === surveyId && (permanentlyDelete || !record.archivedAt));
     if (index < 0) return NextResponse.json({ error: "Site survey was not found." }, { status: 404 });
@@ -942,7 +947,7 @@ export async function PUT(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Certificate uploads must come from this application." }, { status: 403 });
 
   const surveyId = new URL(request.url).searchParams.get("id")?.trim() ?? "";
-  if (!/^[\da-f-]{36}$/i.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
+  if (!SURVEY_ID_PATTERN.test(surveyId)) return NextResponse.json({ error: "A valid survey ID is required." }, { status: 400 });
   const contentLength = Number(request.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > 13 * 1024 * 1024) {
     return NextResponse.json({ error: "The signed certificate must be 12 MB or smaller." }, { status: 413 });

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "525647df-8f0a-4444-9f7e-15ce88843a56",
+    "taskId": "ddf1d9fc-4c23-434d-a8b4-c3e542f84efe",
+    "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "actorName": "Administrator",
+    "type": "progress_updated",
+    "message": "Progress updated from 10% to 100%.",
+    "createdAt": "2026-11-30T11:54:18.581Z"
+  },
+  {
+    "id": "f9b95175-f3d1-430d-be7b-30741f5a7fc7",
+    "taskId": "ddf1d9fc-4c23-434d-a8b4-c3e542f84efe",
+    "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "actorName": "Administrator",
+    "type": "status_changed",
+    "message": "Status changed from In Progress to Completed.",
+    "createdAt": "2026-11-30T11:54:18.581Z"
+  },
+  {
+    "id": "8a7d9dcd-da92-475b-a89c-af75f21b5ea7",
+    "taskId": "ddf1d9fc-4c23-434d-a8b4-c3e542f84efe",
+    "actorId": "e82d5ad5-e178-4387-a443-a137bed5ced0",
+    "actorName": "Administrator",
+    "type": "created",
+    "message": "Task PW-2026-0001 was created and assigned to nomaan.",
+    "createdAt": "2026-11-18T13:32:15.904Z"
+  }
+]

@@ -8,6 +8,26 @@ export const CRM_SALES_CATEGORIES = [
 
 export type CrmSalesCategory = (typeof CRM_SALES_CATEGORIES)[number];
 export type CrmSalesFieldType = "text" | "email" | "tel" | "date" | "number" | "select" | "textarea";
+export type CallingRemark = {
+  id: string;
+  at: string;
+  callerName: string;
+  text: string;
+};
+
+export const BANK_CONTACT_ROLES = ["Branch Manager", "Landlord", "Accountant", "Coordinator", "Custom"] as const;
+export type BankContactRole = (typeof BANK_CONTACT_ROLES)[number];
+export type BankContact = {
+  id: string;
+  role: BankContactRole;
+  customRoleLabel?: string;
+  name: string;
+  phone: string;
+  email?: string;
+  status: "current" | "transferred";
+  transferNote?: string;
+  updatedAt: string;
+};
 
 export type CrmSalesField = {
   key: string;
@@ -28,44 +48,38 @@ type CrmSalesSection = {
 
 export const CRM_SALES_SECTIONS: Record<CrmSalesCategory, CrmSalesSection> = {
   leads: {
-    title: "Lead management & follow-ups",
-    description: "Track prospects, telecalling activity, lead ownership, and next follow-up commitments.",
+    title: "Calling & Follow-ups",
+    description: "Excel-style bank and branch calling sheet for client calls, landlord coordination, BM follow-ups, and next actions.",
     icon: "◎",
     fields: [
-      { key: "leadName", label: "Lead / organization", type: "text", required: true },
-      { key: "bankName", label: "Bank / organization", type: "text" },
-      { key: "contactPerson", label: "Contact person", type: "text", required: true },
-      { key: "phone", label: "Phone", type: "tel", required: true },
-      { key: "email", label: "Email", type: "email" },
-      { key: "leadSource", label: "Lead source", type: "select", required: true, options: ["Referral", "Website", "Tender", "Telecalling", "Existing Client", "Other"] },
-      { key: "leadStage", label: "Lead stage", type: "select", required: true, options: ["New", "Contacted", "Qualified", "Proposal", "Negotiation", "Won", "Lost"] },
-      { key: "owner", label: "Lead owner", type: "text" },
-      { key: "lastContactDate", label: "Last contact date", type: "date" },
-      { key: "callOutcome", label: "Call outcome", type: "select", options: ["Connected", "No Answer", "Callback Requested", "Meeting Scheduled", "Not Interested"] },
-      { key: "nextFollowUp", label: "Next follow-up", type: "date" },
-      { key: "notes", label: "Notes", type: "textarea" },
+      { key: "clientName", label: "Client Name", type: "text", required: true, placeholder: "Canara Bank" },
+      { key: "workSubject", label: "Work / Subject", type: "text", required: true, placeholder: "LED Screen Installation" },
+      { key: "state", label: "State", type: "text", required: true, placeholder: "Madhya Pradesh" },
+      { key: "cityDistrict", label: "City / District", type: "text", required: true, placeholder: "Jabalpur" },
+      { key: "branch", label: "Branch", type: "text", required: true, placeholder: "Vijay Nagar" },
+      { key: "landlordName", label: "Landlord Name", type: "text", placeholder: "Landlord name" },
+      { key: "landlordPhone", label: "Landlord Mobile", type: "tel", placeholder: "10-digit mobile number" },
+      { key: "bmName", label: "Branch Manager (BM) Name", type: "text", placeholder: "BM name" },
+      { key: "bmPhone", label: "BM Mobile", type: "tel", placeholder: "10-digit mobile number" },
+      { key: "nocStatus", label: "Landlord Discussion / NOC Status", type: "textarea", placeholder: "No objection, you can move forward" },
+      { key: "nextFollowUp", label: "Next Follow-up Date", type: "date" },
+      { key: "resultStatus", label: "Result / Status", type: "select", options: ["Interested / Approved", "Photos Shared", "Not Answering", "Pending with BM", "Landlord NOC Pending", "Converted to Order", "Rejected"] },
     ],
-    tableFields: ["leadName", "contactPerson", "phone", "leadSource", "leadStage", "owner", "nextFollowUp"],
+    tableFields: ["clientName", "workSubject", "state", "cityDistrict", "branch", "landlordName", "landlordPhone", "bmName", "bmPhone", "nocStatus", "nextFollowUp", "resultStatus"],
   },
   "bank-contacts": {
     title: "Bank contacts & branches",
-    description: "Build a bank-wise directory of branches, key contacts, and decision makers.",
+    description: "Manage bank branches, role-based contacts, and transfer history in one bank-wise directory.",
     icon: "⌂",
     fields: [
       { key: "bankName", label: "Bank name", type: "text", required: true },
+      { key: "state", label: "State", type: "text" },
+      { key: "city", label: "City", type: "text", required: true },
       { key: "branchName", label: "Branch name", type: "text", required: true },
       { key: "branchCode", label: "Branch code", type: "text" },
-      { key: "city", label: "City", type: "text", required: true },
-      { key: "state", label: "State", type: "text" },
-      { key: "contactPerson", label: "Contact / decision maker", type: "text", required: true },
-      { key: "designation", label: "Designation", type: "text" },
-      { key: "phone", label: "Phone", type: "tel" },
-      { key: "email", label: "Email", type: "email" },
-      { key: "decisionRole", label: "Decision role", type: "select", options: ["Decision Maker", "Influencer", "Procurement", "Technical", "Other"] },
-      { key: "relationshipStatus", label: "Relationship status", type: "select", required: true, options: ["Prospect", "Active", "Dormant"] },
-      { key: "notes", label: "Notes", type: "textarea" },
+      { key: "address", label: "Address", type: "textarea" },
     ],
-    tableFields: ["bankName", "branchName", "branchCode", "city", "contactPerson", "designation", "phone", "relationshipStatus"],
+    tableFields: ["bankName", "state", "city", "branchName", "branchCode", "address"],
   },
   pipeline: {
     title: "Sales pipeline & meetings",
@@ -130,6 +144,8 @@ export type CrmSalesRecord = {
   id: number;
   category: CrmSalesCategory;
   values: Record<string, string>;
+  remarks?: CallingRemark[];
+  contacts?: BankContact[];
   createdAt: string;
   updatedAt: string;
 };

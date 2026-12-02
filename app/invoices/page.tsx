@@ -5,12 +5,14 @@ import DocumentTemplateThumbnail from "@/components/document-template-thumbnail"
 import DocumentLetterheadTemplateControls from "@/components/document-letterhead-template-controls";
 import LetterheadCalibrationPanel from "@/components/letterhead-calibration-panel";
 import DocumentPreviewPaper from "@/components/document-preview-paper";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
+import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
-import { downloadInvoicePdf, printInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import type { InvoicePdfData } from "@/lib/invoice-pdf";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { snapshotCompany } from "@/lib/company-types";
 import { shipToFromBillTo, type ShipToDetails } from "@/lib/ship-to";
@@ -74,7 +76,7 @@ type QuotationForConversion = {
 };
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
-type TaxMode = "local" | "interstate";
+type TaxMode = "local" | "interstate" | "without-gst";
 type PartyDetails = {
   name: string;
   companyName: string;
@@ -196,6 +198,16 @@ function invoiceShipToFromBillTo(billTo: PartyDetails): InvoiceShipToDetails {
   };
 }
 
+function nextInvoiceNumber(invoices: Invoice[], company: CompanyProfile, date: string) {
+  const parsedDate = new Date(`${date}T00:00:00`);
+  const year = parsedDate.getMonth() >= 3 ? parsedDate.getFullYear() : parsedDate.getFullYear() - 1;
+  const prefix = company.invoicePrefix || `${company.code}-INV`;
+  const savedNumbers = invoices
+    .filter((invoice) => invoice.companyId === company.id)
+    .map((invoice) => invoice.invoiceNumber);
+  return nextDocumentNumber(savedNumbers, prefix, year);
+}
+
 function today() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -273,15 +285,17 @@ function calculateTotals(items: InvoiceItem[], taxMode: TaxMode, received: strin
       grossAmount,
       discountAmount,
       taxableAmount,
-      taxAmount: preserveItemAmounts
-        ? roundMoney(Number(item.taxAmount || 0))
-        : roundMoney(taxableAmount * Number(item.gstRate || 0) / 100),
+      taxAmount: taxMode === "without-gst"
+        ? 0
+        : preserveItemAmounts
+          ? roundMoney(Number(item.taxAmount || 0))
+          : roundMoney(taxableAmount * Number(item.gstRate || 0) / 100),
     };
   });
   const subtotal = roundMoney(lineTotals.reduce((sum, line) => sum + line.grossAmount, 0));
   const discountAmount = roundMoney(lineTotals.reduce((sum, line) => sum + line.discountAmount, 0));
   const taxableAmount = roundMoney(lineTotals.reduce((sum, line) => sum + line.taxableAmount, 0));
-  const tax = roundMoney(lineTotals.reduce((sum, line) => sum + line.taxAmount, 0));
+  const tax = taxMode === "without-gst" ? 0 : roundMoney(lineTotals.reduce((sum, line) => sum + line.taxAmount, 0));
   const cgst = taxMode === "local" ? roundMoney(tax / 2) : 0;
   const sgst = taxMode === "local" ? roundMoney(tax - cgst) : 0;
   const igst = taxMode === "interstate" ? tax : 0;
@@ -316,6 +330,8 @@ function statusFromPayment(status: InvoiceStatus, totals: Totals): InvoiceStatus
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
+  const companyAssetCache = useRef(new Map<number, CompanyProfile>());
+  const companyAssetRequests = useRef(new Map<number, Promise<CompanyProfile>>());
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [settings, setSettings] = useState<QuotationSettings>({ defaultCompanyId: 0, defaultTemplateId: "classic" });
@@ -323,6 +339,7 @@ export default function InvoicesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [listPage, setListPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "All">("All");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -334,6 +351,54 @@ export default function InvoicesPage() {
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "invoice");
   const selectedColumnSettings = useDocumentColumnSettings(selectedInvoice?.companyId ?? (Number(form.companyId) || 0), "invoice");
 
+  const loadCompanyAssets = useCallback((companyId: number) => {
+    const company = companyAssetCache.current.get(companyId);
+    if (company) return Promise.resolve(company);
+    const pending = companyAssetRequests.current.get(companyId);
+    if (pending) return pending;
+
+    const request = fetch(`/api/companies?id=${companyId}`, { cache: "no-store" })
+      .then(async (response) => {
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+            ? data.error
+            : "Company branding could not be loaded.";
+          throw new Error(reason);
+        }
+        if (typeof data !== "object" || data === null || !("id" in data) || data.id !== companyId
+          || !("companyName" in data) || typeof data.companyName !== "string"
+          || !("logo" in data) || typeof data.logo !== "string"
+          || !("letterheadImage" in data) || typeof data.letterheadImage !== "string") {
+          throw new Error("Company branding returned an invalid response.");
+        }
+        const fullCompany = data as CompanyProfile;
+        companyAssetCache.current.set(companyId, fullCompany);
+        setCompanies((current) => current.map((entry) => entry.id === companyId ? fullCompany : entry));
+        return fullCompany;
+      })
+      .finally(() => companyAssetRequests.current.delete(companyId));
+    companyAssetRequests.current.set(companyId, request);
+    return request;
+  }, []);
+
+  const loadInvoiceDetails = useCallback(async (invoiceId: number) => {
+    const response = await fetch(`/api/invoices?id=${invoiceId}`, { cache: "no-store" });
+    const data: unknown = await response.json();
+    if (!response.ok) {
+      const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+        ? data.error
+        : "Invoice details could not be loaded.";
+      throw new Error(reason);
+    }
+    if (typeof data !== "object" || data === null || !("id" in data) || data.id !== invoiceId
+      || !("companyId" in data) || typeof data.companyId !== "number"
+      || !("items" in data) || !Array.isArray(data.items)) {
+      throw new Error("Invoice details returned an invalid response.");
+    }
+    return data as Invoice;
+  }, []);
+
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams(window.location.search);
@@ -341,13 +406,13 @@ export default function InvoicesPage() {
     const requestedInvoiceId = Number(query.get("invoiceId")) || 0;
     const requestedInvoiceNumber = query.get("invoiceNumber")?.trim().toLowerCase() ?? "";
     Promise.all([
-      fetch("/api/invoices", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Invoices could not be loaded."); return Array.isArray(data) ? data as Invoice[] : []; }),
-      fetch("/api/companies", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Companies could not be loaded."); return Array.isArray(data) ? data as CompanyProfile[] : []; }),
+      fetch("/api/invoices?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Invoices could not be loaded."); return Array.isArray(data) ? data as Invoice[] : []; }),
+      fetch("/api/companies?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Companies could not be loaded."); return Array.isArray(data) ? data as CompanyProfile[] : []; }),
       fetch("/api/clients", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Clients could not be loaded."); return Array.isArray(data) ? data as Client[] : []; }),
       fetch("/api/products", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Products could not be loaded."); return Array.isArray(data) ? data as Product[] : []; }),
       fetch("/api/companies/settings", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Defaults could not be loaded."); return data as QuotationSettings; }),
-      conversionId ? fetch("/api/quotations", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Quotation could not be loaded."); return Array.isArray(data) ? data as QuotationForConversion[] : []; }) : Promise.resolve([] as QuotationForConversion[]),
-    ]).then(([invoiceData, companyData, clientData, productData, defaultData, quotationData]) => {
+      conversionId ? fetch(`/api/quotations?id=${conversionId}`, { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Quotation could not be loaded."); return data as QuotationForConversion; }) : Promise.resolve(null as QuotationForConversion | null),
+    ]).then(async ([invoiceData, companyData, clientData, productData, defaultData, quotationData]) => {
       if (!active) return;
       setInvoices(invoiceData);
       setCompanies(companyData);
@@ -355,21 +420,27 @@ export default function InvoicesPage() {
       setProducts(productData);
       setSettings(defaultData);
       if (requestedInvoiceId || requestedInvoiceNumber) {
-        const linkedInvoice = invoiceData.find((entry) =>
+        const linkedInvoiceSummary = invoiceData.find((entry) =>
           requestedInvoiceId ? entry.id === requestedInvoiceId : entry.invoiceNumber.toLowerCase() === requestedInvoiceNumber
         );
-        if (linkedInvoice) {
-          setSelectedInvoice(linkedInvoice);
-          setPreviewingDraft(false);
+        if (linkedInvoiceSummary) {
+          const linkedInvoice = await loadInvoiceDetails(linkedInvoiceSummary.id);
+          await loadCompanyAssets(linkedInvoice.companyId);
+          if (active) {
+            setSelectedInvoice(linkedInvoice);
+            setPreviewingDraft(false);
+          }
         } else {
           setError("The linked invoice could not be found.");
         }
       }
       if (conversionId) {
-        const quotation = quotationData.find((entry) => entry.id === conversionId);
+        const quotation = quotationData;
         if (!quotation || quotation.status !== "Accepted" || quotation.convertedInvoiceId || quotation.convertedInvoiceNumber) {
           setError(quotation?.convertedInvoiceNumber ? `This quotation is already linked to ${quotation.convertedInvoiceNumber}.` : "Only accepted quotations can be converted to invoices.");
         } else {
+          const company = await loadCompanyAssets(quotation.companyId);
+          if (!active) return;
           const client = clientData.find((entry) => entry.id === quotation.clientId);
           const quotationDiscounts = allocateDiscountAmounts(
             quotation.items.map((item) => grossItemAmount(item.quantity, item.rate)),
@@ -386,6 +457,7 @@ export default function InvoicesPage() {
           setEditingId(null);
           setForm({
             ...blankForm(),
+                invoiceNumber: nextInvoiceNumber(invoiceData, company, today()),
             invoiceDate: today(),
             companyId: String(quotation.companyId),
             companySnapshot: quotation.companySnapshot,
@@ -403,7 +475,7 @@ export default function InvoicesPage() {
             templateId: quotation.templateId,
             letterheadSettings: (() => {
               const settings = quotation.letterheadSettings ?? letterheadSettingsForCompany(
-                companyData.find((entry) => entry.id === quotation.companyId) ?? null
+                company
               );
               return quotation.templateId === "custom-letterhead"
                 ? { ...settings, letterheadTopMarginMm: Math.max(50, settings.letterheadTopMarginMm) }
@@ -421,7 +493,7 @@ export default function InvoicesPage() {
       if (active) setError(loadError instanceof Error ? loadError.message : "Invoice data could not be loaded.");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [loadCompanyAssets, loadInvoiceDetails]);
 
   const totals = useMemo(
     () => calculateTotals(form.items, form.taxMode, form.paymentReceived, form.quotationId !== null),
@@ -439,6 +511,13 @@ export default function InvoicesPage() {
       return matchesStatus && matchesQuery && matchesDateRange;
     });
   }, [fromDate, invoices, search, statusFilter, toDate]);
+  const invoicePageSize = 50;
+  const invoicePageCount = Math.max(1, Math.ceil(filteredInvoices.length / invoicePageSize));
+  const visibleInvoicePage = Math.min(listPage, invoicePageCount);
+  const pagedInvoices = filteredInvoices.slice(
+    (visibleInvoicePage - 1) * invoicePageSize,
+    visibleInvoicePage * invoicePageSize
+  );
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
 
   const downloadInvoiceCsv = () => {
@@ -468,7 +547,7 @@ export default function InvoicesPage() {
       invoice.companySnapshot.gstin,
       invoice.billTo.name || invoice.billTo.companyName,
       invoice.billTo.gstin,
-      invoice.taxMode === "interstate" ? "Inter-state" : "Intra-state",
+      invoice.taxMode === "without-gst" ? "Without GST" : invoice.taxMode === "interstate" ? "Inter-state" : "Intra-state",
       invoice.taxableAmount,
       invoice.cgst,
       invoice.sgst,
@@ -490,57 +569,73 @@ export default function InvoicesPage() {
   };
 
   const refreshInvoices = async () => {
-    const response = await fetch("/api/invoices", { cache: "no-store" });
+    const response = await fetch("/api/invoices?compact=1", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Invoices could not be loaded.");
     setInvoices(Array.isArray(data) ? data : []);
   };
 
-  const openNewInvoice = () => {
-    const companyId = settings.defaultCompanyId || companies.find((company) => company.active)?.id || 0;
-    const company = companies.find((entry) => entry.id === companyId && entry.active);
-    setEditingId(null);
-    setForm({
-      ...blankForm(),
-      invoiceDate: today(),
-      companyId: company ? String(company.id) : "",
-      companySnapshot: company ? snapshotCompany(company) : null,
-      paymentTerms: "Immediate",
-      templateId: settings.defaultTemplateId,
-      letterheadSettings: letterheadSettingsForCompany(company ?? null),
-    });
-    setError("");
-    setShowForm(true);
+  const openNewInvoice = async () => {
+    const companySummary = companies.find((entry) => entry.id === settings.defaultCompanyId && entry.active)
+      ?? companies.find((entry) => entry.active)
+      ?? null;
+    if (!companySummary) {
+      setError("Create or activate an issuing company before creating an invoice.");
+      return;
+    }
+    try {
+      const company = await loadCompanyAssets(companySummary.id);
+      setEditingId(null);
+      setForm({
+        ...blankForm(),
+        invoiceNumber: nextInvoiceNumber(invoices, company, today()),
+        invoiceDate: today(),
+        companyId: String(company.id),
+        companySnapshot: snapshotCompany(company),
+        paymentTerms: "Immediate",
+        templateId: settings.defaultTemplateId,
+        letterheadSettings: letterheadSettingsForCompany(company),
+      });
+      setError("");
+      setShowForm(true);
+    } catch (companyError) {
+      setError(companyError instanceof Error ? companyError.message : "Company branding could not be loaded.");
+    }
   };
 
-  const openEditInvoice = (invoice: Invoice) => {
-    const company = companies.find((entry) => entry.id === invoice.companyId) ?? null;
-    setEditingId(invoice.id);
+  const populateInvoiceEditor = (invoice: Invoice, company: CompanyProfile, duplicate = false) => {
+    setEditingId(duplicate ? null : invoice.id);
     setForm({
-      invoiceNumber: invoice.invoiceNumber,
-      quotationId: invoice.quotationId ?? null,
-      quotationNumber: invoice.quotationNumber ?? "",
-      invoiceDate: invoice.invoiceDate,
-      dueDate: invoice.dueDate,
+      invoiceNumber: duplicate ? nextInvoiceNumber(invoices, company, today()) : invoice.invoiceNumber,
+      quotationId: duplicate ? null : invoice.quotationId ?? null,
+      quotationNumber: duplicate ? "" : invoice.quotationNumber ?? "",
+      invoiceDate: duplicate ? today() : invoice.invoiceDate,
+      dueDate: duplicate ? "" : invoice.dueDate,
       companyId: String(invoice.companyId),
       companySnapshot: invoice.companySnapshot,
       clientId: String(invoice.clientId),
       billTo: { ...invoice.billTo },
       shipToSameAsBillTo: invoice.shipToSameAsBillTo,
       shipTo: { ...invoice.shipTo },
-      items: invoice.items.map((item) => ({ ...item })),
+      items: invoice.items.map((item, index) => ({
+        ...item,
+        id: duplicate ? Date.now() + index : item.id,
+        productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
+          || products.find((product) => product.id === item.productId)?.description
+          || ""),
+      })),
       taxMode: invoice.taxMode,
       paymentTerms: invoice.paymentTerms,
-      paymentReceived: String(invoice.paymentReceived),
+      paymentReceived: duplicate ? "0" : String(invoice.paymentReceived),
       description: invoice.description ?? "",
       notes: invoice.notes,
       terms: invoice.terms ?? "",
-      status: invoice.status,
+      status: duplicate ? "Draft" : invoice.status,
       templateId: invoice.templateId,
       letterheadSettings: invoice.templateId === "custom-letterhead"
         ? {
           ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company)),
-          letterheadTopMarginMm: Math.max(50, invoice.letterheadSettings?.letterheadTopMarginMm ?? company?.letterheadTopMarginMm ?? 50),
+          letterheadTopMarginMm: Math.max(50, invoice.letterheadSettings?.letterheadTopMarginMm ?? company.letterheadTopMarginMm ?? 50),
         }
         : invoice.letterheadSettings ?? letterheadSettingsForCompany(company),
     });
@@ -549,20 +644,38 @@ export default function InvoicesPage() {
     setShowForm(true);
   };
 
-  const duplicateInvoice = (invoice: Invoice) => {
-    openEditInvoice(invoice);
-    setEditingId(null);
-    setPreviewingDraft(false);
-    setForm((current) => ({
-      ...current,
-      invoiceNumber: "",
-      quotationId: null,
-      quotationNumber: "",
-      invoiceDate: today(),
-      paymentReceived: "0",
-      status: "Draft",
-      items: current.items.map((item, index) => ({ ...item, id: Date.now() + index })),
-    }));
+  const openEditInvoice = async (invoice: Invoice) => {
+    try {
+      const fullInvoice = await loadInvoiceDetails(invoice.id);
+      const company = await loadCompanyAssets(fullInvoice.companyId);
+      populateInvoiceEditor(fullInvoice, company);
+      setPreviewingDraft(false);
+    } catch (editError) {
+      setError(editError instanceof Error ? editError.message : "Invoice details could not be loaded.");
+    }
+  };
+
+  const duplicateInvoice = async (invoice: Invoice) => {
+    try {
+      const fullInvoice = await loadInvoiceDetails(invoice.id);
+      const company = await loadCompanyAssets(fullInvoice.companyId);
+      populateInvoiceEditor(fullInvoice, company, true);
+      setPreviewingDraft(false);
+    } catch (duplicateError) {
+      setError(duplicateError instanceof Error ? duplicateError.message : "Invoice details could not be loaded.");
+    }
+  };
+
+  const openInvoiceDetails = async (invoice: Invoice) => {
+    try {
+      const fullInvoice = await loadInvoiceDetails(invoice.id);
+      await loadCompanyAssets(fullInvoice.companyId);
+      setSelectedInvoice(fullInvoice);
+      setPreviewingDraft(false);
+      setError("");
+    } catch (detailsError) {
+      setError(detailsError instanceof Error ? detailsError.message : "Invoice details could not be loaded.");
+    }
   };
 
   const openDraftPreview = () => {
@@ -574,9 +687,11 @@ export default function InvoicesPage() {
       const grossAmount = grossItemAmount(item.quantity, item.rate);
       const discountAmount = discountLineAmount(item, form.quotationId !== null);
       const taxableAmount = roundMoney(grossAmount - discountAmount);
-      const taxAmount = form.quotationId !== null
-        ? roundMoney(item.taxAmount)
-        : roundMoney(taxableAmount * item.gstRate / 100);
+      const taxAmount = form.taxMode === "without-gst"
+        ? 0
+        : form.quotationId !== null
+          ? roundMoney(item.taxAmount)
+          : roundMoney(taxableAmount * item.gstRate / 100);
       return { ...item, grossAmount, discountAmount, taxableAmount, taxAmount, amount: taxableAmount };
     });
     const draft: Invoice = {
@@ -646,16 +761,33 @@ export default function InvoicesPage() {
 
   const updateShipTo = (field: keyof InvoiceShipToDetails, value: string) => setForm((current) => ({ ...current, shipTo: { ...current.shipTo, [field]: value } }));
 
-  const selectCompany = (companyId: string) => {
-    const company = companies.find((entry) => String(entry.id) === companyId);
-    setForm((current) => ({
-      ...current,
-      companyId,
-      companySnapshot: company ? snapshotCompany(company) : null,
-      letterheadSettings: current.companyId === companyId
-        ? current.letterheadSettings
-        : letterheadSettingsForCompany(company ?? null),
-    }));
+  const selectCompany = async (companyId: string) => {
+    if (!companyId) {
+      setForm((current) => ({ ...current, companyId: "", companySnapshot: null }));
+      return;
+    }
+    const companySummary = companies.find((entry) => String(entry.id) === companyId);
+    if (!companySummary) {
+      setError("Selected company is unavailable.");
+      return;
+    }
+    try {
+      const company = await loadCompanyAssets(companySummary.id);
+      setForm((current) => ({
+        ...current,
+        invoiceNumber: current.companyId === companyId
+          ? current.invoiceNumber
+          : nextInvoiceNumber(invoices, company, today()),
+        companyId,
+        companySnapshot: snapshotCompany(company),
+        letterheadSettings: current.companyId === companyId
+          ? current.letterheadSettings
+          : letterheadSettingsForCompany(company),
+      }));
+      setError("");
+    } catch (companyError) {
+      setError(companyError instanceof Error ? companyError.message : "Company branding could not be loaded.");
+    }
   };
 
   const selectProduct = (itemId: number, productId: string) => {
@@ -784,6 +916,12 @@ export default function InvoicesPage() {
     const company = companies.find((entry) => entry.id === invoice.companyId);
     return {
       ...invoice,
+      items: invoice.items.map((item) => ({
+        ...item,
+        productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
+          || products.find((product) => product.id === item.productId)?.description
+          || ""),
+      })),
       description: invoice.description ?? "",
       letterheadSettings: invoice.templateId === "custom-letterhead" && invoice.letterheadSettings
         ? invoice.letterheadSettings
@@ -796,6 +934,22 @@ export default function InvoicesPage() {
         letterheadBottomMarginMm: 0,
       } : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 }),
     };
+  };
+  const downloadInvoiceDocument = async (invoice: Invoice) => {
+    try {
+      const { downloadInvoicePdf } = await import("@/lib/invoice-pdf");
+      downloadInvoicePdf(invoiceForPdf(invoice));
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : "Invoice PDF could not be prepared.");
+    }
+  };
+  const printInvoiceDocument = async (invoice: Invoice) => {
+    try {
+      const { printInvoicePdf } = await import("@/lib/invoice-pdf");
+      printInvoicePdf(invoiceForPdf(invoice));
+    } catch (printError) {
+      setError(printError instanceof Error ? printError.message : "Invoice print view could not be prepared.");
+    }
   };
   const renderSummary = (label: string, amount: number, strong = false, layout?: string) => (
     <div className={`flex items-center justify-between gap-4 ${strong ? `border-t pt-3 font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`}><span>{label}</span><span className="tabular-nums">{currency(amount)}</span></div>
@@ -811,7 +965,7 @@ export default function InvoicesPage() {
     <main className="min-h-screen bg-slate-100 text-slate-900">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-5 md:px-8">
         <div><h1 className="text-2xl font-bold tracking-tight">Bills &amp; Invoices</h1><p className="mt-1 text-sm text-slate-500">Create invoices, record payments and track balances</p></div>
-        <button type="button" onClick={openNewInvoice} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300">+ New Invoice</button>
+        <button type="button" onClick={openNewInvoice} disabled={loading} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50">+ New Invoice</button>
       </header>
 
       <section className="space-y-5 p-5 md:p-8">
@@ -828,15 +982,15 @@ export default function InvoicesPage() {
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div><h2 className="font-semibold">Invoice register</h2><p className="mt-0.5 text-sm text-slate-500">{filteredInvoices.length} shown · {invoices.length} saved {invoices.length === 1 ? "invoice" : "invoices"}</p></div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(240px,1fr)_180px]">
-            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search invoice no. or client" className={inputClass} />
-            <select aria-label="Filter invoice status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as InvoiceStatus | "All")} className={inputClass}><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
+            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no. or client" className={inputClass} />
+            <select aria-label="Filter invoice status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as InvoiceStatus | "All"); setListPage(1); }} className={inputClass}><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
           </div>
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
           <div className="grid items-end gap-3 sm:grid-cols-[minmax(180px,1fr)_minmax(180px,1fr)_auto]">
-            <label className="text-xs font-semibold text-slate-600">From Date<input type="date" aria-label="From Date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className={`${inputClass} mt-1`} /></label>
-            <label className="text-xs font-semibold text-slate-600">To Date<input type="date" aria-label="To Date" value={toDate} onChange={(event) => setToDate(event.target.value)} className={`${inputClass} mt-1`} /></label>
+            <label className="text-xs font-semibold text-slate-600">From Date<input type="date" aria-label="From Date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setListPage(1); }} className={`${inputClass} mt-1`} /></label>
+            <label className="text-xs font-semibold text-slate-600">To Date<input type="date" aria-label="To Date" value={toDate} onChange={(event) => { setToDate(event.target.value); setListPage(1); }} className={`${inputClass} mt-1`} /></label>
             <button type="button" onClick={downloadInvoiceCsv} disabled={loading || invalidDateRange} className="rounded-md bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50">Download Excel / CSV</button>
           </div>
           {invalidDateRange && <p role="alert" className="mt-2 text-sm text-red-700">From Date must be on or before To Date.</p>}
@@ -846,14 +1000,24 @@ export default function InvoicesPage() {
           <div className="overflow-x-auto"><table className="w-full min-w-[1100px]">
             <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5">Date</th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5">Company</th><th className="px-4 py-3.5">Bill To</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
             <tbody>
-              {loading ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : filteredInvoices.map((invoice) => (
+              {loading ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => (
                 <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                   <td className="px-4 py-4 font-semibold">{invoice.invoiceNumber}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.invoiceDate)}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.dueDate)}</td><td className="px-4 py-4 text-sm font-medium">{invoice.companySnapshot.companyName}</td><td className="px-4 py-4 text-sm">{invoice.billTo.name}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span></td>
-                  <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => { setPreviewingDraft(false); setSelectedInvoice(invoice); }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => duplicateInvoice(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">Duplicate</button><button type="button" onClick={() => openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
+                  <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void duplicateInvoice(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">Duplicate</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
                 </tr>
               ))}
             </tbody>
           </table></div>
+          {filteredInvoices.length > invoicePageSize && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm text-slate-600">
+              <span>Showing {(visibleInvoicePage - 1) * invoicePageSize + 1}–{Math.min(visibleInvoicePage * invoicePageSize, filteredInvoices.length)} of {filteredInvoices.length}</span>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setListPage((page) => Math.max(1, page - 1))} disabled={visibleInvoicePage <= 1} className="rounded-md border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40">Previous</button>
+                <span className="self-center">Page {visibleInvoicePage} of {invoicePageCount}</span>
+                <button type="button" onClick={() => setListPage((page) => Math.min(invoicePageCount, page + 1))} disabled={visibleInvoicePage >= invoicePageCount} className="rounded-md border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40">Next</button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -862,17 +1026,18 @@ export default function InvoicesPage() {
           <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7"><div><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New invoice" : "Edit invoice"}</p><h2 className="mt-0.5 text-xl font-bold">{editingId === null ? "Create Invoice" : form.invoiceNumber}</h2></div><button type="button" aria-label="Close invoice form" onClick={() => setShowForm(false)} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></header>
           <div className="space-y-6 overflow-y-auto p-4 sm:p-6">
             {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4"><div className="flex items-center gap-3">{form.companySnapshot?.logo ? <Image src={form.companySnapshot.logo} alt="" width={64} height={44} unoptimized className="h-11 w-16 object-contain" /> : <span className="flex h-11 w-16 items-center justify-center rounded border border-slate-200 bg-white text-xs font-bold text-slate-500">{form.companySnapshot?.code || "CO"}</span>}<div><p className="text-sm font-semibold">{form.companySnapshot?.companyName || "Select a company"}</p><p className="text-xs text-slate-500">Invoice number generated when saved</p></div></div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4"><div className="flex items-center gap-3">{form.companySnapshot?.logo ? <Image src={form.companySnapshot.logo} alt="" width={64} height={44} unoptimized className="h-11 w-16 object-contain" /> : <span className="flex h-11 w-16 items-center justify-center rounded border border-slate-200 bg-white text-xs font-bold text-slate-500">{form.companySnapshot?.code || "CO"}</span>}<div><p className="text-sm font-semibold">{form.companySnapshot?.companyName || "Select a company"}</p><p className="text-xs text-slate-500">Invoice number can be changed before saving</p></div></div>
               <label className="w-full max-w-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Issuing Company *</span><select required disabled={editingId !== null} value={form.companyId} onChange={(event) => selectCompany(event.target.value)} className={`${inputClass} disabled:bg-slate-100`}><option value="">Choose company</option>{companies.filter((company) => company.active || company.id === Number(form.companyId)).map((company) => <option key={company.id} value={company.id}>{company.companyName}{company.active ? "" : " (Archived)"}</option>)}</select>{editingId !== null && <span className="mt-1 block text-xs text-slate-500">Issuer is fixed after invoice creation. Duplicate to issue from another company.</span>}</label>
             </div>
 
             <section>
               <h3 className="mb-3 text-sm font-bold">Invoice Details</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label><span className="mb-1 block text-xs font-semibold">Invoice Number *</span><input required value={form.invoiceNumber} onChange={(event) => setForm((current) => ({ ...current, invoiceNumber: event.target.value }))} className={inputClass} /></label>
                 <label><span className="mb-1 block text-xs font-semibold">Invoice Date *</span><input type="date" required value={form.invoiceDate} onChange={(event) => setForm((current) => ({ ...current, invoiceDate: event.target.value }))} className={inputClass} /></label>
                 <label><span className="mb-1 block text-xs font-semibold">Due Date</span><input type="date" value={form.dueDate} onChange={(event) => setForm((current) => ({ ...current, dueDate: event.target.value }))} className={inputClass} /></label>
                 <label><span className="mb-1 block text-xs font-semibold">Status</span><select value={statusFromPayment(form.status, totals)} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value as InvoiceStatus }))} className={inputClass}>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
-                <label><span className="mb-1 block text-xs font-semibold">Supply</span><select value={form.taxMode} onChange={(event) => setForm((current) => ({ ...current, taxMode: event.target.value as TaxMode }))} className={inputClass}><option value="local">Local · CGST + SGST</option><option value="interstate">Interstate · IGST</option></select></label>
+                <label><span className="mb-1 block text-xs font-semibold">Supply</span><select value={form.taxMode} onChange={(event) => setForm((current) => ({ ...current, taxMode: event.target.value as TaxMode }))} className={inputClass}><option value="local">Local · CGST + SGST</option><option value="interstate">Interstate · IGST</option><option value="without-gst">Without GST</option></select></label>
                 <label className="sm:col-span-2 lg:col-span-4"><span className="mb-1 block text-xs font-semibold">Description</span><textarea rows={2} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} className={inputClass} /></label>
               </div>
             </section>
@@ -899,6 +1064,7 @@ export default function InvoicesPage() {
                 currency={currency}
                 documentType="invoice"
                 preserveLineValues={form.quotationId !== null}
+                taxMode={form.taxMode}
                 onProductChange={selectProduct}
                 onFieldChange={updateItem}
                 onCustomValueChange={updateCustomValue}
@@ -923,7 +1089,7 @@ export default function InvoicesPage() {
                   )}
                 </div>
               </div>
-              <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{renderSummary("Subtotal", totals.subtotal)}{totals.discountAmount > 0 && renderSummary("Discount", -totals.discountAmount)}<div className="space-y-2 border-t border-slate-200 pt-3">{form.taxMode === "local" ? <>{renderSummary("CGST", totals.cgst)}{renderSummary("SGST", totals.sgst)}</> : renderSummary("IGST", totals.igst)}</div>{renderSummary("Grand Total", totals.grandTotal, true)}{renderSummary("Payment Received", totals.paymentReceived)}{renderSummary("Balance Due", totals.balanceDue, true)}</div>
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{renderSummary("Subtotal", totals.subtotal)}{totals.discountAmount > 0 && renderSummary("Discount", -totals.discountAmount)}{form.taxMode !== "without-gst" && <div className="space-y-2 border-t border-slate-200 pt-3">{form.taxMode === "local" ? <>{renderSummary("CGST", totals.cgst)}{renderSummary("SGST", totals.sgst)}</> : renderSummary("IGST", totals.igst)}</div>}{renderSummary("Grand Total", totals.grandTotal, true)}{renderSummary("Payment Received", totals.paymentReceived)}{renderSummary("Balance Due", totals.balanceDue, true)}</div>
             </section>
           </div>
           <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={openDraftPreview} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Preview</button><button type="button" onClick={() => setShowForm(false)} disabled={saving} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : editingId === null ? "Save Invoice" : "Update Invoice"}</button></footer>
@@ -970,9 +1136,14 @@ export default function InvoicesPage() {
             {!selectedInvoiceLetterheadMode && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-center gap-3">{selectedInvoice.companySnapshot.logo && <Image src={selectedInvoice.companySnapshot.logo} alt="" width={56} height={40} unoptimized className="h-10 w-14 object-contain" />}<strong>{selectedInvoice.companySnapshot.companyName}</strong></div>{selectedInvoice.companySnapshot.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoice.companySnapshot.legalName}</p>}{selectedInvoice.companySnapshot.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoice.companySnapshot.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoice.companySnapshot.officeAddress, selectedInvoice.companySnapshot.city, selectedInvoice.companySnapshot.state, selectedInvoice.companySnapshot.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoice.companySnapshot.mobile, selectedInvoice.companySnapshot.alternateMobile, selectedInvoice.companySnapshot.email, selectedInvoice.companySnapshot.website, selectedInvoice.companySnapshot.gstin ? `GSTIN ${selectedInvoice.companySnapshot.gstin}` : "", selectedInvoice.companySnapshot.pan ? `PAN ${selectedInvoice.companySnapshot.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
             <PartyPreview title="Bill To" party={selectedInvoice.billTo} />
             <PartyPreview title="Ship To" party={selectedInvoice.shipTo} />
-            <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms} · {selectedInvoice.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</div>
+            <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms} · {selectedInvoice.taxMode === "without-gst" ? "Without GST" : selectedInvoice.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</div>
           </div>
-          <DocumentItemPreviewTable columns={selectedInvoiceLayout.columns} items={selectedInvoice.items} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} leftPaddingMm={selectedInvoiceHorizontalMarginMm} rightPaddingMm={selectedInvoiceRightMarginMm} />
+          <DocumentItemPreviewTable columns={selectedInvoiceLayout.columns} items={selectedInvoice.items.map((item) => ({
+            ...item,
+            productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
+              || products.find((product) => product.id === item.productId)?.description
+              || ""),
+          }))} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} leftPaddingMm={selectedInvoiceHorizontalMarginMm} rightPaddingMm={selectedInvoiceRightMarginMm} />
           <div className="grid grid-cols-1 gap-5 pb-5 sm:grid-cols-[1fr_320px]" style={{ paddingLeft: `${selectedInvoiceHorizontalMarginMm}mm`, paddingRight: `${selectedInvoiceRightMarginMm}mm` }}>
             <div className="space-y-3 text-sm">{selectedInvoice.notes && <p><strong>Notes:</strong> {selectedInvoice.notes}</p>}{selectedInvoice.terms && <p className="whitespace-pre-wrap"><strong>Terms &amp; Conditions:</strong> {selectedInvoice.terms}</p>}{selectedInvoice.companySnapshot.bankName && <div><p className="font-semibold">Bank Details</p><p>{[selectedInvoice.companySnapshot.bankName, selectedInvoice.companySnapshot.accountNumber, selectedInvoice.companySnapshot.ifsc, selectedInvoice.companySnapshot.branch, selectedInvoice.companySnapshot.upi].filter(Boolean).join(" · ")}</p></div>}{selectedInvoice.companySnapshot.termsAndConditions && <p className="whitespace-pre-wrap"><strong>Company Terms &amp; Conditions:</strong> {selectedInvoice.companySnapshot.termsAndConditions}</p>}{(selectedInvoice.companySnapshot.authorisedSignatoryName || selectedInvoice.companySnapshot.authorisedSignatoryDesignation) && <p className="pt-4 font-semibold">{selectedInvoice.companySnapshot.authorisedSignatoryName}{selectedInvoice.companySnapshot.authorisedSignatoryDesignation ? ` · ${selectedInvoice.companySnapshot.authorisedSignatoryDesignation}` : ""}</p>}</div>
             <div className={`space-y-2 p-4 ${
@@ -987,7 +1158,7 @@ export default function InvoicesPage() {
             }`} style={{ borderColor: selectedInvoiceTemplate.accent }}>
               {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout)}
               {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout)}
-              {selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout)}
+              {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout))}
               {renderSummary("Grand Total", selectedInvoice.grandTotal, true, selectedInvoiceTemplate.layout)}
               {renderSummary("Payment Received", selectedInvoice.paymentReceived, false, selectedInvoiceTemplate.layout)}
               {renderSummary("Balance Due", selectedInvoice.balanceDue, true, selectedInvoiceTemplate.layout)}
@@ -1001,7 +1172,7 @@ export default function InvoicesPage() {
               onSaved={(updatedCompany) => setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company))}
             />
           </div>
-          <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => downloadInvoicePdf(invoiceForPdf(selectedInvoice))} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => printInvoicePdf(invoiceForPdf(selectedInvoice))} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button></footer>
+          <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button></footer>
         </article>
       </div>}
     </main>

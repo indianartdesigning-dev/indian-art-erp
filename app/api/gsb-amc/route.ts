@@ -5,8 +5,6 @@ import { isSameOriginRequest, readInstallationUsers, sessionFromRequest } from "
 import { branchKeyForRecord, workerCanAccessRecord, workerModuleAccessError } from "@/lib/worker-access";
 import type { AmcYearStatus, GsbBillingEntry, GsbFieldWorkAudit, GsbMaintenanceRecord } from "@/lib/types/amc";
 
-export const dynamic = "force-dynamic";
-
 const DATA_DIR = process.env.TRUST_CORE_DATA_DIR ? path.resolve(process.env.TRUST_CORE_DATA_DIR) : path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "gsb-amc-records.json");
 const LEGACY_DATA_FILE = path.join(DATA_DIR, "amc-records.json");
