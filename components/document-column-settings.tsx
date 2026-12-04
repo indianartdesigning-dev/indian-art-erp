@@ -19,7 +19,16 @@ import {
 } from "@/lib/document-columns";
 import { getQuotationTemplate } from "@/lib/quotation-templates";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
-import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import { ItemDescriptionEditor } from "@/components/item-description-editor";
+import { itemDescriptionForDocument, renderProductDescriptionHtml } from "@/lib/product-description";
+import {
+  customUnitOptionValue,
+  documentUnitFromSelection,
+  documentUnitOptions,
+  documentUnitSelectValue,
+  isCustomDocumentUnit,
+} from "@/lib/document-units";
+import { formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
 
 type ProductOption = {
   id: number;
@@ -50,7 +59,7 @@ type DocumentColumnSettingsState = {
 
 const inputClass = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100";
 const buttonClass = "rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
-const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-0.5 [&_strong]:font-semibold [&_b]:font-semibold [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4";
+const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-0.5 [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4";
 
 function newId() {
   return `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -358,6 +367,10 @@ type DocumentItemTableProps = {
   globalDiscountPercent?: number;
   preserveLineValues?: boolean;
   onProductChange: (itemId: number, productId: string) => void;
+  onProductDescriptionChange: (itemId: number, value: string) => void;
+  onUnitChange: (itemId: number, value: string) => void;
+  onSizeFieldChange: (itemId: number, field: ItemSizeField, value: string) => void;
+  onRemoveSize: (itemId: number) => void;
   onFieldChange: (itemId: number, field: "quantity" | "rate" | "gstRate", value: string) => void;
   onCustomValueChange: (itemId: number, columnId: string, value: string) => void;
   onRemove: (itemId: number) => void;
@@ -373,11 +386,19 @@ export function DocumentItemTable({
   globalDiscountPercent = 0,
   preserveLineValues = false,
   onProductChange,
+  onProductDescriptionChange,
+  onUnitChange,
+  onSizeFieldChange,
+  onRemoveSize,
   onFieldChange,
   onCustomValueChange,
   onRemove,
   taxMode,
 }: DocumentItemTableProps) {
+  const [descriptionFocusRequests, setDescriptionFocusRequests] = useState<Record<number, number>>({});
+  const [customUnitSelected, setCustomUnitSelected] = useState<Record<number, boolean>>({});
+  const [expandedSizeRows, setExpandedSizeRows] = useState<Record<number, boolean>>({});
+  const [expandedQuantityRows, setExpandedQuantityRows] = useState<Record<number, boolean>>({});
   const columns = layout.columns.filter((column) => column.visibleInForm
     && !isDiscountDocumentColumn(column)
     && (taxMode !== "without-gst" || (column.id !== "gst" && column.type !== "GST (%)")));
@@ -400,6 +421,9 @@ export function DocumentItemTable({
 
   return <div className="overflow-x-auto rounded-lg border border-slate-200"><table className="w-full min-w-[900px]"><thead className="bg-slate-50"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className="whitespace-nowrap px-3 py-3">{documentColumnLabel(column, items)}</th>)}<th className="px-3 py-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{items.map((item, index) => {
     const amounts = calculated(item, index);
+    const sizeValues = itemSizeValues(item);
+    const showSizeEditor = Boolean(item.width || item.height || item.size || expandedSizeRows[item.id]);
+    const showQuantityEditor = sizeValues.pieces > 1 || Boolean(item.piecesExplicit) || expandedQuantityRows[item.id] === true;
     return <tr key={item.id} className="border-t border-slate-100 align-middle">{columns.map((column) => {
       if (column.custom) {
         if (["Unit", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type)) {
@@ -414,19 +438,147 @@ export function DocumentItemTable({
 
       switch (column.id) {
         case "description": {
-          const productDescription = sanitizeProductDescriptionHtml(item.productDescription?.trim()
-            || products.find((product) => String(product.id) === String(item.productId))?.description
-            || "");
+          const selectedProduct = products.find((product) => String(product.id) === String(item.productId));
+          const productDescriptionSource = itemDescriptionForDocument(
+            item.productDescription,
+            selectedProduct?.description,
+            item.productDescriptionEdited
+          );
+          const productDescription = renderProductDescriptionHtml(productDescriptionSource);
           return <td key={column.id} className="min-w-56 px-3 py-2">
-            <select aria-label={column.label} value={item.productId ?? ""} onChange={(event) => onProductChange(item.id, event.target.value)} className={inputClass}>
+            <select aria-label={column.label} value={item.productId ?? ""} onChange={(event) => {
+              const productId = event.target.value;
+              const product = products.find((entry) => String(entry.id) === productId);
+              setCustomUnitSelected((current) => ({ ...current, [item.id]: false }));
+              if (!product?.description?.trim()) {
+                setDescriptionFocusRequests((current) => ({ ...current, [item.id]: (current[item.id] ?? 0) + 1 }));
+              }
+              onProductChange(item.id, productId);
+            }} className={inputClass}>
               <option value="">Choose product or service</option>
               {item.productId && !products.some((product) => product.id === item.productId) && <option value={item.productId}>{item.productName} (saved snapshot)</option>}
               {products.filter((product) => product.active !== false).map((product) => <option key={product.id} value={product.id}>{product.name}{product.category ? ` · ${product.category}` : ""}</option>)}
             </select>
-            {productDescription && <div className={`mt-1 ${productDescriptionClass}`} dangerouslySetInnerHTML={{ __html: productDescription }} />}
+            <ItemDescriptionEditor
+              value={productDescription}
+              focusRequest={descriptionFocusRequests[item.id] ?? 0}
+              onChange={(value) => onProductDescriptionChange(item.id, value)}
+            />
           </td>;
         }
-        case "unit": return <td key={column.id} className="whitespace-nowrap px-3 py-2 text-sm">{item.unit || "-"}</td>;
+        case "size": return <td key={column.id} className="w-[11rem] min-w-[11rem] px-2 py-2">
+          <div className="flex flex-wrap gap-2">
+            {!showSizeEditor && <button
+              type="button"
+              onClick={() => setExpandedSizeRows((current) => ({ ...current, [item.id]: true }))}
+              className="rounded-md border border-dashed border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:border-slate-500"
+            >+ Size</button>}
+            {!showQuantityEditor && <button
+              type="button"
+              onClick={() => {
+                setExpandedQuantityRows((current) => ({ ...current, [item.id]: true }));
+                onSizeFieldChange(item.id, "piecesExplicit", "true");
+              }}
+              className="rounded-md border border-dashed border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:border-slate-500"
+            >+ Qty</button>}
+          </div>
+          {showSizeEditor && <div className="mt-1 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-2">
+            <div className="flex items-center gap-1">
+              <input
+                aria-label="Width"
+                type="number"
+                min="0"
+                step="0.01"
+                value={sizeValues.width}
+                onChange={(event) => onSizeFieldChange(item.id, "width", event.target.value)}
+                className="w-16 min-w-[64px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                placeholder="W"
+              />
+              <span aria-hidden="true" className="text-slate-500">×</span>
+              <input
+                aria-label="Height"
+                type="number"
+                min="0"
+                step="0.01"
+                value={sizeValues.height}
+                onChange={(event) => onSizeFieldChange(item.id, "height", event.target.value)}
+                className="w-16 min-w-[64px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                placeholder="H"
+              />
+            </div>
+            <div className="flex items-center gap-1">
+              <select
+                aria-label="Size unit"
+                value={sizeValues.sizeUnit}
+                onChange={(event) => onSizeFieldChange(item.id, "sizeUnit", event.target.value)}
+                className="w-16 rounded-md border border-slate-300 bg-white px-1 py-1 text-xs outline-none focus:border-amber-500"
+              >
+                <option value="Ft">Ft</option>
+                <option value="Inch">Inch</option>
+                <option value="mm">mm</option>
+              </select>
+              <button
+                type="button"
+                aria-label="Remove size"
+                onClick={() => {
+                  setExpandedSizeRows((current) => ({ ...current, [item.id]: false }));
+                  onRemoveSize(item.id);
+                }}
+                className="rounded border border-slate-300 px-2 py-1 text-sm leading-none text-slate-500 hover:bg-white hover:text-slate-800"
+              >×</button>
+            </div>
+          </div>}
+          {showQuantityEditor && <div className="mt-2 flex items-center gap-2">
+            <label htmlFor={`item-qty-${item.id}`} className="text-xs font-medium text-slate-600">Qty:</label>
+            <input
+              id={`item-qty-${item.id}`}
+              aria-label="Pieces"
+              type="number"
+              min="1"
+              step="1"
+              value={sizeValues.pieces}
+              onChange={(event) => onSizeFieldChange(item.id, "pieces", event.target.value)}
+              className="min-w-[60px] rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-sm outline-none focus:border-amber-500"
+            />
+            <button
+              type="button"
+              aria-label="Remove quantity"
+              onClick={() => {
+                setExpandedQuantityRows((current) => ({ ...current, [item.id]: false }));
+                onSizeFieldChange(item.id, "pieces", "1");
+                onSizeFieldChange(item.id, "piecesExplicit", "false");
+              }}
+              className="rounded border border-slate-300 px-2 py-1 text-sm leading-none text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            >×</button>
+          </div>}
+        </td>;
+        case "unit": return <td key={column.id} className="min-w-40 px-3 py-2">
+          <select
+            aria-label="Unit"
+            className={inputClass}
+            value={customUnitSelected[item.id] || isCustomDocumentUnit(item.unit) ? customUnitOptionValue : documentUnitSelectValue(item.unit)}
+            onChange={(event) => {
+              const isCustom = event.target.value === customUnitOptionValue;
+              setCustomUnitSelected((current) => ({ ...current, [item.id]: isCustom }));
+              onUnitChange(item.id, documentUnitFromSelection(item.unit, event.target.value));
+            }}
+          >
+            <option value="">Select unit</option>
+            {documentUnitOptions.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+            <option value={customUnitOptionValue}>Custom...</option>
+          </select>
+          {(customUnitSelected[item.id] || isCustomDocumentUnit(item.unit)) && (
+            <input
+              aria-label="Custom unit"
+              className={`${inputClass} mt-2`}
+              type="text"
+              required
+              value={item.unit}
+              onChange={(event) => onUnitChange(item.id, event.target.value)}
+              placeholder="Enter custom unit (e.g., Set, Box, Rft, Pair)"
+            />
+          )}
+        </td>;
         case "quantity": return <td key={column.id} className="min-w-28 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={inputClass} /></td>;
         case "rate": return <td key={column.id} className="min-w-32 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={inputClass} /></td>;
         case "gst": return <td key={column.id} className="min-w-24 px-3 py-2"><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={inputClass} /></td>;
@@ -440,6 +592,7 @@ export function DocumentItemTable({
 export type DocumentItemPreviewTableProps = {
   columns: DocumentColumn[];
   items: DocumentItemValues[];
+  hasAnySize?: boolean;
   currency: (value: number) => string;
   surface: "pdf" | "print";
   templateId: string;
@@ -450,7 +603,12 @@ export type DocumentItemPreviewTableProps = {
   rightPaddingMm?: number;
 };
 
-export function DocumentItemPreviewTable({ columns, items, currency, surface, templateId, taxMode, layoutVariant = "standard", itemIndexOffset = 0, leftPaddingMm, rightPaddingMm }: DocumentItemPreviewTableProps) {
+export function hasAnyDocumentItemSize(items: DocumentItemValues[]) {
+  return items.some((item) => Boolean(item.size?.trim()) || Boolean(item.width) || Boolean(item.height));
+}
+
+export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedHasAnySize, currency, surface, templateId, taxMode, layoutVariant = "standard", itemIndexOffset = 0, leftPaddingMm, rightPaddingMm }: DocumentItemPreviewTableProps) {
+  const hasAnySize = providedHasAnySize ?? hasAnyDocumentItemSize(items);
   const template = getQuotationTemplate(templateId);
   if (layoutVariant === "tally-gst-standard") {
     return (
@@ -480,13 +638,17 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
           </thead>
           <tbody>
             {items.map((item, index) => {
-              const productDescription = sanitizeProductDescriptionHtml(item.productDescription);
+              const productDescription = renderProductDescriptionHtml(item.productDescription);
               const amount = Number(item.taxableAmount ?? item.amount ?? 0);
+              const sizeLabel = formatItemSizeValue(item);
+              const sizeValues = itemSizeValues(item);
               return (
                 <tr key={index} className="text-slate-900">
                   <td className="border border-slate-500 px-1.5 py-1 text-center align-top tabular-nums">{itemIndexOffset + index + 1}</td>
                   <td className="border border-slate-500 px-2.5 py-1 align-top">
                     <p className="font-bold text-slate-950">{item.productName || "-"}</p>
+                    {sizeLabel && <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-600">{sizeLabel}</p>}
+                    {(sizeValues.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-[10px] text-slate-600">({sizeValues.pieces} Pcs)</span>}
                     <div data-product-description className={`mt-0.5 ${productDescriptionClass} text-[11px] leading-snug text-slate-600`} style={{ fontSize: "11px" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
                   </td>
                   <td className="border border-slate-500 px-1.5 py-1 text-right align-top tabular-nums">
@@ -507,20 +669,31 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
     );
   }
 
-  const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface);
+  const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface)
+    .filter((column) => column.id !== "size" || hasAnySize);
   const layout = template.layout;
-  const standardWidths: Record<string, number> = {
-    description: 46,
-    unit: 10,
-    quantity: 11,
-    rate: 11,
-    gst: 8,
-    amount: 14,
-  };
+  const standardWidths: Record<string, number> = hasAnySize
+    ? {
+      description: 38,
+      size: 12,
+      unit: 8,
+      quantity: 10,
+      rate: 11,
+      gst: 8,
+      amount: 13,
+    }
+    : {
+      description: 50,
+      unit: 8,
+      quantity: 10,
+      rate: 11,
+      gst: 8,
+      amount: 13,
+    };
   const hasStandardLayout = visibleColumns.length === Object.keys(standardWidths).length
     && Object.keys(standardWidths).every((id) => visibleColumns.some((column) => column.id === id));
   const descriptionWidth = visibleColumns.some((column) => column.id === "description")
-    ? 40
+    ? hasAnySize ? 40 : 50
     : visibleColumns.length ? 100 / visibleColumns.length : 100;
   const otherWidth = visibleColumns.length > 1
     ? (100 - descriptionWidth) / (visibleColumns.length - 1)
@@ -530,13 +703,16 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
     : column.id === "description" ? descriptionWidth : otherWidth;
   const alignmentClass = (column: DocumentColumn, header = false) => {
     if (column.id === "description") {
-      return `${hasStandardLayout ? "w-[46%] " : ""}text-left align-top pr-3`;
+      return `${hasStandardLayout ? hasAnySize ? "w-[38%] " : "w-[50%] " : ""}text-left align-top pr-3`;
+    }
+    if (column.id === "size") {
+      return `${hasStandardLayout ? "w-[12%] " : ""}text-center align-top`;
     }
     if (column.id === "unit") {
-      return `${hasStandardLayout ? "w-[10%] " : ""}text-center align-top`;
+      return `${hasStandardLayout ? "w-[8%] " : ""}text-center align-top`;
     }
     if (column.id === "quantity") {
-      return `${hasStandardLayout ? "w-[11%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+      return `${hasStandardLayout ? "w-[10%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
     }
     if (column.id === "rate") {
       return `${hasStandardLayout ? "w-[11%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
@@ -545,7 +721,7 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
       return `${hasStandardLayout ? "w-[8%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
     }
     if (column.id === "amount") {
-      return `${hasStandardLayout ? "w-[14%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"} font-semibold`;
+      return `${hasStandardLayout ? "w-[13%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"} font-semibold`;
     }
     const numericCustomColumn = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
     const tallyNumericColumn = ["tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id);
@@ -563,11 +739,16 @@ export function DocumentItemPreviewTable({ columns, items, currency, surface, te
       </thead>
       <tbody>{items.map((item, index) => <tr key={index} className={`border-b border-slate-100 text-slate-700 ${layout === "tally-classic" && index % 2 === 1 ? "bg-slate-50" : ""}`}>
         {visibleColumns.map((column) => {
-          const productDescription = column.id === "description" ? sanitizeProductDescriptionHtml(item.productDescription) : "";
+          const productDescription = column.id === "description" ? renderProductDescriptionHtml(item.productDescription) : "";
+          const itemSize = itemSizeValues(item);
+          const sizeValue = formatItemSizeValue(item);
           return <td key={column.id} className={`${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums ${alignmentClass(column)}`}>
             {column.id === "description" ? <>
               <div>{item.productName}</div>
               <div data-product-description className={productDescriptionClass} dangerouslySetInnerHTML={{ __html: productDescription }} />
+            </> : column.id === "size" ? <>
+              {sizeValue && <span className="block whitespace-nowrap">{sizeValue}</span>}
+              {(itemSize.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-[10px] text-slate-600">({itemSize.pieces} Pcs)</span>}
             </> : documentColumnValue(column, item, currency)}
           </td>;
         })}

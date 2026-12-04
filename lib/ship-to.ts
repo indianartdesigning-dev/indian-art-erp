@@ -3,6 +3,7 @@ export type ShipToDetails = {
   companyName: string;
   contactPerson: string;
   mobile: string;
+  email: string;
   address: string;
   city: string;
   state: string;
@@ -15,6 +16,7 @@ export type BillToSource = {
   companyName: string;
   contactPerson: string;
   mobile: string;
+  email?: string;
   billingAddress: string;
   city: string;
   state: string;
@@ -30,6 +32,7 @@ export function shipToFromBillTo(billTo: BillToSource): ShipToDetails {
     companyName: billTo.companyName,
     contactPerson: billTo.contactPerson,
     mobile: billTo.mobile,
+    email: billTo.email ?? "",
     address: billTo.billingAddress,
     city: billTo.city,
     state: billTo.state,
@@ -38,21 +41,48 @@ export function shipToFromBillTo(billTo: BillToSource): ShipToDetails {
   };
 }
 
-export function normalizeShipTo(
-  input: ShipToInput,
-  billTo: BillToSource,
-  sameAsBillTo: boolean
-): ShipToDetails {
-  if (sameAsBillTo) return shipToFromBillTo(billTo);
+export function normalizeShipToDetails(input: ShipToInput): ShipToDetails {
   return {
     name: String(input?.name ?? "").trim(),
     companyName: String(input?.companyName ?? "").trim(),
     contactPerson: String(input?.contactPerson ?? "").trim(),
     mobile: String(input?.mobile ?? "").trim(),
+    email: String(input?.email ?? "").trim(),
     address: String(input?.address ?? "").trim(),
     city: String(input?.city ?? "").trim(),
     state: String(input?.state ?? "").trim(),
     pincode: String(input?.pincode ?? "").trim(),
     gstin: String(input?.gstin ?? "").trim().toUpperCase(),
   };
+}
+
+export function shipToBranchKey(branch: ShipToDetails) {
+  const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  return `${normalize(branch.name)}\u0000${normalize(branch.address)}`;
+}
+
+export function uniqueShipToBranches(branches: readonly ShipToInput[]): ShipToDetails[] {
+  const unique = new Map<string, ShipToDetails>();
+  for (const input of branches) {
+    const branch = normalizeShipToDetails(input);
+    if (!branch.name && !branch.address) continue;
+    const key = shipToBranchKey(branch);
+    if (!unique.has(key)) unique.set(key, branch);
+  }
+  return [...unique.values()];
+}
+
+export function upsertShipToBranch(branches: readonly ShipToInput[], input: ShipToInput): ShipToDetails[] {
+  const branch = normalizeShipToDetails(input);
+  if (!branch.name && !branch.address) return uniqueShipToBranches(branches);
+  return uniqueShipToBranches([branch, ...branches]);
+}
+
+export function normalizeShipTo(
+  input: ShipToInput,
+  billTo: BillToSource,
+  sameAsBillTo: boolean
+): ShipToDetails {
+  if (sameAsBillTo) return shipToFromBillTo(billTo);
+  return normalizeShipToDetails(input);
 }

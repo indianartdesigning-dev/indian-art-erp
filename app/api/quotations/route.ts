@@ -23,7 +23,14 @@ type QuotationItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  productDescriptionEdited?: boolean;
   hsn?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+  sizeUnit?: "Ft" | "Inch" | "mm";
+  pieces?: number;
+  piecesExplicit?: boolean;
   unit: string;
   quantity: number;
   rate: number;
@@ -167,7 +174,14 @@ function normalizeQuotation(
       productId: item.productId === null ? null : Number(item.productId) || null,
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
+      productDescriptionEdited: item.productDescriptionEdited === true,
       hsn: String(item.hsn ?? "").trim(),
+      size: String(item.size ?? ""),
+      width: item.width === undefined ? undefined : String(item.width ?? ""),
+      height: item.height === undefined ? undefined : String(item.height ?? ""),
+      sizeUnit: item.sizeUnit === "Ft" || item.sizeUnit === "Inch" || item.sizeUnit === "mm" ? item.sizeUnit : undefined,
+      pieces: Number(item.pieces) > 0 ? finiteNumber(item.pieces) : undefined,
+      piecesExplicit: Boolean(item.piecesExplicit),
       unit: String(item.unit ?? "").trim(),
       quantity,
       rate,
@@ -197,6 +211,7 @@ function normalizeQuotation(
     companyName: String(data.companyName ?? ""),
     contactPerson: String(data.contactPerson ?? ""),
     mobile: String(data.mobile ?? ""),
+    email: String(data.email ?? "").trim(),
     billingAddress: String(data.billingAddress ?? ""),
     city: String(data.city ?? ""),
     state: String(data.state ?? ""),

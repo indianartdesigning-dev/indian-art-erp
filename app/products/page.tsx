@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import DOMPurify from "dompurify";
 import ProductDescriptionEditor from "@/components/product-description-editor";
+import {
+  customUnitOptionValue,
+  documentUnitFromSelection,
+  documentUnitOptions,
+  documentUnitSelectValue,
+  isCustomDocumentUnit,
+} from "@/lib/document-units";
 
 type Product = {
   id: number;
@@ -54,6 +61,7 @@ export default function ProductsPage() {
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ProductForm>(emptyForm);
+  const [customUnitSelected, setCustomUnitSelected] = useState(false);
 
   // LOAD PRODUCTS
   const loadProducts = useCallback(async () => {
@@ -92,6 +100,7 @@ export default function ProductsPage() {
   // ADD
   const openAddForm = () => {
     setEditingId(null);
+    setCustomUnitSelected(false);
     setForm({ ...emptyForm });
     setShowForm(true);
   };
@@ -99,6 +108,7 @@ export default function ProductsPage() {
   // EDIT
   const openEditForm = (product: Product) => {
     setEditingId(product.id);
+    setCustomUnitSelected(isCustomDocumentUnit(product.unit));
 
     setForm({
       name: product.name,
@@ -141,7 +151,7 @@ export default function ProductsPage() {
         id: editingId,
         name: form.name.trim(),
         category: form.category.trim(),
-        unit: form.unit,
+        unit: form.unit.trim(),
         description: DOMPurify.sanitize(form.description, {
           ALLOWED_TAGS: ["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "span"],
           ALLOWED_ATTR: ["style"],
@@ -428,8 +438,8 @@ export default function ProductsPage() {
 
       {/* ADD / EDIT MODAL */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 p-4">
+          <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-xl bg-white shadow-2xl">
 
             {/* MODAL HEADER */}
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5">
@@ -457,7 +467,7 @@ export default function ProductsPage() {
             </div>
 
             {/* FORM */}
-            <div className="grid grid-cols-2 gap-4 p-6">
+            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-6">
 
               {/* NAME */}
               <div>
@@ -500,23 +510,29 @@ export default function ProductsPage() {
                 </label>
 
                 <select
-                  value={form.unit}
-                  onChange={(e) =>
-                    updateForm("unit", e.target.value)
-                  }
+                  value={customUnitSelected || isCustomDocumentUnit(form.unit) ? customUnitOptionValue : documentUnitSelectValue(form.unit)}
+                  onChange={(e) => {
+                    setCustomUnitSelected(e.target.value === customUnitOptionValue);
+                    setForm((current) => ({
+                      ...current,
+                      unit: documentUnitFromSelection(current.unit, e.target.value),
+                    }));
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-yellow-500"
                 >
-                  <option value="Sq.ft">Sq.ft</option>
-                  <option value="Nos">Nos</option>
-                  <option value="Running Ft">Running Ft</option>
-                  <option value="Sq.mtr">Sq.mtr</option>
-                  <option value="Kg">Kg</option>
-                  <option value="Meter">Meter</option>
-                  <option value="Month">Month</option>
-                  <option value="Day">Day</option>
-                  <option value="Job">Job</option>
-                  <option value="Service">Service</option>
+                  {documentUnitOptions.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                  <option value={customUnitOptionValue}>Custom...</option>
                 </select>
+                {(customUnitSelected || isCustomDocumentUnit(form.unit)) && (
+                  <input
+                    type="text"
+                    required
+                    value={form.unit}
+                    onChange={(e) => updateForm("unit", e.target.value)}
+                    placeholder="Enter custom unit (e.g., Set, Box, Rft, Pair)"
+                    className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-yellow-500"
+                  />
+                )}
               </div>
 
               {/* HSN */}
@@ -649,6 +665,7 @@ export default function ProductsPage() {
                 <ProductDescriptionEditor
                   value={form.description}
                   onChange={(value) => updateForm("description", value)}
+                  placeholder="Optional default description (leave blank to write custom specs per quotation/invoice)"
                 />
               </div>
             </div>

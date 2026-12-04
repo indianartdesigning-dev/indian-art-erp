@@ -19,9 +19,16 @@ import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTab
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
-import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
+import { itemDescriptionForDocument, renderProductDescriptionHtml } from "@/lib/product-description";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
-import { shipToFromBillTo, type ShipToDetails } from "@/lib/ship-to";
+import {
+  normalizeShipToDetails,
+  shipToFromBillTo,
+  uniqueShipToBranches,
+  upsertShipToBranch,
+  type ShipToDetails,
+} from "@/lib/ship-to";
 
 type Client = {
   id: number;
@@ -37,6 +44,7 @@ type Client = {
   gstin: string;
   paymentTerms: string;
   active: boolean;
+  savedBranches?: ShipToDetails[];
 };
 
 type Product = {
@@ -59,7 +67,14 @@ type QuotationItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  productDescriptionEdited?: boolean;
   hsn?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+  sizeUnit?: "Ft" | "Inch" | "mm";
+  pieces?: number;
+  piecesExplicit?: boolean;
   unit: string;
   quantity: number;
   rate: number;
@@ -151,6 +166,7 @@ const emptyShipTo: ShipToDetails = {
   companyName: "",
   contactPerson: "",
   mobile: "",
+  email: "",
   address: "",
   city: "",
   state: "",
@@ -198,6 +214,11 @@ function createEmptyItem(id = 1): QuotationItem {
     productId: null,
     productName: "",
     hsn: "",
+    size: "",
+    width: "",
+    height: "",
+    sizeUnit: "Ft",
+    pieces: 1,
     unit: "",
     quantity: 1,
     rate: 0,
@@ -302,6 +323,8 @@ function isConvertedOrLinked(quotation: Pick<Quotation, "status" | "convertedInv
 
 export default function QuotationsPage() {
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [invoiceBranchHistory, setInvoiceBranchHistory] = useState<Array<{ clientId: number; shipTo: ShipToDetails }>>([]);
+  const [branchHistoryError, setBranchHistoryError] = useState("");
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
@@ -337,6 +360,7 @@ export default function QuotationsPage() {
   const [wizardLetterheadSettings, setWizardLetterheadSettings] = useState<DocumentLetterheadSettings>(defaultDocumentLetterheadSettings);
   const [wizardReturnToForm, setWizardReturnToForm] = useState(false);
   const [form, setForm] = useState<QuotationForm>(createEmptyForm);
+  const [shipToSuggestionQuery, setShipToSuggestionQuery] = useState("");
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "quotation");
   const selectedColumnSettings = useDocumentColumnSettings(selectedQuotation?.companyId ?? (Number(form.companyId) || 0), "quotation");
 
@@ -389,11 +413,51 @@ export default function QuotationsPage() {
     return data as Quotation;
   };
 
+  const rememberShipToBranch = async (clientId: number, input: ShipToDetails): Promise<string | null> => {
+    const branch = normalizeShipToDetails(input);
+    if (!branch.name && !branch.address) return null;
+    const client = clients.find((entry) => entry.id === clientId);
+    if (!client) return "The document was saved, but its client branch hint could not be saved because the client was not found.";
+    const savedBranches = upsertShipToBranch(client.savedBranches ?? [], branch);
+    if (JSON.stringify(savedBranches) === JSON.stringify(client.savedBranches ?? [])) return null;
+
+    try {
+      const response = await fetch("/api/clients", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: client.id, name: client.name, savedBranches }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        return `The document was saved, but its branch hint could not be saved: ${data.error || "Client update failed."}`;
+      }
+      const updatedClient = data as Client;
+      setClients((current) => current.map((entry) => entry.id === updatedClient.id ? updatedClient : entry));
+      return null;
+    } catch (branchError) {
+      console.error(branchError);
+      return `The document was saved, but its branch hint could not be saved: ${branchError instanceof Error ? branchError.message : "Client update failed."}`;
+    }
+  };
+
   useEffect(() => {
     let active = true;
     const requestedQuotationId = typeof window === "undefined"
       ? 0
       : Number(new URLSearchParams(window.location.search).get("quotationId")) || 0;
+    void fetch("/api/invoices?compact=1", { cache: "no-store" }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Past invoice branches could not be loaded.");
+      return Array.isArray(data) ? data as Array<{ clientId: number; shipTo: ShipToDetails }> : [];
+    }).then((history) => {
+      if (active) {
+        setInvoiceBranchHistory(history);
+        setBranchHistoryError("");
+      }
+    }).catch((historyError: unknown) => {
+      console.error(historyError);
+      if (active) setBranchHistoryError(historyError instanceof Error ? historyError.message : "Past invoice branches could not be loaded.");
+    });
     Promise.all([
       fetch("/api/quotations?compact=1", { cache: "no-store" }).then(async (response) => {
         const data = await response.json();
@@ -480,6 +544,19 @@ export default function QuotationsPage() {
     () => calculateTotals(form.items, form.discountPercent, form.taxMode),
     [form.items, form.discountPercent, form.taxMode]
   );
+  const selectedClientForForm = clients.find((client) => String(client.id) === form.clientId);
+  const shipToBranchHints = useMemo(() => uniqueShipToBranches([
+    ...(selectedClientForForm?.savedBranches ?? []),
+    ...quotations.filter((quotation) => quotation.clientId === Number(form.clientId)).map((quotation) => quotation.shipTo),
+    ...invoiceBranchHistory.filter((invoice) => invoice.clientId === Number(form.clientId)).map((invoice) => invoice.shipTo),
+  ]), [selectedClientForForm, quotations, invoiceBranchHistory, form.clientId]);
+  const matchingShipToBranchHints = useMemo(() => {
+    const query = shipToSuggestionQuery.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return shipToBranchHints.filter((branch) =>
+      `${branch.name} ${branch.companyName} ${branch.address} ${branch.city} ${branch.state}`.toLocaleLowerCase().includes(query)
+    );
+  }, [shipToBranchHints, shipToSuggestionQuery]);
   const selectedQuotationDiscounts = selectedQuotation
     ? quotationDiscountAmounts(selectedQuotation.items, selectedQuotation.discountPercent)
     : [];
@@ -492,9 +569,11 @@ export default function QuotationsPage() {
     return {
       ...item,
       hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
-      productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
-        || products.find((product) => product.id === item.productId)?.description
-        || ""),
+      productDescription: renderProductDescriptionHtml(itemDescriptionForDocument(
+        item.productDescription,
+        products.find((product) => product.id === item.productId)?.description,
+        item.productDescriptionEdited
+      )),
       discountPercent: selectedQuotation.discountPercent,
       discountAmount,
       taxableAmount,
@@ -721,6 +800,7 @@ export default function QuotationsPage() {
       });
       const invoiceData = await response.json();
       if (!response.ok) throw new Error(invoiceData.error || "Quotation could not be converted.");
+      const branchWarning = await rememberShipToBranch(fullQuotation.clientId, fullQuotation.shipTo);
       setSelectedQuotation((current) => current?.id === quotation.id ? {
         ...current,
         status: "Converted",
@@ -733,6 +813,7 @@ export default function QuotationsPage() {
         console.error(refreshError);
         setError(`Invoice ${String(invoiceData.invoiceNumber)} was created, but the quotation list could not be refreshed.`);
       }
+      if (branchWarning) setError(branchWarning);
     } catch (conversionError) {
       console.error(conversionError);
       setError(conversionError instanceof Error ? conversionError.message : "Quotation could not be converted.");
@@ -869,12 +950,14 @@ export default function QuotationsPage() {
         pincode: fullQuotation.pincode,
         gstin: fullQuotation.gstin,
         shipToSameAsBillTo: fullQuotation.shipToSameAsBillTo,
-        shipTo: { ...fullQuotation.shipTo },
+        shipTo: normalizeShipToDetails(fullQuotation.shipTo),
         items: fullQuotation.items.map((item) => ({
           ...item,
-          productDescription: item.productDescription?.trim()
-            || products.find((product) => product.id === item.productId)?.description
-            || "",
+          productDescription: itemDescriptionForDocument(
+            item.productDescription,
+            products.find((product) => product.id === item.productId)?.description,
+            item.productDescriptionEdited
+          ),
         })),
         discountPercent: String(fullQuotation.discountPercent),
         taxMode: fullQuotation.taxMode,
@@ -919,8 +1002,10 @@ export default function QuotationsPage() {
       if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "number") {
         throw new Error("The duplicated quotation could not be loaded.");
       }
+      const branchWarning = await rememberShipToBranch(fullQuotation.clientId, fullQuotation.shipTo);
       await refreshQuotations();
       await openEditQuotation(data as Quotation);
+      if (branchWarning) setError(branchWarning);
     } catch (duplicateError) {
       console.error(duplicateError);
       setError(duplicateError instanceof Error ? duplicateError.message : "Quotation could not be duplicated.");
@@ -930,6 +1015,7 @@ export default function QuotationsPage() {
   };
 
   const selectClient = (clientId: string) => {
+    setShipToSuggestionQuery("");
     const client = clients.find((entry) => String(entry.id) === clientId);
     const billTo = {
       clientId,
@@ -952,6 +1038,7 @@ export default function QuotationsPage() {
   };
 
   const setSameAsBillTo = (sameAsBillTo: boolean) => {
+    setShipToSuggestionQuery("");
     setForm((current) => ({
       ...current,
       shipToSameAsBillTo: sameAsBillTo,
@@ -960,10 +1047,21 @@ export default function QuotationsPage() {
   };
 
   const updateShipTo = (field: keyof ShipToDetails, value: string) => {
+    if (field === "name" || field === "address") setShipToSuggestionQuery(value);
     setForm((current) => ({
       ...current,
       shipTo: { ...current.shipTo, [field]: value },
     }));
+  };
+
+  const applyShipToBranch = (branch: ShipToDetails) => {
+    setForm((current) => ({ ...current, shipToSameAsBillTo: false, shipTo: { ...branch } }));
+    setShipToSuggestionQuery("");
+  };
+
+  const clearShipToBranch = () => {
+    setForm((current) => ({ ...current, shipToSameAsBillTo: false, shipTo: { ...emptyShipTo } }));
+    setShipToSuggestionQuery("");
   };
 
   const selectProduct = (itemId: number, productId: string) => {
@@ -975,11 +1073,23 @@ export default function QuotationsPage() {
         productId: product?.id ?? null,
         productName: product?.name ?? "",
         hsn: product?.hsn ?? "",
-        productDescription: product?.description ?? "",
+        productDescription: product?.description?.trim()
+          ? product.description
+          : item.productDescriptionEdited ? item.productDescription ?? "" : "",
+        productDescriptionEdited: product?.description?.trim() ? false : item.productDescriptionEdited === true,
         unit: product?.unit ?? "",
         rate: Number(product?.salesRate ?? 0),
         gstRate: Number(product?.gst ?? 0),
       }),
+    }));
+  };
+
+  const updateProductDescription = (itemId: number, value: string) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => item.id === itemId
+        ? { ...item, productDescription: value, productDescriptionEdited: true }
+        : item),
     }));
   };
 
@@ -996,6 +1106,40 @@ export default function QuotationsPage() {
     setForm((current) => ({
       ...current,
       items: current.items.map((item) => item.id === itemId ? { ...item, [field]: Number(value) || 0 } : item),
+    }));
+  };
+
+  const updateItemSize = (itemId: number, field: ItemSizeField, value: string) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => {
+        if (item.id !== itemId) return item;
+        const updates: Partial<QuotationItem> = field === "width"
+          ? { width: value }
+          : field === "height"
+            ? { height: value }
+            : field === "sizeUnit"
+              ? { sizeUnit: value === "Inch" || value === "mm" ? value : "Ft" }
+              : field === "piecesExplicit"
+                ? { piecesExplicit: value === "true" }
+                : { pieces: Math.max(1, Number(value) || 1), piecesExplicit: true };
+        const nextItem = { ...item, ...itemSizeValues(item), ...updates, size: "" };
+        const quantity = calculateSquareFeetFromSize(nextItem);
+        return {
+          ...nextItem,
+          size: formatItemSizeValue(nextItem),
+          ...(quantity === null ? {} : { quantity }),
+        };
+      }),
+    }));
+  };
+
+  const removeItemSize = (itemId: number) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => item.id === itemId
+        ? { ...item, size: "", width: "", height: "", sizeUnit: "Ft", pieces: itemSizeValues(item).pieces }
+        : item),
     }));
   };
 
@@ -1042,9 +1186,11 @@ export default function QuotationsPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Quotation could not be saved.");
+      const branchWarning = await rememberShipToBranch(payload.clientId, payload.shipTo);
       setShowForm(false);
       setEditingId(null);
       await refreshQuotations();
+      if (branchWarning) setError(branchWarning);
     } catch (saveError) {
       console.error(saveError);
       setError(saveError instanceof Error ? saveError.message : "Quotation could not be saved.");
@@ -1198,8 +1344,8 @@ export default function QuotationsPage() {
       </section>
 
       {showCompanyWizard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
-          <section aria-labelledby="quotation-wizard-title" className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-3 sm:p-5">
+          <section aria-labelledby="quotation-wizard-title" className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
             <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Step {wizardStep} of 2</p>
@@ -1208,7 +1354,7 @@ export default function QuotationsPage() {
               <button type="button" aria-label="Close selection" onClick={() => { setShowCompanyWizard(false); if (wizardReturnToForm) setShowForm(true); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button>
             </header>
 
-            <div className="overflow-y-auto p-5 sm:p-7">
+            <div className="overflow-y-auto overscroll-contain p-5 sm:p-7">
               {wizardStep === 1 ? (
                 <div className="mx-auto max-w-2xl space-y-5">
                   <p className="text-sm text-slate-600">Choose which company will issue this quotation. Its current profile will be saved with the quotation.</p>
@@ -1285,8 +1431,8 @@ export default function QuotationsPage() {
       )}
 
       {showForm && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-2 sm:p-5">
-          <form onSubmit={saveQuotation} className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-2 sm:p-5">
+          <form onSubmit={saveQuotation} className="flex max-h-[92dvh] w-[96vw] max-w-7xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New document" : "Update document"}</p>
@@ -1295,7 +1441,7 @@ export default function QuotationsPage() {
               <button type="button" onClick={() => setShowForm(false)} aria-label="Close quotation form" className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-900">×</button>
             </div>
 
-            <div className="space-y-6 overflow-y-auto p-4 sm:p-6">
+            <div className="space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
               {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <div className="flex min-w-0 items-center gap-3">
@@ -1388,12 +1534,31 @@ export default function QuotationsPage() {
                     Same as Bill To
                   </label>
                 </div>
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                  {shipToBranchHints.length > 0 && (
+                    <div className="min-w-0 flex-1">
+                      <p className="mb-2 text-xs font-semibold text-slate-600">Saved Branches / Sites</p>
+                      <div className="flex flex-wrap gap-2">
+                        {shipToBranchHints.map((branch, index) => (
+                          <button key={`${branch.name}-${branch.address}-${index}`} type="button" onClick={() => applyShipToBranch(branch)} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100">
+                            📍 {[branch.name || branch.companyName || branch.address, [branch.city, branch.state].filter(Boolean).join(", ")].filter(Boolean).join(", ")}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setSameAsBillTo(true)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Same as Bill To</button>
+                    <button type="button" onClick={clearShipToBranch} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">+ New Branch / Clear</button>
+                  </div>
+                </div>
+                {branchHistoryError && <p role="status" className="mb-3 text-xs text-amber-700">{branchHistoryError}</p>}
                 {form.shipToSameAsBillTo ? (
                   <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
                     <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Ship To Name / Company</p><p className="mt-1 text-sm font-semibold">{form.shipTo.name || "Select a client"}{form.shipTo.companyName ? ` · ${form.shipTo.companyName}` : ""}</p></div>
                     <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Contact / Mobile</p><p className="mt-1 text-sm">{form.shipTo.contactPerson || "-"}{form.shipTo.mobile ? ` · ${form.shipTo.mobile}` : ""}</p></div>
                     <div className="sm:col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Full Address</p><p className="mt-1 text-sm">{[form.shipTo.address, form.shipTo.city, form.shipTo.state, form.shipTo.pincode].filter(Boolean).join(", ") || "-"}</p></div>
-                    <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">GSTIN</p><p className="mt-1 text-sm">{form.shipTo.gstin || "-"}</p></div>
+                    <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Email / GSTIN</p><p className="mt-1 text-sm">{form.shipTo.email || "-"}{form.shipTo.gstin ? ` · ${form.shipTo.gstin}` : ""}</p></div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1402,6 +1567,7 @@ export default function QuotationsPage() {
                       ["Company Name", "companyName"],
                       ["Contact Person", "contactPerson"],
                       ["Mobile", "mobile"],
+                      ["Email", "email"],
                       ["City", "city"],
                       ["State", "state"],
                       ["Pincode", "pincode"],
@@ -1410,6 +1576,15 @@ export default function QuotationsPage() {
                       <label key={field} className="block">
                         <span className="mb-1 block text-xs font-semibold text-slate-700">{label}</span>
                         <input value={form.shipTo[field]} onChange={(event) => updateShipTo(field, event.target.value)} className={inputClassName} />
+                        {field === "name" && matchingShipToBranchHints.length > 0 && (
+                          <div role="listbox" aria-label="Matching saved Ship To branches" className="mt-1 max-h-40 overflow-y-auto rounded-md border border-slate-200 bg-white p-1 shadow-sm">
+                            {matchingShipToBranchHints.map((branch, index) => (
+                              <button key={`${branch.name}-${branch.address}-${index}`} type="button" role="option" onClick={() => applyShipToBranch(branch)} className="block w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-amber-50">
+                                📍 {[branch.name || branch.companyName || branch.address, [branch.city, branch.state].filter(Boolean).join(", ")].filter(Boolean).join(", ")}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </label>
                     ))}
                     <label className="block sm:col-span-2 lg:col-span-3">
@@ -1440,6 +1615,13 @@ export default function QuotationsPage() {
                   taxMode={form.taxMode}
                   globalDiscountPercent={Number(form.discountPercent) || 0}
                   onProductChange={selectProduct}
+                  onProductDescriptionChange={updateProductDescription}
+                  onUnitChange={(itemId, value) => setForm((current) => ({
+                    ...current,
+                    items: current.items.map((item) => item.id === itemId ? { ...item, unit: value } : item),
+                  }))}
+                  onSizeFieldChange={updateItemSize}
+                  onRemoveSize={removeItemSize}
                   onFieldChange={updateItem}
                   onCustomValueChange={updateCustomValue}
                   onRemove={(itemId) => setForm((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) }))}
@@ -1486,9 +1668,9 @@ export default function QuotationsPage() {
       )}
 
       {selectedQuotation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedQuotation(null); setLiveQuotationCalibration(null); } }}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedQuotation(null); setLiveQuotationCalibration(null); } }}>
           <article
-            className="max-h-[94vh] w-full overflow-auto rounded-xl bg-white shadow-2xl"
+            className="max-h-[92dvh] w-full overflow-auto overscroll-contain rounded-xl bg-white shadow-2xl"
             style={{ maxWidth: "210mm" }}
           >
             <DocumentPreviewPaper
@@ -1548,6 +1730,7 @@ export default function QuotationsPage() {
             </header>}
             {isSelectedQuotationTallyGST ? (
               <TallyGSTStandardPartyBlock
+                data-document-page-one-only
                 company={selectedQuotationCompanyDetails}
                 billTo={{
                   name: selectedQuotation.clientName,
@@ -1574,7 +1757,7 @@ export default function QuotationsPage() {
                 documentDate={formatDate(selectedQuotation.quotationDate)}
                 reference={selectedQuotation.validUntil ? `Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}
               />
-            ) : <div className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedQuotationLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+            ) : <div data-document-page-one-only className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedQuotationLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
               selectedQuotationTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
               selectedQuotationTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
               selectedQuotationTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :

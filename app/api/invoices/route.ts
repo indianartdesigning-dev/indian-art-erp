@@ -34,7 +34,14 @@ type InvoiceItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  productDescriptionEdited?: boolean;
   hsn?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+  sizeUnit?: "Ft" | "Inch" | "mm";
+  pieces?: number;
+  piecesExplicit?: boolean;
   category: string;
   unit: string;
   quantity: number;
@@ -254,7 +261,14 @@ function normalizeInvoice(
       productId: Number(item.productId) || null,
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
+      productDescriptionEdited: item.productDescriptionEdited === true,
       hsn: String(item.hsn ?? "").trim(),
+      size: String(item.size ?? ""),
+      width: item.width === undefined ? undefined : String(item.width ?? ""),
+      height: item.height === undefined ? undefined : String(item.height ?? ""),
+      sizeUnit: item.sizeUnit === "Ft" || item.sizeUnit === "Inch" || item.sizeUnit === "mm" ? item.sizeUnit : undefined,
+      pieces: number(item.pieces) > 0 ? number(item.pieces) : undefined,
+      piecesExplicit: Boolean(item.piecesExplicit),
       category: String(item.category ?? "").trim(),
       unit: String(item.unit ?? "").trim(),
       quantity,

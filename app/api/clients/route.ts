@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
+import { uniqueShipToBranches, type ShipToDetails } from "@/lib/ship-to";
 
 type Client = {
   id: number;
@@ -22,6 +23,7 @@ type Client = {
   paymentTerms: string;
   notes: string;
   active: boolean;
+  savedBranches?: ShipToDetails[];
 };
 
 type ClientInput = Partial<Client> & {
@@ -118,6 +120,7 @@ function normalizeClient(value: ClientInput): Client {
     paymentTerms: String(value.paymentTerms ?? "Immediate"),
     notes: String(value.notes ?? ""),
     active: value.active !== false,
+    savedBranches: uniqueShipToBranches(Array.isArray(value.savedBranches) ? value.savedBranches : []),
   };
 }
 
@@ -152,10 +155,10 @@ export async function POST(request: Request) {
   try {
     const data = await request.json();
 
-    if (!String(data.name ?? data.company ?? "").trim() || !String(data.mobile ?? "").trim()) {
+    if (!String(data.name ?? data.company ?? "").trim()) {
       return NextResponse.json(
         {
-          error: "Client / Company Name and Mobile are required.",
+          error: "Client / Company Name is required.",
         },
         { status: 400 }
       );
@@ -188,9 +191,9 @@ export async function PUT(request: Request) {
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid client ID is required." }, { status: 400 });
     }
-    if (!String(data.name ?? data.company ?? "").trim() || !String(data.mobile ?? "").trim()) {
+    if (!String(data.name ?? data.company ?? "").trim()) {
       return NextResponse.json(
-        { error: "Client / Company Name and Mobile are required." },
+        { error: "Client / Company Name is required." },
         { status: 400 }
       );
     }
@@ -201,7 +204,13 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "Client was not found." }, { status: 404 });
     }
 
-    const updatedClient = normalizeClient({ ...data, id });
+    const existingClient = clients[index];
+    const updatedClient = normalizeClient({
+      ...existingClient,
+      ...data,
+      id,
+      savedBranches: data.savedBranches ?? existingClient.savedBranches,
+    });
     clients[index] = updatedClient;
     writeClients(clients);
     return NextResponse.json(updatedClient);

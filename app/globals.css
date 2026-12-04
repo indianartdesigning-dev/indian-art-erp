@@ -27,13 +27,19 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+@layer utilities {
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 button,
 a {
   cursor: pointer;
 }
 
 @layer base {
-  @media screen and (max-width: 639px) {
+  @media screen and (max-width: 767px) {
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
     select,
     textarea {
@@ -49,8 +55,8 @@ a {
 
     .fixed.inset-0 > :is(form, article, section, [role="dialog"]) {
       max-width: calc(100vw - 1rem);
-      max-height: 90vh;
-      max-height: 90dvh;
+      max-height: 92vh;
+      max-height: 92dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
     }

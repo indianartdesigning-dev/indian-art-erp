@@ -54,8 +54,9 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const data = await request.json();
+    const unit = String(data.unit ?? "").trim();
 
-    if (!data.name || !data.category || !data.unit) {
+    if (!data.name || !data.category || !unit) {
       return NextResponse.json(
         {
           error:
@@ -76,9 +77,9 @@ export async function POST(request: Request) {
 
       category: String(data.category),
 
-      unit: String(data.unit),
+      unit,
 
-      description: String(data.description || ""),
+      description: String(data.description ?? ""),
 
       purchaseRate: Number(data.purchaseRate || 0),
 
@@ -121,6 +122,7 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const data = await request.json();
+    const unit = String(data.unit ?? "").trim();
 
     const productId = Number(data.id);
 
@@ -135,7 +137,7 @@ export async function PUT(request: Request) {
       );
     }
 
-    if (!data.name || !data.category || !data.unit) {
+    if (!data.name || !data.category || !unit) {
       return NextResponse.json(
         {
           error:
@@ -178,9 +180,9 @@ export async function PUT(request: Request) {
 
       category: String(data.category),
 
-      unit: String(data.unit),
+      unit,
 
-      description: String(data.description || ""),
+      description: String(data.description ?? ""),
 
       purchaseRate: Number(data.purchaseRate || 0),
 

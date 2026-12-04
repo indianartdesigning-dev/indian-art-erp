@@ -13,9 +13,11 @@ const buttonClass = "rounded border border-slate-300 px-2 py-1 text-xs font-semi
 export default function ProductDescriptionEditor({
   value,
   onChange,
+  placeholder,
 }: {
   value: string;
   onChange: (value: string) => void;
+  placeholder?: string;
 }) {
   const editor = useEditor({
     extensions: [StarterKit.configure({ underline: false }), TextStyleKit, Underline],
@@ -39,7 +41,7 @@ export default function ProductDescriptionEditor({
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-yellow-500">
+    <div className="relative overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-yellow-500">
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 p-2">
         <button type="button" aria-label="Bold" title="Bold" aria-pressed={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()} className={buttonClass}>B</button>
         <button type="button" aria-label="Italic" title="Italic" aria-pressed={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()} className={`${buttonClass} italic`}>I</button>
@@ -63,6 +65,9 @@ export default function ProductDescriptionEditor({
         <button type="button" aria-label="Redo" title="Redo" disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()} className={buttonClass}>Redo</button>
       </div>
       <EditorContent editor={editor} />
+      {placeholder && !value.replace(/<[^>]*>/g, "").trim() && (
+        <span aria-hidden="true" className="pointer-events-none absolute left-3 top-12 text-sm text-slate-400">{placeholder}</span>
+      )}
     </div>
   );
 }

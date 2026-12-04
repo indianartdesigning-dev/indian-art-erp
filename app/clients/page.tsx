@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { shipToBranchKey, type ShipToDetails } from "@/lib/ship-to";
 
 type Client = {
   id: number;
@@ -22,6 +23,7 @@ type Client = {
   paymentTerms: string;
   notes: string;
   active: boolean;
+  savedBranches?: ShipToDetails[];
 };
 
 type ClientForm = Omit<Client, "id" | "openingBalance" | "creditLimit"> & {
@@ -74,6 +76,8 @@ export default function ClientsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deletingBranchKey, setDeletingBranchKey] = useState<string | null>(null);
+  const [branchError, setBranchError] = useState("");
   const [error, setError] = useState("");
 
   const fetchClients = async (): Promise<Client[]> => {
@@ -129,7 +133,7 @@ export default function ClientsPage() {
     }
 
     return clients.filter((client) =>
-      `${client.name} ${client.companyName} ${client.mobile} ${client.email} ${client.gstin}`
+      `${client.name} ${client.companyName} ${client.mobile || ""} ${client.email} ${client.gstin}`
         .toLowerCase()
         .includes(query)
     );
@@ -174,8 +178,8 @@ export default function ClientsPage() {
 
   const saveClient = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.mobile.trim()) {
-      setError("Client / Company Name and Mobile are required.");
+    if (!form.name.trim()) {
+      setError("Client / Company Name is required.");
       return;
     }
     try {
@@ -219,6 +223,31 @@ export default function ClientsPage() {
       setError(err instanceof Error ? err.message : "Client could not be saved.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const removeSavedBranch = async (branch: ShipToDetails) => {
+    if (!selectedClient) return;
+    const branchKey = shipToBranchKey(branch);
+    try {
+      setDeletingBranchKey(branchKey);
+      setBranchError("");
+      const savedBranches = (selectedClient.savedBranches ?? []).filter((entry) => shipToBranchKey(entry) !== branchKey);
+      const response = await fetch("/api/clients", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedClient.id, name: selectedClient.name, savedBranches }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Saved branch could not be removed.");
+      const updatedClient = data as Client;
+      setClients((current) => current.map((client) => client.id === updatedClient.id ? updatedClient : client));
+      setSelectedClient(updatedClient);
+    } catch (removeError) {
+      console.error(removeError);
+      setBranchError(removeError instanceof Error ? removeError.message : "Saved branch could not be removed.");
+    } finally {
+      setDeletingBranchKey(null);
     }
   };
 
@@ -386,7 +415,7 @@ export default function ClientsPage() {
                       </td>
 
                       <td className="px-6 py-5 text-sm">
-                        {client.mobile}
+                        {client.mobile || "-"}
                       </td>
 
                       <td className="px-6 py-5 text-sm">{client.email || "-"}</td>
@@ -446,7 +475,7 @@ export default function ClientsPage() {
       {/* ADD / EDIT CLIENT MODAL */}
       {showForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
-          <form onSubmit={saveClient} className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+          <form onSubmit={saveClient} className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
             {/* MODAL HEADER */}
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5">
               <div>
@@ -467,12 +496,12 @@ export default function ClientsPage() {
             </div>
 
             {/* FORM */}
-            <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3">
               {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2 lg:col-span-3">{error}</p>}
               {renderField("Client / Company Name", "name", { required: true })}
               {renderField("Company Name", "companyName", { placeholder: "Optional legal or trading name" })}
               {renderField("Contact Person", "contactPerson")}
-              {renderField("Mobile", "mobile", { required: true, type: "tel" })}
+              {renderField("Mobile", "mobile", { type: "tel" })}
               {renderField("Alternate Mobile", "alternateMobile", { type: "tel" })}
               {renderField("Email", "email", { type: "email" })}
               <label className="block sm:col-span-2 lg:col-span-3">
@@ -523,7 +552,7 @@ export default function ClientsPage() {
 
       {selectedClient && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedClient(null); }}>
-          <section aria-labelledby="client-details-heading" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white shadow-2xl">
+          <section aria-labelledby="client-details-heading" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-xl bg-white shadow-2xl">
             <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">Client Profile</p>
@@ -557,6 +586,26 @@ export default function ClientsPage() {
                 </div>
               ))}
             </dl>
+              {(selectedClient.savedBranches ?? []).length > 0 && (
+                <div className="px-6 pb-6">
+                  <h3 className="mb-3 text-sm font-bold text-slate-800">Saved Ship To Branches</h3>
+                  {branchError && <p role="alert" className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{branchError}</p>}
+                  <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                    {(selectedClient.savedBranches ?? []).map((branch, index) => {
+                      const branchKey = shipToBranchKey(branch);
+                      return (
+                        <li key={`${branchKey}-${index}`} className="flex items-start justify-between gap-3 p-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-800">{branch.name || branch.companyName || "Unnamed site"}</p>
+                            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-500">{[branch.address, branch.city, branch.state, branch.pincode].filter(Boolean).join(", ") || "-"}</p>
+                          </div>
+                          <button type="button" aria-label={`Remove saved branch ${branch.name || branch.companyName || index + 1}`} disabled={deletingBranchKey === branchKey} onClick={() => void removeSavedBranch(branch)} className="shrink-0 rounded-md px-2 py-1 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50">×</button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             <div className="flex justify-end border-t border-slate-200 px-6 py-4">
               <button type="button" onClick={() => setSelectedClient(null)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Close</button>
             </div>

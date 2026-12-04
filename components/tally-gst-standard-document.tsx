@@ -74,6 +74,7 @@ type TallyGSTStandardPartyBlockProps = {
   documentDate: string;
   paymentTerms?: string;
   reference?: string;
+  "data-document-page-one-only"?: boolean;
 };
 
 export function TallyGSTStandardPartyBlock({
@@ -87,6 +88,7 @@ export function TallyGSTStandardPartyBlock({
   documentDate,
   paymentTerms,
   reference,
+  "data-document-page-one-only": pageOneOnly,
 }: TallyGSTStandardPartyBlockProps) {
   const companyAddress = [
     company?.officeAddress,
@@ -94,7 +96,7 @@ export function TallyGSTStandardPartyBlock({
   ].filter(Boolean).join("\n");
 
   return (
-    <section className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.45] text-slate-800">
+    <section data-document-page-one-only={pageOneOnly || undefined} className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.45] text-slate-800">
       <div className="border-r border-slate-800 p-4">
         <div className="min-h-24">
           <h2 className="text-[13px] font-bold tracking-wide text-slate-950">{company?.companyName || "Indian Art"}</h2>

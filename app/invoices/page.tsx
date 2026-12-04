@@ -18,11 +18,18 @@ import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTab
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
-import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
+import { itemDescriptionForDocument, renderProductDescriptionHtml } from "@/lib/product-description";
 import type { InvoicePdfData } from "@/lib/invoice-pdf";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { snapshotCompany } from "@/lib/company-types";
-import { shipToFromBillTo, type ShipToDetails } from "@/lib/ship-to";
+import {
+  normalizeShipToDetails,
+  shipToFromBillTo,
+  uniqueShipToBranches,
+  upsertShipToBranch,
+  type ShipToDetails,
+} from "@/lib/ship-to";
 
 type Client = {
   id: number;
@@ -38,6 +45,7 @@ type Client = {
   gstin: string;
   paymentTerms: string;
   active: boolean;
+  savedBranches?: ShipToDetails[];
 };
 
 type Product = {
@@ -73,7 +81,7 @@ type QuotationForConversion = {
   gstin: string;
   shipToSameAsBillTo: boolean;
   shipTo: ShipToDetails;
-  items: Array<{ id: number; productId: number | null; productName: string; productDescription?: string; hsn?: string; unit: string; quantity: number; rate: number; gstRate: number; customValues?: Record<string, string> }>;
+  items: Array<{ id: number; productId: number | null; productName: string; productDescription?: string; productDescriptionEdited?: boolean; hsn?: string; size?: string; width?: string; height?: string; sizeUnit?: "Ft" | "Inch" | "mm"; pieces?: number; piecesExplicit?: boolean; unit: string; quantity: number; rate: number; gstRate: number; customValues?: Record<string, string> }>;
   discountPercent: number;
   taxMode: TaxMode;
   description?: string;
@@ -103,7 +111,14 @@ type InvoiceItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  productDescriptionEdited?: boolean;
   hsn?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+  sizeUnit?: "Ft" | "Inch" | "mm";
+  pieces?: number;
+  piecesExplicit?: boolean;
   category: string;
   unit: string;
   quantity: number;
@@ -226,6 +241,16 @@ function roundMoney(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function invoiceItemAmounts(item: InvoiceItem, quantity: number, taxMode: TaxMode): Pick<InvoiceItem, "grossAmount" | "discountAmount" | "taxableAmount" | "taxAmount" | "amount"> {
+  const grossAmount = grossItemAmount(quantity, Number(item.rate) || 0);
+  const discountAmount = roundMoney(grossAmount * Number(item.discountPercent || 0) / 100);
+  const taxableAmount = roundMoney(grossAmount - discountAmount);
+  const taxAmount = taxMode === "without-gst"
+    ? 0
+    : roundMoney(taxableAmount * Number(item.gstRate || 0) / 100);
+  return { grossAmount, discountAmount, taxableAmount, taxAmount, amount: taxableAmount };
+}
+
 function currency(value: number) {
   const amount = Number(value || 0);
   return `${amount < 0 ? "-₹" : "₹"}${Math.abs(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -244,7 +269,7 @@ function dateLabel(value: string) {
 }
 
 function blankItem(id = 1): InvoiceItem {
-  return { id, productId: null, productName: "", hsn: "", category: "", unit: "", quantity: 1, rate: 0, discountPercent: 0, discountAmount: 0, gstRate: 0, grossAmount: 0, taxableAmount: 0, taxAmount: 0, amount: 0 };
+  return { id, productId: null, productName: "", hsn: "", size: "", width: "", height: "", sizeUnit: "Ft", pieces: 1, category: "", unit: "", quantity: 1, rate: 0, discountPercent: 0, discountAmount: 0, gstRate: 0, grossAmount: 0, taxableAmount: 0, taxAmount: 0, amount: 0 };
 }
 
 function blankForm(): InvoiceForm {
@@ -345,6 +370,8 @@ function statusFromPayment(status: InvoiceStatus, totals: Totals): InvoiceStatus
 
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [quotationBranchHistory, setQuotationBranchHistory] = useState<Array<{ clientId: number; shipTo: ShipToDetails }>>([]);
+  const [branchHistoryError, setBranchHistoryError] = useState("");
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
   const companyAssetCache = useRef(new Map<number, CompanyProfile>());
   const companyAssetRequests = useRef(new Map<number, Promise<CompanyProfile>>());
@@ -375,6 +402,7 @@ export default function InvoicesPage() {
   } | null>(null);
   const [previewingDraft, setPreviewingDraft] = useState(false);
   const [form, setForm] = useState<InvoiceForm>(blankForm);
+  const [shipToSuggestionQuery, setShipToSuggestionQuery] = useState("");
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "invoice");
   const selectedColumnSettings = useDocumentColumnSettings(selectedInvoice?.companyId ?? (Number(form.companyId) || 0), "invoice");
 
@@ -427,12 +455,52 @@ export default function InvoicesPage() {
     return data as Invoice;
   }, []);
 
+  const rememberShipToBranch = async (clientId: number, input: ShipToDetails): Promise<string | null> => {
+    const branch = normalizeShipToDetails(input);
+    if (!branch.name && !branch.address) return null;
+    const client = clients.find((entry) => entry.id === clientId);
+    if (!client) return "The document was saved, but its client branch hint could not be saved because the client was not found.";
+    const savedBranches = upsertShipToBranch(client.savedBranches ?? [], branch);
+    if (JSON.stringify(savedBranches) === JSON.stringify(client.savedBranches ?? [])) return null;
+
+    try {
+      const response = await fetch("/api/clients", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: client.id, name: client.name, savedBranches }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        return `The document was saved, but its branch hint could not be saved: ${data.error || "Client update failed."}`;
+      }
+      const updatedClient = data as Client;
+      setClients((current) => current.map((entry) => entry.id === updatedClient.id ? updatedClient : entry));
+      return null;
+    } catch (branchError) {
+      console.error(branchError);
+      return `The document was saved, but its branch hint could not be saved: ${branchError instanceof Error ? branchError.message : "Client update failed."}`;
+    }
+  };
+
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams(window.location.search);
     const conversionId = Number(query.get("convertQuotationId")) || 0;
     const requestedInvoiceId = Number(query.get("invoiceId")) || 0;
     const requestedInvoiceNumber = query.get("invoiceNumber")?.trim().toLowerCase() ?? "";
+    void fetch("/api/quotations?compact=1", { cache: "no-store" }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Past quotation branches could not be loaded.");
+      return Array.isArray(data) ? data as Array<{ clientId: number; shipTo: ShipToDetails }> : [];
+    }).then((history) => {
+      if (active) {
+        setQuotationBranchHistory(history);
+        setBranchHistoryError("");
+      }
+    }).catch((historyError: unknown) => {
+      console.error(historyError);
+      if (active) setBranchHistoryError(historyError instanceof Error ? historyError.message : "Past quotation branches could not be loaded.");
+    });
     Promise.all([
       fetch("/api/invoices?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Invoices could not be loaded."); return Array.isArray(data) ? data as Invoice[] : []; }),
       fetch("/api/companies?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Companies could not be loaded."); return Array.isArray(data) ? data as CompanyProfile[] : []; }),
@@ -521,6 +589,19 @@ export default function InvoicesPage() {
     () => calculateTotals(form.items, form.taxMode, form.paymentReceived, form.quotationId !== null),
     [form.items, form.taxMode, form.paymentReceived, form.quotationId]
   );
+  const selectedClientForForm = clients.find((client) => String(client.id) === form.clientId);
+  const shipToBranchHints = useMemo(() => uniqueShipToBranches([
+    ...(selectedClientForForm?.savedBranches ?? []),
+    ...invoices.filter((invoice) => invoice.clientId === Number(form.clientId)).map((invoice) => invoice.shipTo),
+    ...quotationBranchHistory.filter((quotation) => quotation.clientId === Number(form.clientId)).map((quotation) => quotation.shipTo),
+  ]), [selectedClientForForm, invoices, quotationBranchHistory, form.clientId]);
+  const matchingShipToBranchHints = useMemo(() => {
+    const query = shipToSuggestionQuery.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return shipToBranchHints.filter((branch) =>
+      `${branch.name} ${branch.companyName} ${branch.address} ${branch.city} ${branch.state}`.toLocaleLowerCase().includes(query)
+    );
+  }, [shipToBranchHints, shipToSuggestionQuery]);
   const filteredInvoices = useMemo(() => {
     const query = search.trim().toLowerCase();
     const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
@@ -646,9 +727,11 @@ export default function InvoicesPage() {
       items: invoice.items.map((item, index) => ({
         ...item,
         id: duplicate ? Date.now() + index : item.id,
-        productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
-          || products.find((product) => product.id === item.productId)?.description
-          || ""),
+        productDescription: renderProductDescriptionHtml(itemDescriptionForDocument(
+          item.productDescription,
+          products.find((product) => product.id === item.productId)?.description,
+          item.productDescriptionEdited
+        )),
       })),
       taxMode: invoice.taxMode,
       paymentTerms: invoice.paymentTerms,
@@ -719,8 +802,10 @@ export default function InvoicesPage() {
       if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "number") {
         throw new Error("The duplicated invoice could not be loaded.");
       }
+      const branchWarning = await rememberShipToBranch(fullInvoice.clientId, fullInvoice.shipTo);
       await refreshInvoices();
       await openEditInvoice(data as Invoice);
+      if (branchWarning) setError(branchWarning);
     } catch (duplicateError) {
       console.error(duplicateError);
       setError(duplicateError instanceof Error ? duplicateError.message : "Invoice could not be duplicated.");
@@ -802,6 +887,7 @@ export default function InvoicesPage() {
   };
 
   const selectClient = (clientId: string) => {
+    setShipToSuggestionQuery("");
     const client = clients.find((entry) => String(entry.id) === clientId);
     const billTo: PartyDetails = client ? {
       name: client.name,
@@ -824,13 +910,29 @@ export default function InvoicesPage() {
     }));
   };
 
-  const toggleSameAddress = (same: boolean) => setForm((current) => ({
-    ...current,
-    shipToSameAsBillTo: same,
-    shipTo: same ? invoiceShipToFromBillTo(current.billTo) : current.shipTo,
-  }));
+  const toggleSameAddress = (same: boolean) => {
+    setShipToSuggestionQuery("");
+    setForm((current) => ({
+      ...current,
+      shipToSameAsBillTo: same,
+      shipTo: same ? invoiceShipToFromBillTo(current.billTo) : current.shipTo,
+    }));
+  };
 
-  const updateShipTo = (field: keyof InvoiceShipToDetails, value: string) => setForm((current) => ({ ...current, shipTo: { ...current.shipTo, [field]: value } }));
+  const updateShipTo = (field: keyof InvoiceShipToDetails, value: string) => {
+    if (field === "name" || field === "address") setShipToSuggestionQuery(value);
+    setForm((current) => ({ ...current, shipTo: { ...current.shipTo, [field]: value } }));
+  };
+
+  const applyShipToBranch = (branch: ShipToDetails) => {
+    setForm((current) => ({ ...current, shipToSameAsBillTo: false, shipTo: { ...branch } }));
+    setShipToSuggestionQuery("");
+  };
+
+  const clearShipToBranch = () => {
+    setForm((current) => ({ ...current, shipToSameAsBillTo: false, shipTo: { ...emptyShipTo } }));
+    setShipToSuggestionQuery("");
+  };
 
   const selectCompany = async (companyId: string) => {
     if (!companyId) {
@@ -868,7 +970,10 @@ export default function InvoicesPage() {
       productId: product?.id ?? null,
       productName: product?.name ?? "",
       hsn: product?.hsn ?? "",
-      productDescription: product?.description ?? "",
+      productDescription: product?.description?.trim()
+        ? product.description
+        : item.productDescriptionEdited ? item.productDescription ?? "" : "",
+      productDescriptionEdited: product?.description?.trim() ? false : item.productDescriptionEdited === true,
       category: product?.category ?? "",
       unit: product?.unit ?? "",
       rate: Number(product?.salesRate ?? 0),
@@ -876,8 +981,58 @@ export default function InvoicesPage() {
     } : item) }));
   };
 
+  const updateProductDescription = (itemId: number, value: string) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => item.id === itemId
+        ? { ...item, productDescription: value, productDescriptionEdited: true }
+        : item),
+    }));
+  };
+
   const updateItem = (itemId: number, field: "quantity" | "rate" | "gstRate", value: string) => {
-    setForm((current) => ({ ...current, items: current.items.map((item) => item.id === itemId ? { ...item, [field]: Math.max(0, Number(value) || 0) } : item) }));
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => {
+        if (item.id !== itemId) return item;
+        const updatedItem = { ...item, [field]: Math.max(0, Number(value) || 0) };
+        return { ...updatedItem, ...invoiceItemAmounts(updatedItem, updatedItem.quantity, current.taxMode) };
+      }),
+    }));
+  };
+
+  const updateItemSize = (itemId: number, field: ItemSizeField, value: string) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => {
+        if (item.id !== itemId) return item;
+        const updates: Partial<InvoiceItem> = field === "width"
+          ? { width: value }
+          : field === "height"
+            ? { height: value }
+            : field === "sizeUnit"
+              ? { sizeUnit: value === "Inch" || value === "mm" ? value : "Ft" }
+              : field === "piecesExplicit"
+                ? { piecesExplicit: value === "true" }
+                : { pieces: Math.max(1, Number(value) || 1), piecesExplicit: true };
+        const nextItem = { ...item, ...itemSizeValues(item), ...updates, size: "" };
+        const quantity = calculateSquareFeetFromSize(nextItem);
+        const sizedItem = { ...nextItem, size: formatItemSizeValue(nextItem) };
+        return {
+          ...sizedItem,
+          ...(quantity === null ? {} : { quantity, ...invoiceItemAmounts(sizedItem, quantity, current.taxMode) }),
+        };
+      }),
+    }));
+  };
+
+  const removeItemSize = (itemId: number) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => item.id === itemId
+        ? { ...item, size: "", width: "", height: "", sizeUnit: "Ft", pieces: itemSizeValues(item).pieces }
+        : item),
+    }));
   };
 
   const updateCustomValue = (itemId: number, columnId: string, value: string) => {
@@ -924,9 +1079,11 @@ export default function InvoicesPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Invoice could not be saved.");
+      const branchWarning = await rememberShipToBranch(Number(form.clientId), form.shipTo);
       setShowForm(false);
       setEditingId(null);
       await refreshInvoices();
+      if (branchWarning) setError(branchWarning);
     } catch (saveError) {
       console.error(saveError);
       setError(saveError instanceof Error ? saveError.message : "Invoice could not be saved.");
@@ -1011,9 +1168,11 @@ export default function InvoicesPage() {
       ...invoice,
       items: invoice.items.map((item) => ({
         ...item,
-        productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
-          || products.find((product) => product.id === item.productId)?.description
-          || ""),
+        productDescription: renderProductDescriptionHtml(itemDescriptionForDocument(
+          item.productDescription,
+          products.find((product) => product.id === item.productId)?.description,
+          item.productDescriptionEdited
+        )),
       })),
       description: invoice.description ?? "",
       letterheadSettings: invoice.templateId === "custom-letterhead"
@@ -1137,10 +1296,10 @@ export default function InvoicesPage() {
         </div>
       </section>
 
-      {showForm && <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-2 sm:p-5">
-        <form onSubmit={saveInvoice} className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+      {showForm && <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-2 sm:p-5">
+        <form onSubmit={saveInvoice} className="flex max-h-[92dvh] w-[96vw] max-w-7xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
           <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7"><div><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New invoice" : "Edit invoice"}</p><h2 className="mt-0.5 text-xl font-bold">{editingId === null ? "Create Invoice" : form.invoiceNumber}</h2></div><button type="button" aria-label="Close invoice form" onClick={() => setShowForm(false)} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></header>
-          <div className="space-y-6 overflow-y-auto p-4 sm:p-6">
+          <div className="space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
             {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4"><div className="flex items-center gap-3">{form.companySnapshot?.logo ? <Image src={form.companySnapshot.logo} alt="" width={64} height={44} unoptimized className="h-11 w-16 object-contain" /> : <span className="flex h-11 w-16 items-center justify-center rounded border border-slate-200 bg-white text-xs font-bold text-slate-500">{form.companySnapshot?.code || "CO"}</span>}<div><p className="text-sm font-semibold">{form.companySnapshot?.companyName || "Select a company"}</p><p className="text-xs text-slate-500">Invoice number can be changed before saving</p></div></div>
               <label className="w-full max-w-sm"><span className="mb-1 block text-xs font-semibold text-slate-700">Issuing Company *</span><select required disabled={editingId !== null} value={form.companyId} onChange={(event) => selectCompany(event.target.value)} className={`${inputClass} disabled:bg-slate-100`}><option value="">Choose company</option>{companies.filter((company) => company.active || company.id === Number(form.companyId)).map((company) => <option key={company.id} value={company.id}>{company.companyName}{company.active ? "" : " (Archived)"}</option>)}</select>{editingId !== null && <span className="mt-1 block text-xs text-slate-500">Issuer is fixed after invoice creation. Duplicate to issue from another company.</span>}</label>
@@ -1167,8 +1326,69 @@ export default function InvoicesPage() {
             </section>
 
             <section className="border-t border-slate-200 pt-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-bold">Ship To</h3><p className="mt-0.5 text-xs text-slate-500">Delivery destination for this invoice.</p></div><label className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium"><input type="checkbox" checked={form.shipToSameAsBillTo} onChange={(event) => toggleSameAddress(event.target.checked)} className="h-4 w-4 accent-amber-500" />Same as Bill To</label></div>
-              {form.shipToSameAsBillTo ? <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2"><div><p className="text-[11px] font-semibold uppercase text-slate-400">Ship To Name / Company</p><p className="mt-1 text-sm font-semibold">{form.shipTo.name || "Select client"}{form.shipTo.companyName ? ` · ${form.shipTo.companyName}` : ""}</p></div><div><p className="text-[11px] font-semibold uppercase text-slate-400">Contact / Mobile</p><p className="mt-1 text-sm">{form.shipTo.contactPerson || "-"}{form.shipTo.mobile ? ` · ${form.shipTo.mobile}` : ""}</p></div><div className="sm:col-span-2"><p className="text-[11px] font-semibold uppercase text-slate-400">Address</p><p className="mt-1 text-sm">{[form.shipTo.address, form.shipTo.city, form.shipTo.state, form.shipTo.pincode].filter(Boolean).join(", ") || "-"}</p></div><div><p className="text-[11px] font-semibold uppercase text-slate-400">Email / GSTIN</p><p className="mt-1 text-sm">{form.shipTo.email || "-"}{form.shipTo.gstin ? ` · ${form.shipTo.gstin}` : ""}</p></div></div> : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{([ ["Ship To Name", "name"], ["Company Name", "companyName"], ["Contact Person", "contactPerson"], ["Mobile", "mobile"], ["Email", "email"], ["City", "city"], ["State", "state"], ["Pincode", "pincode"], ["GSTIN", "gstin"] ] as Array<[string, keyof InvoiceShipToDetails]>).map(([label, field]) => <label key={field}><span className="mb-1 block text-xs font-semibold">{label}</span><input value={form.shipTo[field]} onChange={(event) => updateShipTo(field, event.target.value)} className={inputClass} /></label>)}<label className="sm:col-span-2 lg:col-span-3"><span className="mb-1 block text-xs font-semibold">Full Address</span><textarea rows={2} value={form.shipTo.address} onChange={(event) => updateShipTo("address", event.target.value)} className={inputClass} /></label></div>}
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div><h3 className="text-sm font-bold">Ship To</h3><p className="mt-0.5 text-xs text-slate-500">Delivery destination for this invoice.</p></div>
+                <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium"><input type="checkbox" checked={form.shipToSameAsBillTo} onChange={(event) => toggleSameAddress(event.target.checked)} className="h-4 w-4 accent-amber-500" />Same as Bill To</label>
+              </div>
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                {shipToBranchHints.length > 0 && (
+                  <div className="min-w-0 flex-1">
+                    <p className="mb-2 text-xs font-semibold text-slate-600">Saved Branches / Sites</p>
+                    <div className="flex flex-wrap gap-2">
+                      {shipToBranchHints.map((branch, index) => (
+                        <button key={`${branch.name}-${branch.address}-${index}`} type="button" onClick={() => applyShipToBranch(branch)} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100">
+                          📍 {[branch.name || branch.companyName || branch.address, [branch.city, branch.state].filter(Boolean).join(", ")].filter(Boolean).join(", ")}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => toggleSameAddress(true)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Same as Bill To</button>
+                  <button type="button" onClick={clearShipToBranch} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">+ New Branch / Clear</button>
+                </div>
+              </div>
+              {branchHistoryError && <p role="status" className="mb-3 text-xs text-amber-700">{branchHistoryError}</p>}
+              {form.shipToSameAsBillTo ? (
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+                  <div><p className="text-[11px] font-semibold uppercase text-slate-400">Ship To Name / Company</p><p className="mt-1 text-sm font-semibold">{form.shipTo.name || "Select client"}{form.shipTo.companyName ? ` · ${form.shipTo.companyName}` : ""}</p></div>
+                  <div><p className="text-[11px] font-semibold uppercase text-slate-400">Contact / Mobile</p><p className="mt-1 text-sm">{form.shipTo.contactPerson || "-"}{form.shipTo.mobile ? ` · ${form.shipTo.mobile}` : ""}</p></div>
+                  <div className="sm:col-span-2"><p className="text-[11px] font-semibold uppercase text-slate-400">Address</p><p className="mt-1 text-sm">{[form.shipTo.address, form.shipTo.city, form.shipTo.state, form.shipTo.pincode].filter(Boolean).join(", ") || "-"}</p></div>
+                  <div><p className="text-[11px] font-semibold uppercase text-slate-400">Email / GSTIN</p><p className="mt-1 text-sm">{form.shipTo.email || "-"}{form.shipTo.gstin ? ` · ${form.shipTo.gstin}` : ""}</p></div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {([
+                    ["Ship To Name", "name"],
+                    ["Company Name", "companyName"],
+                    ["Contact Person", "contactPerson"],
+                    ["Mobile", "mobile"],
+                    ["Email", "email"],
+                    ["City", "city"],
+                    ["State", "state"],
+                    ["Pincode", "pincode"],
+                    ["GSTIN", "gstin"],
+                  ] as Array<[string, keyof InvoiceShipToDetails]>).map(([label, field]) => (
+                    <label key={field} className="block">
+                      <span className="mb-1 block text-xs font-semibold">{label}</span>
+                      <input value={form.shipTo[field]} onChange={(event) => updateShipTo(field, event.target.value)} className={inputClass} />
+                      {field === "name" && matchingShipToBranchHints.length > 0 && (
+                        <div role="listbox" aria-label="Matching saved Ship To branches" className="mt-1 max-h-40 overflow-y-auto rounded-md border border-slate-200 bg-white p-1 shadow-sm">
+                          {matchingShipToBranchHints.map((branch, index) => (
+                            <button key={`${branch.name}-${branch.address}-${index}`} type="button" role="option" onClick={() => applyShipToBranch(branch)} className="block w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-amber-50">
+                              📍 {[branch.name || branch.companyName || branch.address, [branch.city, branch.state].filter(Boolean).join(", ")].filter(Boolean).join(", ")}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </label>
+                  ))}
+                  <label className="sm:col-span-2 lg:col-span-3">
+                    <span className="mb-1 block text-xs font-semibold">Full Address</span>
+                    <textarea rows={2} value={form.shipTo.address} onChange={(event) => updateShipTo("address", event.target.value)} className={inputClass} />
+                  </label>
+                </div>
+              )}
             </section>
 
             <section className="border-t border-slate-200 pt-5">
@@ -1182,6 +1402,13 @@ export default function InvoicesPage() {
                 preserveLineValues={form.quotationId !== null}
                 taxMode={form.taxMode}
                 onProductChange={selectProduct}
+                onProductDescriptionChange={updateProductDescription}
+                onUnitChange={(itemId, value) => setForm((current) => ({
+                  ...current,
+                  items: current.items.map((item) => item.id === itemId ? { ...item, unit: value } : item),
+                }))}
+                onSizeFieldChange={updateItemSize}
+                onRemoveSize={removeItemSize}
                 onFieldChange={updateItem}
                 onCustomValueChange={updateCustomValue}
                 onRemove={(itemId) => setForm((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) }))}
@@ -1212,9 +1439,9 @@ export default function InvoicesPage() {
         </form>
       </div>}
 
-      {selectedInvoice && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); } }}>
+      {selectedInvoice && <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); } }}>
         <article
-          className="max-h-[94vh] w-full overflow-auto rounded-xl bg-white shadow-2xl"
+          className="max-h-[92dvh] w-full overflow-auto overscroll-contain rounded-xl bg-white shadow-2xl"
           style={{ maxWidth: "210mm" }}
         >
           <DocumentPreviewPaper
@@ -1259,6 +1486,7 @@ export default function InvoicesPage() {
           </header>}
           {isSelectedInvoiceTallyGST ? (
             <TallyGSTStandardPartyBlock
+              data-document-page-one-only
               company={selectedInvoiceCompanyDetails}
               billTo={{
                 name: selectedInvoice.billTo.name,
@@ -1286,7 +1514,7 @@ export default function InvoicesPage() {
               paymentTerms={selectedInvoice.paymentTerms}
               reference={selectedInvoice.quotationNumber}
             />
-          ) : <div className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedInvoiceLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+          ) : <div data-document-page-one-only className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedInvoiceLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
             selectedInvoiceTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             selectedInvoiceTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
             selectedInvoiceTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
@@ -1303,18 +1531,22 @@ export default function InvoicesPage() {
           <DocumentItemPreviewTable columns={selectedInvoiceLayout.columns} items={selectedInvoice.items.map((item) => ({
             ...item,
             hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
-            productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
-              || products.find((product) => product.id === item.productId)?.description
-              || ""),
+            productDescription: renderProductDescriptionHtml(itemDescriptionForDocument(
+              item.productDescription,
+              products.find((product) => product.id === item.productId)?.description,
+              item.productDescriptionEdited
+            )),
           }))} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} layoutVariant={isSelectedInvoiceTallyGST ? "tally-gst-standard" : "standard"} leftPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceHorizontalMarginMm} rightPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceRightMarginMm} />
           {isSelectedInvoiceTallyGST && (
             <TallyGSTStandardSummary
               items={selectedInvoice.items.map((item) => ({
                 ...item,
                 hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
-                productDescription: item.productDescription
-                  || products.find((product) => product.id === item.productId)?.description
-                  || "",
+                productDescription: itemDescriptionForDocument(
+                  item.productDescription,
+                  products.find((product) => product.id === item.productId)?.description,
+                  item.productDescriptionEdited
+                ),
               }))}
               currency={currency}
               taxMode={selectedInvoice.taxMode}
@@ -1334,9 +1566,11 @@ export default function InvoicesPage() {
               items={selectedInvoice.items.map((item) => ({
                 ...item,
                 hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
-                productDescription: item.productDescription
-                  || products.find((product) => product.id === item.productId)?.description
-                  || "",
+                productDescription: itemDescriptionForDocument(
+                  item.productDescription,
+                  products.find((product) => product.id === item.productId)?.description,
+                  item.productDescriptionEdited
+                ),
               }))}
               currency={currency}
               taxMode={selectedInvoice.taxMode}

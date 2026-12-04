@@ -1,3 +1,5 @@
+import { formatItemSizeLabel } from "@/lib/item-size";
+
 export type DocumentType = "quotation" | "invoice";
 export type DocumentColumnType =
   | "Text"
@@ -45,7 +47,15 @@ export type DocumentTaxMode = "local" | "interstate" | "without-gst";
 export type DocumentItemValues = {
   productName: string;
   productDescription?: string;
+  productDescriptionEdited?: boolean;
   hsn?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+  sizeUnit?: "Ft" | "Inch" | "mm";
+  pieces?: number;
+  piecesExplicit?: boolean;
+  quantityManualOverride?: boolean;
   unit: string;
   quantity: number;
   rate: number;
@@ -90,6 +100,7 @@ function systemColumn(id: string, label: string, type: DocumentColumnType, affec
 export function defaultDocumentColumnSettings(companyId: number, documentType: DocumentType): DocumentColumnSettings {
   const columns = [
     systemColumn("description", "Item Description", "Text"),
+    systemColumn("size", "Size", "Text"),
     systemColumn("unit", "Unit", "Unit"),
     systemColumn("quantity", "Total Sq.ft / Qty", "Quantity"),
     systemColumn("rate", "Rate / Sq.ft or Unit", "Rate per Unit"),
@@ -120,15 +131,29 @@ export function activeDocumentColumnLayout(settings: DocumentColumnSettings | nu
   const layout = settings?.layouts.find((entry) => entry.id === settings.activeLayoutId)
     ?? settings?.layouts.find((layout) => layout.id === settings.defaultLayoutId)
     ?? defaults.layouts[0];
-  return { ...layout, columns: layout.columns.filter((column) => !isDiscountDocumentColumn(column)) };
+  const columns = layout.columns.filter((column) => !isDiscountDocumentColumn(column));
+  const existingSizeColumn = columns.find((column) => column.id === "size");
+  const sizeColumn = existingSizeColumn
+    ? { ...existingSizeColumn, ...systemColumn("size", "Size", "Text") }
+    : systemColumn("size", "Size", "Text");
+  const columnsWithoutSize = columns.filter((column) => column.id !== "size");
+  const descriptionIndex = columnsWithoutSize.findIndex((column) => column.id === "description");
+  const unitIndex = columnsWithoutSize.findIndex((column) => column.id === "unit");
+  const insertionIndex = descriptionIndex >= 0 ? descriptionIndex + 1 : unitIndex >= 0 ? unitIndex : 0;
+  columnsWithoutSize.splice(insertionIndex, 0, sizeColumn);
+  return { ...layout, columns: columnsWithoutSize };
 }
 
 export function documentColumnLabel(column: DocumentColumn, items: DocumentItemValues[]) {
   if (column.id === "quantity") {
-    return items.length > 0 && items.every((item) => isSqFt(item.unit)) ? "Total Sq.ft" : "Qty / Total Sq.ft";
+    if (items.length > 0 && items.every((item) => isSqFt(item.unit))) return "Total Sq.ft";
+    if (items.length > 0 && items.every((item) => isSqInch(item.unit))) return "Total Sq.inch";
+    return "Qty / Total Sq.ft";
   }
   if (column.id === "rate") {
-    return items.length > 0 && items.every((item) => isSqFt(item.unit)) ? "Rate / Sq.ft" : "Rate / Unit or Sq.ft";
+    if (items.length > 0 && items.every((item) => isSqFt(item.unit))) return "Rate / Sq.ft";
+    if (items.length > 0 && items.every((item) => isSqInch(item.unit))) return "Rate / Sq.inch";
+    return "Rate / Unit or Sq.ft";
   }
   return column.label;
 }
@@ -149,6 +174,7 @@ export function documentColumnValue(column: DocumentColumn, item: DocumentItemVa
   }
   switch (column.id) {
     case "description": return item.productName;
+    case "size": return formatItemSizeLabel(item);
     case "unit": return item.unit || "-";
     case "quantity": return String(item.quantity);
     case "rate": return currency(item.rate);
@@ -188,6 +214,7 @@ export function documentColumnsForTemplate(
   });
   const accountingColumns = [
     makeColumn("description", "Particulars"),
+    makeColumn("size", "Size"),
     makeColumn("tally-quantity", "Qty / Unit"),
     makeColumn("tally-rate", "Rate"),
     makeColumn("taxable-value", "Taxable Value"),
@@ -237,4 +264,8 @@ export function normalizeCustomColumnValues(value: unknown) {
 
 function isSqFt(unit: string) {
   return ["sq.ft", "sqft", "sq ft"].includes((unit ?? "").trim().toLowerCase());
+}
+
+function isSqInch(unit: string) {
+  return ["sq.inch", "sq inch", "sqinch", "sq. in", "sq in"].includes((unit ?? "").trim().toLowerCase());
 }

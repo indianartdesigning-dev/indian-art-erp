@@ -272,7 +272,11 @@ export default function OPLISDashboard() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('oplis_active_session');
+    try {
+      window.localStorage.removeItem('oplis_active_session');
+    } catch (storageError) {
+      console.error('Could not clear the saved OPLIS session:', storageError);
+    }
     setCurrentUser(null);
     setEnteredPin('');
     setSelectedState(null);

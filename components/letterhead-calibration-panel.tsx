@@ -150,10 +150,6 @@ export default function LetterheadCalibrationPanel({
     }
   };
 
-  const previewStyle = {
-    backgroundImage: settings.letterheadImage ? `url("${settings.letterheadImage}")` : undefined,
-    backgroundSize: "100% 100%",
-  };
   const calibratedContentStyle = {
     left: `${(settings.letterheadLeftPaddingMm / 210) * 100}%`,
     right: `${(settings.letterheadRightPaddingMm / 210) * 100}%`,
@@ -196,7 +192,8 @@ export default function LetterheadCalibrationPanel({
 
         <div className="mx-auto w-full max-w-[190px]">
           <p className="mb-1 text-center text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live A4 calibration</p>
-          <div className="relative aspect-[210/297] overflow-hidden border border-slate-300 bg-slate-50 shadow-sm" style={previewStyle}>
+          <div className="relative aspect-[210/297] overflow-hidden border border-slate-300 bg-slate-50 shadow-sm">
+            {settings.letterheadImage && <img src={settings.letterheadImage} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-fill" />}
             <div className="absolute inset-0 bg-white/10" />
             <div className="absolute left-0 right-0 border-t border-dashed border-amber-600" style={{ top: `${(settings.letterheadTopMarginMm / 297) * 100}%` }} />
             <div className="absolute bottom-0 left-0 right-0 border-t border-dashed border-red-500" style={{ bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%` }} />

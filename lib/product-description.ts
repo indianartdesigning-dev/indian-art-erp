@@ -122,6 +122,46 @@ export function sanitizeProductDescriptionHtml(value: string | null | undefined)
   return sanitized;
 }
 
+export function itemDescriptionForDocument(
+  itemDescription: string | undefined,
+  productDescription: string | undefined,
+  wasEdited = false
+) {
+  if (wasEdited) return itemDescription ?? "";
+  return itemDescription?.trim() || productDescription || "";
+}
+
+export function renderProductDescriptionHtml(value: string | null | undefined) {
+  const source = value ?? "";
+  const sanitized = sanitizeProductDescriptionHtml(source);
+  if (/<\s*\/?\s*[a-z][^>]*>/i.test(source)) {
+    return sanitized.replace(/<p>\s*•\s*([\s\S]*?)<\/p>/gi, "<ul><li>$1</li></ul>");
+  }
+
+  const formatPlainLine = (line: string) => sanitizeProductDescriptionHtml(line)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const lines = source.split(/\r\n?|\n/);
+  const output: string[] = [];
+  let bullets: string[] = [];
+  const flushBullets = () => {
+    if (bullets.length > 0) output.push(`<ul>${bullets.map((line) => `<li>${line}</li>`).join("")}</ul>`);
+    bullets = [];
+  };
+
+  lines.forEach((line, index) => {
+    const bullet = line.match(/^\s*•\s?(.*)$/);
+    if (bullet) {
+      bullets.push(formatPlainLine(bullet[1]));
+      return;
+    }
+    flushBullets();
+    output.push(formatPlainLine(line));
+    if (index < lines.length - 1) output.push("<br>");
+  });
+  flushBullets();
+  return sanitizeProductDescriptionHtml(output.join(""));
+}
+
 export function cleanProductDescription(value: string | null | undefined) {
   let text = value ?? "";
   for (let pass = 0; pass < 3; pass += 1) {

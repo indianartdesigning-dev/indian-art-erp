@@ -5,6 +5,7 @@ import {
   cloneElement,
   isValidElement,
   useLayoutEffect,
+  useEffect,
   useRef,
   useState,
   type ReactElement,
@@ -12,6 +13,7 @@ import {
 } from "react";
 import {
   DocumentItemPreviewTable,
+  hasAnyDocumentItemSize,
   type DocumentItemPreviewTableProps,
 } from "@/components/document-column-settings";
 import { calibratedContentScale, type DocumentLetterheadSettings } from "@/lib/company-types";
@@ -70,6 +72,7 @@ export default function DocumentPreviewPaper({
     ))
     : null;
   const items = itemTable?.props.items ?? [];
+  const hasAnySize = hasAnyDocumentItemSize(items);
   const itemCount = items.length;
   const allAfterTable = tableIndex >= 0 ? childElements.slice(tableIndex + 1) : [];
   const repeatedFooterChild = tallyGSTStandard
@@ -87,11 +90,16 @@ export default function DocumentPreviewPaper({
     pageSizes: [itemCount],
     separateSummaryPage: false,
   });
+  const [previewScale, setPreviewScale] = useState(1);
+  const [measurementEnabled, setMeasurementEnabled] = useState(false);
   const pageSizes = pagination.key === pageLayoutKey ? pagination.pageSizes : [itemCount];
   const separateSummaryPage = pagination.key === pageLayoutKey && pagination.separateSummaryPage;
   const pageCount = pageSizes.length + (separateSummaryPage ? 1 : 0);
   const beforeTable = (tableIndex >= 0 ? childElements.slice(0, tableIndex) : childElements)
     .filter((child) => child !== pageHeaderChild);
+  const repeatedBeforeTable = beforeTable.filter(
+    (child) => !hasDataAttribute(child, "data-document-page-one-only"),
+  );
   const measurementIntroRef = useRef<HTMLDivElement>(null);
   const measurementRepeatedHeaderRef = useRef<HTMLDivElement>(null);
   const measurementTableRef = useRef<HTMLDivElement>(null);
@@ -99,14 +107,52 @@ export default function DocumentPreviewPaper({
   const measurementRepeatedFooterRef = useRef<HTMLDivElement>(null);
   const measurementRepeatedSummaryRef = useRef<HTMLDivElement>(null);
   const contentAreaRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const previewRootRef = useRef<HTMLDivElement>(null);
+  const pendingPrintPreparationRef = useRef<(() => void) | null>(null);
   const paperStyle: React.CSSProperties & { "--document-letterhead-image"?: string } = {
     ...style,
     "--document-letterhead-image": letterheadImage ? `url("${letterheadImage}")` : undefined,
   };
 
+  useEffect(() => {
+    const updateScale = () => {
+      const pageWidthPx = 210 * 96 / 25.4;
+      const availableWidthPx = Math.max(1, window.innerWidth - 24);
+      const mobile = window.innerWidth < 768;
+      setPreviewScale(mobile ? Math.min(1, availableWidthPx / pageWidthPx) : 1);
+      setMeasurementEnabled(!mobile || pendingPrintPreparationRef.current !== null);
+    };
+    updateScale();
+    window.addEventListener("resize", updateScale);
+    return () => window.removeEventListener("resize", updateScale);
+  }, []);
+
+  useEffect(() => {
+    const previewRoot = previewRootRef.current;
+    if (!previewRoot) return;
+    const prepareForPrint = (event: Event) => {
+      const resolve = (event as CustomEvent<{ resolve: () => void }>).detail?.resolve;
+      if (!resolve) return;
+      pendingPrintPreparationRef.current = resolve;
+      setMeasurementEnabled(true);
+    };
+    const releasePrintMeasurement = () => {
+      pendingPrintPreparationRef.current = null;
+      if (window.innerWidth < 768) setMeasurementEnabled(false);
+    };
+    previewRoot.addEventListener("document-preview-prepare-print", prepareForPrint);
+    previewRoot.addEventListener("document-preview-print-copy-created", releasePrintMeasurement);
+    return () => {
+      previewRoot.removeEventListener("document-preview-prepare-print", prepareForPrint);
+      previewRoot.removeEventListener("document-preview-print-copy-created", releasePrintMeasurement);
+    };
+  }, []);
+
   useLayoutEffect(() => {
+    if (!measurementEnabled) return;
     let active = true;
     let measurementTimer: number | undefined;
+    let measurementFrame: number | undefined;
     const measure = () => {
       if (!active || !itemTable) return;
       const currentLastPageHeight = contentAreaRefs.current[pageCount - 1]?.getBoundingClientRect().height ?? 0;
@@ -265,19 +311,36 @@ export default function DocumentPreviewPaper({
           separateSummaryPage: nextSeparateSummaryPage,
         };
       });
+      const resolvePrintPreparation = pendingPrintPreparationRef.current;
+      if (resolvePrintPreparation) {
+        window.requestAnimationFrame(() => {
+          window.setTimeout(() => {
+            if (pendingPrintPreparationRef.current !== resolvePrintPreparation) return;
+            pendingPrintPreparationRef.current = null;
+            resolvePrintPreparation();
+          }, 0);
+        });
+      }
     };
 
     if (typeof window === "undefined") return;
     const scheduleMeasure = () => {
       if (!active) return;
       if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
-      measurementTimer = window.setTimeout(measure, 150);
+      if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
+      measurementTimer = window.setTimeout(() => {
+        measurementFrame = window.requestAnimationFrame(() => {
+          measurementFrame = undefined;
+          measure();
+        });
+      }, 150);
     };
     if (typeof ResizeObserver === "undefined") {
       scheduleMeasure();
       return () => {
         active = false;
         if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
+        if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
       };
     }
     const observer = new ResizeObserver(scheduleMeasure);
@@ -294,19 +357,34 @@ export default function DocumentPreviewPaper({
     return () => {
       active = false;
       if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
+      if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [afterTable.length, itemCount, itemTable, pageCount, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild]);
+  }, [afterTable.length, itemCount, itemTable, measurementEnabled, pageCount, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild]);
 
   return (
     <div
+      data-preview-mobile-scale-wrapper
+      className="shrink-0"
+      style={{
+        width: `${210 * previewScale}mm`,
+        height: `${(pageCount * 297 * 96 / 25.4 + Math.max(0, pageCount - 1) * 16) * previewScale}px`,
+      }}
+    >
+    <div
       data-document-preview={kind}
       data-document-preview-number={documentNumber}
+      data-document-measurement-state={measurementEnabled ? "ready" : "deferred"}
+      ref={previewRootRef}
       className="flex w-[210mm] flex-col gap-4 print:gap-0"
-      style={paperStyle}
+      style={{
+        ...paperStyle,
+        transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+        transformOrigin: "top left",
+      }}
     >
-      <div
+      {measurementEnabled && <div
         aria-hidden="true"
         data-print-exclude
         className={`pointer-events-none invisible fixed left-[-10000px] top-0 ${tallyGSTStandard ? "w-[190mm]" : "w-[210mm]"} ${className ?? ""}`}
@@ -319,11 +397,11 @@ export default function DocumentPreviewPaper({
           </div>
           <div ref={measurementRepeatedHeaderRef} className="flow-root">
             {repeatedHeader}
-            {beforeTable}
+            {repeatedBeforeTable}
           </div>
           {itemTable && (
             <div ref={measurementTableRef} className="flow-root">
-              {cloneElement(itemTable, { items })}
+              {cloneElement(itemTable, { items, hasAnySize })}
             </div>
           )}
           <div ref={measurementFooterRef} className="flow-root">{afterTable}</div>
@@ -338,7 +416,7 @@ export default function DocumentPreviewPaper({
             </div>
           )}
         </div>
-      </div>
+      </div>}
       {Array.from({ length: pageCount }, (_, pageIndex) => {
         const pageItemCount = pageSizes[pageIndex] ?? 0;
         const hasItemTable = Boolean(itemTable)
@@ -401,13 +479,14 @@ export default function DocumentPreviewPaper({
                 {!isFirstPage && repeatedHeader && (
                   <div className={tallyGSTStandard ? "flow-root shrink-0" : "flow-root"}>
                     {repeatedHeader}
-                    {beforeTable}
+                    {repeatedBeforeTable}
                   </div>
                 )}
                 {hasItemTable && itemTable && cloneElement(itemTable, {
                   key: `${documentNumber}-items-${pageIndex}`,
                   items: pageItems,
                   itemIndexOffset: pageItemStart,
+                  hasAnySize,
                 })}
                 {tallyGSTStandard && !isLastPage && (
                   <div className="mt-auto shrink-0 border-t border-slate-300 py-1 text-center text-[8px] leading-3 text-slate-500">
@@ -443,6 +522,7 @@ export default function DocumentPreviewPaper({
           </div>
         );
       })}
+    </div>
     </div>
   );
 }

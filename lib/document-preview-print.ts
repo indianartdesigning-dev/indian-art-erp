@@ -39,6 +39,7 @@ const printStyles = `
     border-radius: 0 !important;
     box-shadow: none !important;
     display: block !important;
+    transform: none !important;
     break-after: avoid;
     page-break-after: avoid;
   }
@@ -100,6 +101,7 @@ const printStyles = `
       height: auto !important;
       max-height: none !important;
       overflow: visible !important;
+      transform: none !important;
     }
 
     [data-document-print-root] .document-preview-page {
@@ -178,31 +180,49 @@ export function printDocumentPreview(
   printStyleElement.textContent = printStyles;
   printDocument.head.appendChild(printStyleElement);
 
-  const printRoot = preview.cloneNode(true) as HTMLElement;
-  printRoot.dataset.documentPrintRoot = "";
-  printRoot.querySelectorAll("[data-print-exclude]").forEach((element) => element.remove());
-  const descriptionElements = Array.from(printRoot.querySelectorAll<HTMLElement>("[data-product-description]"));
-  if (descriptionElements.length > 0) {
-    if (descriptionElements.length !== productDescriptions.length) {
-      throw new Error(`The ${kind} preview descriptions do not match document ${documentNumber}.`);
+  const preparePrint = async () => {
+    if (preview.dataset.documentMeasurementState === "deferred") {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(
+          new Error("The mobile document preview could not finish pagination for printing."),
+        ), 15000);
+        preview.dispatchEvent(new CustomEvent("document-preview-prepare-print", {
+          detail: {
+            resolve: () => {
+              window.clearTimeout(timeout);
+              resolve();
+            },
+          },
+        }));
+      });
     }
-    descriptionElements.forEach((element, index) => {
-      element.innerHTML = sanitizeProductDescriptionHtml(productDescriptions[index]);
-    });
-  }
-  printDocument.body.appendChild(printRoot);
 
-  const imagePromises = Array.from(printRoot.querySelectorAll("img")).map((image) => image.decode());
-  void Promise.all(stylesheetPromises)
-    .then(() => Promise.all([printDocument.fonts.ready, ...imagePromises]))
-    .then(() => {
+    const printRoot = preview.cloneNode(true) as HTMLElement;
+    preview.dispatchEvent(new Event("document-preview-print-copy-created"));
+    printRoot.dataset.documentPrintRoot = "";
+    printRoot.querySelectorAll("[data-print-exclude]").forEach((element) => element.remove());
+    const descriptionElements = Array.from(printRoot.querySelectorAll<HTMLElement>("[data-product-description]"));
+    if (descriptionElements.length > 0) {
+      if (descriptionElements.length !== productDescriptions.length) {
+        throw new Error(`The ${kind} preview descriptions do not match document ${documentNumber}.`);
+      }
+      descriptionElements.forEach((element, index) => {
+        element.innerHTML = sanitizeProductDescriptionHtml(productDescriptions[index]);
+      });
+    }
+    printDocument.body.appendChild(printRoot);
+
+    const imagePromises = Array.from(printRoot.querySelectorAll("img")).map((image) => image.decode());
+    await Promise.all(stylesheetPromises);
+    await Promise.all([printDocument.fonts.ready, ...imagePromises]);
       printWindow.focus();
       printWindow.print();
-    })
-    .catch((error: unknown) => {
-      console.error("The document preview could not be prepared for printing.", error);
-      const message = printDocument.createElement("p");
-      message.textContent = "The preview could not be prepared for printing. Close this window and try again.";
-      printDocument.body.prepend(message);
-    });
+  };
+  void preparePrint().catch((error: unknown) => {
+    console.error("The document preview could not be prepared for printing.", error);
+    preview.dispatchEvent(new Event("document-preview-print-copy-created"));
+    const message = printDocument.createElement("p");
+    message.textContent = "The preview could not be prepared for printing. Close this window and try again.";
+    printDocument.body.prepend(message);
+  });
 }
