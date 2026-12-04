@@ -34,6 +34,7 @@ type InvoiceItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  hsn?: string;
   category: string;
   unit: string;
   quantity: number;
@@ -253,6 +254,7 @@ function normalizeInvoice(
       productId: Number(item.productId) || null,
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
+      hsn: String(item.hsn ?? "").trim(),
       category: String(item.category ?? "").trim(),
       unit: String(item.unit ?? "").trim(),
       quantity,

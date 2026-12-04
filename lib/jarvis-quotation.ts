@@ -33,7 +33,7 @@ function normalizeName(value: string) {
 }
 
 const invoiceDocumentPattern = /\b(?:bill|invoice|inv|invioce|invoce|invocie|billing)\b|बिल|इनवॉइस|चालान/iu;
-const documentCreatePattern = /\b(?:create|add|new|make|prepare|generate|draft|issue|record|bana(?:o|iye|do)?|banaiye|banado)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|बनाओ|बनाइए|तैयार/iu;
+const documentCreatePattern = /\b(?:create|add|new|make|prepare|generate|draft|issue|record|bana(?:o|iye|do)?|banaiye|banado|kar\s+do|kar\s+dijiye)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|बनाओ|बनाइए|तैयार/iu;
 
 export function isInvoiceCreateRequest(message: string) {
   const normalized = normalizeJarvisIntent(message);
@@ -425,18 +425,19 @@ export type JarvisConversationTurn = {
 
 function assistantAskedFor(
   assistantMessage: string,
-  field: "mobile" | "product" | "client" | "branch" | "quantity" | "rate" | "size",
+  field: "mobile" | "product" | "client" | "branch" | "quantity" | "rate" | "size" | "gst",
 ) {
   const fieldPattern = {
     mobile: /mobile|phone|contact|मोबाइल|फोन|संपर्क/i,
-    product: /product|item|उत्पाद|वस्तु/i,
-    client: /(?:client|customer|ग्राहक|क्लाइंट)(?:'s)?\s+(?:name|नाम)|(?:name|नाम)\s+(?:of|for|का|की)?\s*(?:the\s+)?(?:client|customer|ग्राहक|क्लाइंट)/i,
-    branch: /branch|regional office|city|location|शाखा|क्षेत्रीय कार्यालय|शहर/i,
-    quantity: /quantity|qty|number of (?:pieces|items|units)|कितनी|मात्रा/i,
-    rate: /rate|price|per (?:piece|unit|sq\.?\s*ft)|दर|कीमत/i,
+    product: /product|item|which\s+(?:product|item)|kaunsa?\s+(?:product|item)|kaunsi\s+(?:product|item)|(?:product|item)\s+(?:kaunsa|kaunsi)|कौन(?:सा|सी)?\s*(?:product|item|उत्पाद|वस्तु)|उत्पाद|वस्तु/i,
+    client: /(?:client|customer|ग्राहक|क्लाइंट)(?:'s)?\s+(?:name|naam|नाम)|(?:client|customer|क्लाइंट)\s+(?:का|की)\s+(?:name|naam|नाम)|(?:name|naam|नाम)\s+(?:of|for|का|की)?\s*(?:the\s+)?(?:client|customer|ग्राहक|क्लाइंट)|which\s+(?:client|customer)|kaunsa?\s+(?:client|customer)|kaunsi\s+(?:client|customer)|(?:client|customer)\s+(?:kaunsa|kaunsi)|कौन(?:सा|सी)?\s*(?:client|customer|ग्राहक|क्लाइंट)/i,
+    branch: /branch|regional office|city|location|शाखा|क्षेत्रीय कार्यालय|शहर|कौन(?:सी|सा)?\s+शाखा/i,
+    quantity: /quantity|qty|number of (?:pieces|items|units)|कितनी|कितने|कितना|मात्रा/i,
+    rate: /rate|price|per (?:piece|unit|sq\.?\s*ft)|दर|दाम|कीमत|रेट/i,
     size: /size|dimension|width|height|आकार|लंबाई|चौड़ाई/i,
+    gst: /gst|tax|जीएसटी|टैक्स/i,
   }[field];
-  const requestPattern = /[?¿]|\b(?:please|provide|send|share|tell|enter|need|required|missing|kripya|bataye|bheje|dijiye|chahiye)\b|बताइए|दीजिए|चाहिए|भेजें/i;
+  const requestPattern = /[?¿]|\b(?:which|what|please|provide|send|share|tell|enter|need|required|missing|kripya|bataye|batao|bheje|dijiye|chahiye|kaunsa|kaunsi)\b|बताइए|बताओ|दीजिए|चाहिए|भेजें/i;
   return fieldPattern.test(assistantMessage) && requestPattern.test(assistantMessage);
 }
 
@@ -454,7 +455,7 @@ export function relevantDocumentConversation(
   }
   if (assistantIndex < 0) return [];
   const assistantMessage = turns[assistantIndex].content;
-  const asksForDocumentDetail = (["mobile", "product", "client", "branch", "quantity", "rate", "size"] as const)
+  const asksForDocumentDetail = (["mobile", "product", "client", "branch", "quantity", "rate", "size", "gst"] as const)
     .some((field) => assistantAskedFor(assistantMessage, field));
   if (!asksForDocumentDetail) return [];
 
@@ -496,6 +497,12 @@ export function calculatedQuotationProposal(
   const branchFollowUp = isShortReply && assistantAskedFor(latestAssistantMessage, "branch")
     ? replyValue
     : "";
+  const quantityFollowUp = isShortReply && assistantAskedFor(latestAssistantMessage, "quantity")
+    && /^\d+(?:\.\d+)?(?:\s*(?:pieces?|pcs?|pc|nos|units?))?$/iu.test(replyValue);
+  const rateFollowUp = isShortReply && assistantAskedFor(latestAssistantMessage, "rate")
+    && /^(?:₹|rs\.?\s*)?[\d,]+(?:\.\d+)?(?:\s*%?)$/iu.test(replyValue);
+  const gstFollowUp = isShortReply && assistantAskedFor(latestAssistantMessage, "gst")
+    && /^\d+(?:\.\d+)?\s*%?$/u.test(replyValue);
   const inferredDetails = [
     mobileFollowUp ? `mobile ${replyValue}` : "",
     productFollowUp ? `product ${productFollowUp}` : "",
@@ -505,13 +512,16 @@ export function calculatedQuotationProposal(
         ? branchFollowUp
         : `regional office ${branchFollowUp}`
       : "",
+    quantityFollowUp ? `quantity ${replyValue}` : "",
+    rateFollowUp ? `rate ${replyValue}` : "",
+    gstFollowUp ? `gst ${replyValue}` : "",
   ].filter(Boolean);
   const extractionText = normalizedDocumentText([...priorUserMessages, ...inferredDetails, message].join("\n"));
   const followUpIncludesQuoteDetails = parseAreaAndRate(message) !== null
     || /\d+(?:\.\d+)?\s*(?:ft|feet|foot|m|meters?|metres?|cm|in|inches?)?\s*(?:[x×*]|by)\s*\d+(?:\.\d+)?/i.test(message)
     || /(?:₹|rs\.?\s*)?[\d,]+(?:\.\d+)?\s*(?:\/|per)\s*(?:sq\.?\s*(?:ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\s*(?:feet|foot|ft|meters?|metres?))/i.test(message)
-    || /\b(?:product|item|branch|regional\s+office|mobile|phone|gst|tax)\b/i.test(message)
-    || (["quantity", "rate", "size"] as const).some((field) => assistantAskedFor(latestAssistantMessage, field))
+    || /\b(?:product|item|branch|regional\s+office|mobile|phone|gst|tax)\b|जीएसटी|कर/iu.test(message)
+    || (["quantity", "rate", "size", "gst"] as const).some((field) => assistantAskedFor(latestAssistantMessage, field))
     || inferredDetails.length > 0;
   if (!isQuotationCreateRequest(message)
     && !(priorUserMessages.some(isQuotationCreateRequest) && followUpIncludesQuoteDetails)) return null;
@@ -563,7 +573,7 @@ export function calculatedQuotationProposal(
   )) ?? companies.find((entry) => entry.active !== false);
   if (!company || !Number(company.id)) return null;
 
-  const explicitGst = extractionText.match(/\b(?:gst|tax)\s*(?:rate|at|of)?\s*(\d+(?:\.\d+)?)\s*%?/i);
+  const explicitGst = extractionText.match(/(?:\b(?:gst|tax)\s*(?:rate|at|of)?\s*|(?:जीएसटी|टैक्स|कर)\s*)(\d+(?:\.\d+)?)\s*%?/iu);
   const explicitGstRate = explicitGst ? Number(explicitGst[1]) : null;
   if (explicitGstRate !== null && (!Number.isFinite(explicitGstRate) || explicitGstRate < 0 || explicitGstRate > 100)) return null;
   const explicitDiscount = message.match(/\bdiscount\s*(?:of|at|:)?\s*(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%\s*discount\b/i);
@@ -768,7 +778,31 @@ export function calculatedInvoiceProposal(
   if (!isInvoiceCreateRequest(message)
     && !priorUserMessages.some(isInvoiceCreateRequest)) return null;
 
-  const extractionText = normalizedDocumentText([...priorUserMessages, message].join("\n"));
+  const latestAssistantMessage = [...activeTurns].reverse()
+    .find((turn) => turn.role === "assistant")?.content ?? "";
+  const replyValue = message.trim();
+  const isShortReply = replyValue.length > 0 && replyValue.length <= 120 && !/[\r\n]/.test(replyValue);
+  const inferredDetails = [
+    isShortReply && assistantAskedFor(latestAssistantMessage, "client")
+      ? `client ${replyValue}`
+      : "",
+    isShortReply && assistantAskedFor(latestAssistantMessage, "product")
+      ? `product ${replyValue}`
+      : "",
+    isShortReply && assistantAskedFor(latestAssistantMessage, "quantity")
+      && /^\d+(?:\.\d+)?(?:\s*(?:pieces?|pcs?|pc|nos|units?))?$/iu.test(replyValue)
+      ? `quantity ${replyValue}`
+      : "",
+    isShortReply && assistantAskedFor(latestAssistantMessage, "rate")
+      && /^(?:₹|rs\.?\s*)?[\d,]+(?:\.\d+)?(?:\s*%?)$/iu.test(replyValue)
+      ? `rate ${replyValue}`
+      : "",
+    isShortReply && assistantAskedFor(latestAssistantMessage, "gst")
+      && /^\d+(?:\.\d+)?\s*%?$/u.test(replyValue)
+      ? `gst ${replyValue}`
+      : "",
+  ].filter(Boolean);
+  const extractionText = normalizedDocumentText([...priorUserMessages, ...inferredDetails, message].join("\n"));
   const calculation = parseInvoiceQuantityAndRate(extractionText);
   if (!calculation) return null;
 
@@ -804,7 +838,7 @@ export function calculatedInvoiceProposal(
     },
   }];
   const isCountUnit = (unit: string) => /^(?:nos|pieces?|peace|pcs?|pc)$/i.test(unit.trim());
-  const explicitGst = extractionText.match(/\b(?:gst|tax)\s*(?:rate|at|of)?\s*(\d+(?:\.\d+)?)\s*%?/i);
+  const explicitGst = extractionText.match(/(?:\b(?:gst|tax)\s*(?:rate|at|of)?\s*|(?:जीएसटी|टैक्स|कर)\s*)(\d+(?:\.\d+)?)\s*%?/iu);
   const explicitGstRate = explicitGst ? Number(explicitGst[1]) : null;
   if (explicitGstRate !== null && (!Number.isFinite(explicitGstRate) || explicitGstRate < 0 || explicitGstRate > 100)) return null;
   const lineItems = itemInputs.map((item) => {

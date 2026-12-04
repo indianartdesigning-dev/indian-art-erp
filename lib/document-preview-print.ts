@@ -11,11 +11,11 @@ const printStyles = `
   html,
   body {
     width: 210mm !important;
-    height: 297mm !important;
-    max-height: 297mm !important;
+    height: auto !important;
+    max-height: none !important;
     margin: 0 !important;
     padding: 0 !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
 
   body {
@@ -32,15 +32,30 @@ const printStyles = `
   [data-document-print-root] {
     width: 210mm !important;
     max-width: 210mm !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    display: block !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  [data-document-print-root] .document-preview-page {
+    width: 210mm !important;
     height: 297mm !important;
     max-height: 297mm !important;
     margin: 0 !important;
     overflow: hidden !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    background-repeat: no-repeat !important;
-    break-after: avoid;
-    page-break-after: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  [data-document-print-root] .document-preview-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 
   [data-document-print-root] .overflow-x-auto,
@@ -73,18 +88,34 @@ const printStyles = `
     html,
     body {
       width: 210mm !important;
-      height: 297mm !important;
-      max-height: 297mm !important;
+      height: auto !important;
+      max-height: none !important;
       margin: 0 !important;
       padding: 0 !important;
-      overflow: hidden !important;
+      overflow: visible !important;
     }
 
     [data-document-print-root] {
       width: 210mm !important;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+    }
+
+    [data-document-print-root] .document-preview-page {
+      width: 210mm !important;
+      height: 296mm !important;
+      max-height: 296mm !important;
+      overflow: hidden !important;
+    }
+
+    [data-document-print-root] .document-preview-page--tally-gst {
       height: 297mm !important;
       max-height: 297mm !important;
-      overflow: hidden !important;
+    }
+
+    [data-document-print-root] [data-document-content-area] {
+      bottom: var(--document-content-area-bottom) !important;
     }
 
     [data-document-print-root] table {
@@ -98,7 +129,6 @@ const printStyles = `
 
     [data-document-print-root] tr {
       break-inside: avoid;
-      break-after: auto;
     }
   }
 `;

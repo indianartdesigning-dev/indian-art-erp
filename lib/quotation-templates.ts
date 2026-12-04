@@ -72,6 +72,14 @@ export const quotationTemplates = [
     layout: "tally-classic",
   },
   {
+    id: "tally-gst-standard",
+    name: "Tally GST Standard",
+    description: "A traditional GST document layout with party details, HSN tax summary, and bank information.",
+    accent: "#334155",
+    accentText: "#ffffff",
+    layout: "tally-gst-standard",
+  },
+  {
     id: "custom-letterhead",
     name: "Custom Letterhead Overlay",
     description: "Use your own full-page A4 letterhead image with calibrated content margins.",

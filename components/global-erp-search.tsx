@@ -186,9 +186,21 @@ export default function GlobalErpSearch() {
   };
 
   return (
-    <div ref={rootRef} className="relative min-w-0 flex-1">
+    <div ref={rootRef} className="relative z-20 min-w-0 flex-1">
       <label htmlFor="global-erp-search" className="sr-only">Find Anywhere</label>
-      <div className="flex items-center rounded-lg border border-slate-300 bg-white px-3 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100">
+      <button
+        type="button"
+        onClick={() => { setInlineOpen(false); setModalOpen(true); }}
+        aria-label="Find"
+        aria-haspopup="dialog"
+        className="relative z-20 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:hidden"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-4-4" />
+        </svg>
+      </button>
+      <div className="hidden items-center rounded-lg border border-slate-300 bg-white px-3 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 sm:flex">
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-4-4" />

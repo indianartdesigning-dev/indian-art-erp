@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { calibratedContentScale, type CompanyProfile } from "@/lib/company-types";
 
 type LetterheadSettings = Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
+  | "letterheadBottomMarginMm"
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
@@ -15,6 +16,7 @@ type LetterheadSettings = Pick<
 const defaultSettings: LetterheadSettings = {
   letterheadImage: "",
   letterheadTopMarginMm: 0,
+  letterheadBottomMarginMm: 0,
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
@@ -23,30 +25,64 @@ const defaultSettings: LetterheadSettings = {
 const controlClass = "w-full accent-amber-500";
 const numberClass = "w-20 rounded-md border border-slate-300 px-2 py-1.5 text-sm tabular-nums";
 
-function settingsForCompany(company: CompanyProfile | null): LetterheadSettings {
-  return company ? {
-    letterheadImage: company.letterheadImage ?? "",
+function settingsForCompany(company: CompanyProfile | null, customLetterheadActive: boolean): LetterheadSettings {
+  if (!company) {
+    return customLetterheadActive
+      ? { ...defaultSettings, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
+      : defaultSettings;
+  }
+  const letterheadImage = company.letterheadImage ?? "";
+  const settings = {
+    letterheadImage,
     letterheadTopMarginMm: company.letterheadTopMarginMm ?? 0,
+    letterheadBottomMarginMm: customLetterheadActive
+      ? company.letterheadBottomMarginMm ?? 0
+      : company.letterheadBottomMarginMm ?? (letterheadImage ? 45 : 0),
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm ?? 15,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm ?? 15,
     letterheadContentScalePercent: company.letterheadContentScalePercent ?? 100,
-  } : defaultSettings;
+  };
+  return customLetterheadActive
+    ? {
+      ...settings,
+      letterheadTopMarginMm: settings.letterheadTopMarginMm || 38,
+      letterheadBottomMarginMm: settings.letterheadBottomMarginMm || 15,
+    }
+    : settings;
 }
 
 export default function LetterheadCalibrationPanel({
   company,
   onSaved,
+  onChange,
+  customLetterheadActive,
 }: {
   company: CompanyProfile | null;
   onSaved: (company: CompanyProfile) => void;
+  onChange: (settings: LetterheadSettings) => void;
+  customLetterheadActive: boolean;
 }) {
-  const [settings, setSettings] = useState<LetterheadSettings>(() => settingsForCompany(company));
+  const [settings, setSettings] = useState<LetterheadSettings>(() => settingsForCompany(company, customLetterheadActive));
+  const changeTimer = useRef<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  useEffect(() => () => {
+    if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
+  }, []);
+
+  const applySettings = (nextSettings: LetterheadSettings) => {
+    setSettings(nextSettings);
+    if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
+    changeTimer.current = window.setTimeout(() => {
+      changeTimer.current = null;
+      onChange(nextSettings);
+    }, 180);
+  };
+
   const update = <K extends keyof LetterheadSettings>(key: K, value: LetterheadSettings[K]) => {
-    setSettings((current) => ({ ...current, [key]: value }));
+    applySettings({ ...settings, [key]: value });
     setNotice("");
   };
 
@@ -70,11 +106,12 @@ export default function LetterheadCalibrationPanel({
         return;
       }
       const image = reader.result;
-      setSettings((current) => ({
-        ...current,
+      applySettings({
+        ...settings,
         letterheadImage: image,
-        letterheadTopMarginMm: current.letterheadTopMarginMm || 45,
-      }));
+        letterheadTopMarginMm: settings.letterheadTopMarginMm || (customLetterheadActive ? 38 : 45),
+        letterheadBottomMarginMm: settings.letterheadBottomMarginMm || (customLetterheadActive ? 15 : 45),
+      });
       setError("");
     };
     reader.onerror = () => setError("Letterhead image could not be read.");
@@ -86,6 +123,11 @@ export default function LetterheadCalibrationPanel({
     if (!company) {
       setError("Select a company before configuring its letterhead.");
       return;
+    }
+    if (changeTimer.current !== null) {
+      window.clearTimeout(changeTimer.current);
+      changeTimer.current = null;
+      onChange(settings);
     }
     try {
       setSaving(true);
@@ -116,7 +158,8 @@ export default function LetterheadCalibrationPanel({
     left: `${(settings.letterheadLeftPaddingMm / 210) * 100}%`,
     right: `${(settings.letterheadRightPaddingMm / 210) * 100}%`,
     top: `${(settings.letterheadTopMarginMm / 297) * 100}%`,
-    transform: `scaleY(${calibratedContentScale(settings.letterheadTopMarginMm, settings.letterheadContentScalePercent)})`,
+    bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%`,
+    transform: `scaleY(${calibratedContentScale(settings.letterheadContentScalePercent)})`,
   };
 
   return (
@@ -140,9 +183,10 @@ export default function LetterheadCalibrationPanel({
             <span className="mb-1.5 block text-xs font-semibold text-slate-700">Full-page A4 letterhead background (PNG or JPEG, up to 2.8 MB)</span>
             <input type="file" accept="image/png,image/jpeg" onChange={uploadLetterhead} className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />
           </label>
-          {settings.letterheadImage && <button type="button" onClick={() => setSettings((current) => ({ ...current, letterheadImage: "", letterheadTopMarginMm: 0 }))} className="text-xs font-semibold text-red-700 hover:underline">Remove letterhead image</button>}
+          {settings.letterheadImage && <button type="button" onClick={() => applySettings({ ...settings, letterheadImage: "", letterheadTopMarginMm: 0, letterheadBottomMarginMm: 0 })} className="text-xs font-semibold text-red-700 hover:underline">Remove letterhead image</button>}
 
           <Control label="Top margin" value={settings.letterheadTopMarginMm} min={0} max={90} suffix="mm" onChange={(value) => update("letterheadTopMarginMm", value)} />
+          <Control label="Bottom margin" value={settings.letterheadBottomMarginMm} min={0} max={90} suffix="mm" onChange={(value) => update("letterheadBottomMarginMm", value)} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Control label="Left padding" value={settings.letterheadLeftPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadLeftPaddingMm", value)} />
             <Control label="Right padding" value={settings.letterheadRightPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadRightPaddingMm", value)} />
@@ -155,6 +199,7 @@ export default function LetterheadCalibrationPanel({
           <div className="relative aspect-[210/297] overflow-hidden border border-slate-300 bg-slate-50 shadow-sm" style={previewStyle}>
             <div className="absolute inset-0 bg-white/10" />
             <div className="absolute left-0 right-0 border-t border-dashed border-amber-600" style={{ top: `${(settings.letterheadTopMarginMm / 297) * 100}%` }} />
+            <div className="absolute bottom-0 left-0 right-0 border-t border-dashed border-red-500" style={{ bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%` }} />
             <div className="absolute origin-top text-[6px]" style={calibratedContentStyle}>
               <p className="border-b border-slate-300 pb-1 text-right font-bold text-slate-800">INVOICE / QUOTATION</p>
               <div className="mt-2 grid grid-cols-2 gap-1">
@@ -166,7 +211,7 @@ export default function LetterheadCalibrationPanel({
               <div className="ml-auto mt-2 h-6 w-2/5 border-t border-slate-400 bg-white/80" />
             </div>
           </div>
-          <p className="mt-1 text-center text-[10px] text-slate-500">Dashed line marks the content start.</p>
+          <p className="mt-1 text-center text-[10px] text-slate-500">Dashed lines mark the safe content area.</p>
         </div>
       </div>
     </section>

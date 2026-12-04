@@ -5,8 +5,15 @@ import DocumentTemplateThumbnail from "@/components/document-template-thumbnail"
 import DocumentLetterheadTemplateControls from "@/components/document-letterhead-template-controls";
 import LetterheadCalibrationPanel from "@/components/letterhead-calibration-panel";
 import DocumentPreviewPaper from "@/components/document-preview-paper";
+import {
+  TallyGSTStandardFooter,
+  TallyGSTStandardHeader,
+  TallyGSTStandardPartyBlock,
+  TallyGSTStandardSummary,
+  TallyGSTStandardTaxSummary,
+} from "@/components/tally-gst-standard-document";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
@@ -37,6 +44,7 @@ type Product = {
   id: number;
   name: string;
   category: string;
+  hsn?: string;
   unit: string;
   salesRate: number;
   gst: number;
@@ -65,7 +73,7 @@ type QuotationForConversion = {
   gstin: string;
   shipToSameAsBillTo: boolean;
   shipTo: ShipToDetails;
-  items: Array<{ id: number; productId: number | null; productName: string; productDescription?: string; unit: string; quantity: number; rate: number; gstRate: number; customValues?: Record<string, string> }>;
+  items: Array<{ id: number; productId: number | null; productName: string; productDescription?: string; hsn?: string; unit: string; quantity: number; rate: number; gstRate: number; customValues?: Record<string, string> }>;
   discountPercent: number;
   taxMode: TaxMode;
   description?: string;
@@ -95,6 +103,7 @@ type InvoiceItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  hsn?: string;
   category: string;
   unit: string;
   quantity: number;
@@ -235,7 +244,7 @@ function dateLabel(value: string) {
 }
 
 function blankItem(id = 1): InvoiceItem {
-  return { id, productId: null, productName: "", category: "", unit: "", quantity: 1, rate: 0, discountPercent: 0, discountAmount: 0, gstRate: 0, grossAmount: 0, taxableAmount: 0, taxAmount: 0, amount: 0 };
+  return { id, productId: null, productName: "", hsn: "", category: "", unit: "", quantity: 1, rate: 0, discountPercent: 0, discountAmount: 0, gstRate: 0, grossAmount: 0, taxableAmount: 0, taxAmount: 0, amount: 0 };
 }
 
 function blankForm(): InvoiceForm {
@@ -264,14 +273,21 @@ function blankForm(): InvoiceForm {
   };
 }
 
-function letterheadSettingsForCompany(company: CompanyProfile | null) {
-  return defaultDocumentLetterheadSettings(company ? {
+function letterheadSettingsForCompany(company: CompanyProfile | null | undefined, customLetterheadActive = false) {
+  const settings = company ? {
     letterheadImage: company.letterheadImage,
-    letterheadTopMarginMm: Math.max(50, company.letterheadTopMarginMm),
+    letterheadTopMarginMm: company.letterheadTopMarginMm,
+    letterheadBottomMarginMm: company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0),
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm,
     letterheadContentScalePercent: company.letterheadContentScalePercent,
-  } : {});
+  } : {};
+  return customLetterheadActive
+    ? customLetterheadDocumentSettings({
+      ...settings,
+      letterheadBottomMarginMm: company?.letterheadBottomMarginMm,
+    })
+    : defaultDocumentLetterheadSettings(settings);
 }
 
 function calculateTotals(items: InvoiceItem[], taxMode: TaxMode, received: string, preserveItemAmounts = false): Totals {
@@ -337,6 +353,7 @@ export default function InvoicesPage() {
   const [settings, setSettings] = useState<QuotationSettings>({ defaultCompanyId: 0, defaultTemplateId: "classic" });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [duplicatingInvoiceId, setDuplicatingInvoiceId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
@@ -346,6 +363,16 @@ export default function InvoicesPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [liveInvoiceCalibration, setLiveInvoiceCalibration] = useState<{
+    documentNumber: string;
+    settings: Pick<DocumentLetterheadSettings,
+      | "letterheadTopMarginMm"
+      | "letterheadBottomMarginMm"
+      | "letterheadLeftPaddingMm"
+      | "letterheadRightPaddingMm"
+      | "letterheadContentScalePercent"
+    >;
+  } | null>(null);
   const [previewingDraft, setPreviewingDraft] = useState(false);
   const [form, setForm] = useState<InvoiceForm>(blankForm);
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "invoice");
@@ -369,6 +396,7 @@ export default function InvoicesPage() {
         if (typeof data !== "object" || data === null || !("id" in data) || data.id !== companyId
           || !("companyName" in data) || typeof data.companyName !== "string"
           || !("logo" in data) || typeof data.logo !== "string"
+          || !("companySealSignature" in data) || typeof data.companySealSignature !== "string"
           || !("letterheadImage" in data) || typeof data.letterheadImage !== "string") {
           throw new Error("Company branding returned an invalid response.");
         }
@@ -427,6 +455,7 @@ export default function InvoicesPage() {
           const linkedInvoice = await loadInvoiceDetails(linkedInvoiceSummary.id);
           await loadCompanyAssets(linkedInvoice.companyId);
           if (active) {
+            setLiveInvoiceCalibration(null);
             setSelectedInvoice(linkedInvoice);
             setPreviewingDraft(false);
           }
@@ -473,14 +502,7 @@ export default function InvoicesPage() {
             terms: quotation.terms,
             status: "Draft",
             templateId: quotation.templateId,
-            letterheadSettings: (() => {
-              const settings = quotation.letterheadSettings ?? letterheadSettingsForCompany(
-                company
-              );
-              return quotation.templateId === "custom-letterhead"
-                ? { ...settings, letterheadTopMarginMm: Math.max(50, settings.letterheadTopMarginMm) }
-                : settings;
-            })(),
+            letterheadSettings: quotation.letterheadSettings ?? letterheadSettingsForCompany(company),
             quotationId: quotation.id,
             quotationNumber: quotation.quotationNumber,
           });
@@ -585,6 +607,8 @@ export default function InvoicesPage() {
     }
     try {
       const company = await loadCompanyAssets(companySummary.id);
+      const templateId = settings.defaultTemplateId;
+      const companyLetterheadSettings = letterheadSettingsForCompany(company, templateId === "custom-letterhead");
       setEditingId(null);
       setForm({
         ...blankForm(),
@@ -593,8 +617,10 @@ export default function InvoicesPage() {
         companyId: String(company.id),
         companySnapshot: snapshotCompany(company),
         paymentTerms: "Immediate",
-        templateId: settings.defaultTemplateId,
-        letterheadSettings: letterheadSettingsForCompany(company),
+        templateId,
+        letterheadSettings: templateId === "custom-letterhead"
+          ? customLetterheadDocumentSettings(companyLetterheadSettings)
+          : companyLetterheadSettings,
       });
       setError("");
       setShowForm(true);
@@ -633,13 +659,14 @@ export default function InvoicesPage() {
       status: duplicate ? "Draft" : invoice.status,
       templateId: invoice.templateId,
       letterheadSettings: invoice.templateId === "custom-letterhead"
-        ? {
-          ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company)),
-          letterheadTopMarginMm: Math.max(50, invoice.letterheadSettings?.letterheadTopMarginMm ?? company.letterheadTopMarginMm ?? 50),
-        }
+        ? customLetterheadDocumentSettings({
+          ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company, true)),
+          letterheadTopMarginMm: invoice.letterheadSettings?.letterheadTopMarginMm ?? company.letterheadTopMarginMm ?? 38,
+        })
         : invoice.letterheadSettings ?? letterheadSettingsForCompany(company),
     });
     setSelectedInvoice(null);
+    setLiveInvoiceCalibration(null);
     setError("");
     setShowForm(true);
   };
@@ -666,10 +693,47 @@ export default function InvoicesPage() {
     }
   };
 
+  const createInvoiceDuplicate = async (invoice: Invoice) => {
+    try {
+      setDuplicatingInvoiceId(invoice.id);
+      setError("");
+      const fullInvoice = await loadInvoiceDetails(invoice.id);
+      const company = await loadCompanyAssets(fullInvoice.companyId);
+      const invoiceDate = today();
+      const response = await fetch("/api/invoices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...fullInvoice,
+          id: undefined,
+          invoiceNumber: nextInvoiceNumber(invoices, company, invoiceDate),
+          quotationId: null,
+          quotationNumber: "",
+          invoiceDate,
+          paymentReceived: 0,
+          status: "Draft",
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Invoice could not be duplicated.");
+      if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "number") {
+        throw new Error("The duplicated invoice could not be loaded.");
+      }
+      await refreshInvoices();
+      await openEditInvoice(data as Invoice);
+    } catch (duplicateError) {
+      console.error(duplicateError);
+      setError(duplicateError instanceof Error ? duplicateError.message : "Invoice could not be duplicated.");
+    } finally {
+      setDuplicatingInvoiceId(null);
+    }
+  };
+
   const openInvoiceDetails = async (invoice: Invoice) => {
     try {
       const fullInvoice = await loadInvoiceDetails(invoice.id);
       await loadCompanyAssets(fullInvoice.companyId);
+      setLiveInvoiceCalibration(null);
       setSelectedInvoice(fullInvoice);
       setPreviewingDraft(false);
       setError("");
@@ -678,9 +742,15 @@ export default function InvoicesPage() {
     }
   };
 
-  const openDraftPreview = () => {
+  const openDraftPreview = async () => {
     if (!form.companySnapshot) {
       setError("Select a company before previewing this invoice.");
+      return;
+    }
+    try {
+      await loadCompanyAssets(Number(form.companyId));
+    } catch (companyError) {
+      setError(companyError instanceof Error ? companyError.message : "Company branding could not be loaded.");
       return;
     }
     const previewItems = form.items.map((item) => {
@@ -726,6 +796,7 @@ export default function InvoicesPage() {
       templateId: form.templateId,
       letterheadSettings: form.letterheadSettings,
     };
+    setLiveInvoiceCalibration(null);
     setPreviewingDraft(true);
     setSelectedInvoice(draft);
   };
@@ -796,6 +867,7 @@ export default function InvoicesPage() {
       ...item,
       productId: product?.id ?? null,
       productName: product?.name ?? "",
+      hsn: product?.hsn ?? "",
       productDescription: product?.description ?? "",
       category: product?.category ?? "",
       unit: product?.unit ?? "",
@@ -870,7 +942,10 @@ export default function InvoicesPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Invoice could not be deleted.");
       setInvoices((current) => current.filter((entry) => entry.id !== invoice.id));
-      if (selectedInvoice?.id === invoice.id) setSelectedInvoice(null);
+      if (selectedInvoice?.id === invoice.id) {
+        setSelectedInvoice(null);
+        setLiveInvoiceCalibration(null);
+      }
     } catch (deleteError) {
       console.error(deleteError);
       setError(deleteError instanceof Error ? deleteError.message : "Invoice could not be deleted.");
@@ -883,35 +958,53 @@ export default function InvoicesPage() {
     "invoice"
   );
   const selectedInvoiceTemplate = getQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
+  const isSelectedInvoiceTallyGST = selectedInvoiceTemplate.layout === "tally-gst-standard";
   const selectedInvoiceCompany = selectedInvoice
     ? companies.find((company) => company.id === selectedInvoice.companyId) ?? null
     : null;
-  const selectedInvoiceSavedLetterheadSettings = selectedInvoice?.templateId === "custom-letterhead" && selectedInvoice.letterheadSettings
-    ? selectedInvoice.letterheadSettings
+  const selectedInvoiceCompanyDetails = selectedInvoiceCompany
+    ?? selectedInvoice?.companySnapshot
+    ?? null;
+  const selectedInvoiceBankDetails = selectedInvoiceCompanyDetails
+    ? [
+      selectedInvoiceCompanyDetails.bankName,
+      selectedInvoiceCompanyDetails.accountNumber,
+      selectedInvoiceCompanyDetails.ifsc,
+      selectedInvoiceCompanyDetails.branch,
+      selectedInvoiceCompanyDetails.upi,
+    ].filter(Boolean).join(" · ")
+    : "";
+  const selectedInvoiceSavedLetterheadSettings = selectedInvoice?.templateId === "custom-letterhead"
+    ? customLetterheadDocumentSettings({
+      ...(selectedInvoice.letterheadSettings ?? letterheadSettingsForCompany(selectedInvoiceCompany, true)),
+      ...(selectedInvoiceCompany ? {
+        letterheadTopMarginMm: selectedInvoiceCompany.letterheadTopMarginMm,
+        letterheadBottomMarginMm: selectedInvoiceCompany.letterheadBottomMarginMm,
+        letterheadLeftPaddingMm: selectedInvoiceCompany.letterheadLeftPaddingMm,
+        letterheadRightPaddingMm: selectedInvoiceCompany.letterheadRightPaddingMm,
+        letterheadContentScalePercent: selectedInvoiceCompany.letterheadContentScalePercent,
+      } : {}),
+    })
     : selectedInvoiceCompany
       ? defaultDocumentLetterheadSettings({
         letterheadImage: selectedInvoiceCompany.letterheadImage,
         letterheadTopMarginMm: selectedInvoiceCompany.letterheadTopMarginMm,
+        letterheadBottomMarginMm: selectedInvoiceCompany.letterheadBottomMarginMm ?? (selectedInvoiceCompany.letterheadImage ? 45 : 0),
         letterheadLeftPaddingMm: selectedInvoiceCompany.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: selectedInvoiceCompany.letterheadRightPaddingMm,
         letterheadContentScalePercent: selectedInvoiceCompany.letterheadContentScalePercent,
-        letterheadBottomMarginMm: 0,
       })
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
-  const selectedInvoiceLetterheadSettings = selectedInvoice?.templateId === "custom-letterhead"
-    ? {
-      ...selectedInvoiceSavedLetterheadSettings,
-      letterheadTopMarginMm: Math.max(50, selectedInvoiceSavedLetterheadSettings.letterheadTopMarginMm),
-    }
-    : selectedInvoiceSavedLetterheadSettings;
-  const selectedInvoiceLetterheadMode = selectedInvoice?.templateId === "custom-letterhead"
-    || Boolean(selectedInvoiceLetterheadSettings.letterheadImage);
-  const selectedInvoiceHorizontalMarginMm = selectedInvoice?.templateId === "custom-letterhead"
-    ? Math.max(5, Math.min(35, (selectedInvoiceLetterheadSettings.letterheadLeftPaddingMm + selectedInvoiceLetterheadSettings.letterheadRightPaddingMm) / 2))
-    : selectedInvoiceLetterheadSettings.letterheadLeftPaddingMm;
-  const selectedInvoiceRightMarginMm = selectedInvoice?.templateId === "custom-letterhead"
-    ? selectedInvoiceHorizontalMarginMm
-    : selectedInvoiceLetterheadSettings.letterheadRightPaddingMm;
+  const selectedInvoiceLiveCalibration = liveInvoiceCalibration?.documentNumber === selectedInvoice?.invoiceNumber
+    ? liveInvoiceCalibration?.settings ?? {}
+    : {};
+  const selectedInvoiceLetterheadSettings = {
+    ...selectedInvoiceSavedLetterheadSettings,
+    ...selectedInvoiceLiveCalibration,
+  };
+  const selectedInvoiceLetterheadMode = selectedInvoice?.templateId === "custom-letterhead";
+  const selectedInvoiceHorizontalMarginMm = selectedInvoiceLetterheadSettings.letterheadLeftPaddingMm;
+  const selectedInvoiceRightMarginMm = selectedInvoiceLetterheadSettings.letterheadRightPaddingMm;
   const invoiceForPdf = (invoice: Invoice): InvoicePdfData => {
     const company = companies.find((entry) => entry.id === invoice.companyId);
     return {
@@ -923,15 +1016,24 @@ export default function InvoicesPage() {
           || ""),
       })),
       description: invoice.description ?? "",
-      letterheadSettings: invoice.templateId === "custom-letterhead" && invoice.letterheadSettings
-        ? invoice.letterheadSettings
+      letterheadSettings: invoice.templateId === "custom-letterhead"
+        ? customLetterheadDocumentSettings({
+          ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company, true)),
+          ...(company ? {
+            letterheadTopMarginMm: company.letterheadTopMarginMm,
+            letterheadBottomMarginMm: company.letterheadBottomMarginMm,
+            letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
+            letterheadRightPaddingMm: company.letterheadRightPaddingMm,
+            letterheadContentScalePercent: company.letterheadContentScalePercent,
+          } : {}),
+        })
         : company ? {
         letterheadImage: company.letterheadImage,
         letterheadTopMarginMm: company.letterheadTopMarginMm,
+        letterheadBottomMarginMm: company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0),
         letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: company.letterheadRightPaddingMm,
         letterheadContentScalePercent: company.letterheadContentScalePercent,
-        letterheadBottomMarginMm: 0,
       } : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 }),
     };
   };
@@ -956,7 +1058,21 @@ export default function InvoicesPage() {
   );
 
   const templateCards = () => quotationTemplates.map((template) => (
-    <button key={template.id} type="button" aria-pressed={form.templateId === template.id} onClick={() => setForm((current) => ({ ...current, templateId: template.id }))} className={`rounded-lg border p-2.5 text-left ${form.templateId === template.id ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200" : "border-slate-200 hover:border-slate-400"}`}>
+    <button key={template.id} type="button" aria-pressed={form.templateId === template.id} onClick={() => setForm((current) => {
+      const company = companies.find((entry) => entry.id === Number(current.companyId));
+      return {
+        ...current,
+        templateId: template.id,
+        letterheadSettings: template.id === "custom-letterhead"
+          ? customLetterheadDocumentSettings({
+            ...current.letterheadSettings,
+            letterheadImage: current.letterheadSettings.letterheadImage || company?.letterheadImage || "",
+            letterheadTopMarginMm: company?.letterheadTopMarginMm,
+            letterheadBottomMarginMm: company?.letterheadBottomMarginMm,
+          })
+          : current.letterheadSettings,
+      };
+    })} className={`rounded-lg border p-2.5 text-left ${form.templateId === template.id ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200" : "border-slate-200 hover:border-slate-400"}`}>
       <div className="mb-2"><DocumentTemplateThumbnail template={template} title="Invoice" /></div>
       <span className="block truncate text-xs font-bold">{template.name}</span>
     </button>
@@ -1003,7 +1119,7 @@ export default function InvoicesPage() {
               {loading ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => (
                 <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                   <td className="px-4 py-4 font-semibold">{invoice.invoiceNumber}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.invoiceDate)}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.dueDate)}</td><td className="px-4 py-4 text-sm font-medium">{invoice.companySnapshot.companyName}</td><td className="px-4 py-4 text-sm">{invoice.billTo.name}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span></td>
-                  <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void duplicateInvoice(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">Duplicate</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
+                  <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -1096,7 +1212,7 @@ export default function InvoicesPage() {
         </form>
       </div>}
 
-      {selectedInvoice && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedInvoice(null); setPreviewingDraft(false); } }}>
+      {selectedInvoice && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); } }}>
         <article
           className="max-h-[94vh] w-full overflow-auto rounded-xl bg-white shadow-2xl"
           style={{ maxWidth: "210mm" }}
@@ -1104,13 +1220,30 @@ export default function InvoicesPage() {
           <DocumentPreviewPaper
             kind="invoice"
             documentNumber={selectedInvoice.invoiceNumber}
-            letterheadImage={selectedInvoiceLetterheadSettings.letterheadImage}
-            topMarginMm={selectedInvoiceLetterheadMode ? selectedInvoiceLetterheadSettings.letterheadTopMarginMm : 0}
-            bottomMarginMm={selectedInvoiceLetterheadMode ? selectedInvoiceLetterheadSettings.letterheadBottomMarginMm : 0}
+            tallyGSTStandard={isSelectedInvoiceTallyGST}
+            letterheadSettings={selectedInvoiceLetterheadMode ? selectedInvoiceLetterheadSettings : {
+              ...selectedInvoiceLetterheadSettings,
+              letterheadImage: "",
+              letterheadTopMarginMm: 0,
+              letterheadBottomMarginMm: 0,
+              letterheadContentScalePercent: 100,
+            }}
             className={selectedInvoiceTemplate.layout === "tally-classic" ? "border border-slate-200" : selectedInvoiceTemplate.layout === "elegant-gold" ? "border border-amber-700 font-serif" : ""}
             style={{ fontFamily: selectedInvoiceTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}
           >
-          <header
+          {isSelectedInvoiceTallyGST ? (
+            <header data-document-page-header className="relative border-b border-slate-500">
+              <TallyGSTStandardHeader
+                title="TAX INVOICE"
+                isInvoice
+              />
+              <div data-document-page-one-only data-print-exclude className="flex justify-end gap-2 px-2 py-1">
+                <span data-print-exclude className={`rounded-full px-2 py-1 text-[10px] font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span>
+                <button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-xl leading-none text-slate-400 hover:bg-slate-100">×</button>
+              </div>
+            </header>
+          ) : <header
+            data-document-page-header
             className={`flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
             style={{
               paddingLeft: `${selectedInvoiceHorizontalMarginMm}mm`,
@@ -1121,10 +1254,39 @@ export default function InvoicesPage() {
               borderLeft: selectedInvoiceTemplate.layout === "modern" ? `5px solid ${selectedInvoiceTemplate.accent}` : undefined,
             }}
           >
-            <div><p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{selectedInvoiceLetterheadMode ? "Tax Invoice" : `${selectedInvoice.companySnapshot.companyName} · ${selectedInvoiceTemplate.name}`}</p><h2 className={`mt-1 text-xl font-bold ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2><p className={`mt-1 text-sm ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>Invoice {dateLabel(selectedInvoice.invoiceDate)}{selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}</p></div>
-            <div className="flex items-center gap-3"><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
-          </header>
-          <div className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedInvoiceLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+            <div><p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{selectedInvoiceLetterheadMode ? `${selectedInvoiceCompanyDetails?.companyName || "Company"} · Tax Invoice` : `${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p><h2 className={`mt-1 text-xl font-bold ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2><p className={`mt-1 text-sm ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>Invoice {dateLabel(selectedInvoice.invoiceDate)}{selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}</p></div>
+            <div data-document-page-one-only className="flex items-center gap-3"><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
+          </header>}
+          {isSelectedInvoiceTallyGST ? (
+            <TallyGSTStandardPartyBlock
+              company={selectedInvoiceCompanyDetails}
+              billTo={{
+                name: selectedInvoice.billTo.name,
+                companyName: selectedInvoice.billTo.companyName,
+                address: selectedInvoice.billTo.address,
+                city: selectedInvoice.billTo.city,
+                state: selectedInvoice.billTo.state,
+                pincode: selectedInvoice.billTo.pincode,
+                gstin: selectedInvoice.billTo.gstin,
+              }}
+              shipTo={{
+                name: selectedInvoice.shipTo.name,
+                companyName: selectedInvoice.shipTo.companyName,
+                address: selectedInvoice.shipTo.address,
+                city: selectedInvoice.shipTo.city,
+                state: selectedInvoice.shipTo.state,
+                pincode: selectedInvoice.shipTo.pincode,
+                gstin: selectedInvoice.shipTo.gstin,
+              }}
+              placeOfSupply={selectedInvoice.billTo.state || selectedInvoice.shipTo.state}
+              documentNumberLabel="Invoice No."
+              documentNumber={selectedInvoice.invoiceNumber}
+              documentDateLabel="Dated"
+              documentDate={dateLabel(selectedInvoice.invoiceDate)}
+              paymentTerms={selectedInvoice.paymentTerms}
+              reference={selectedInvoice.quotationNumber}
+            />
+          ) : <div className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedInvoiceLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
             selectedInvoiceTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             selectedInvoiceTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
             selectedInvoiceTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
@@ -1133,46 +1295,107 @@ export default function InvoicesPage() {
             selectedInvoiceTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             ""
           }`} style={{ paddingLeft: `${selectedInvoiceHorizontalMarginMm}mm`, paddingRight: `${selectedInvoiceRightMarginMm}mm` }}>
-            {!selectedInvoiceLetterheadMode && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-center gap-3">{selectedInvoice.companySnapshot.logo && <Image src={selectedInvoice.companySnapshot.logo} alt="" width={56} height={40} unoptimized className="h-10 w-14 object-contain" />}<strong>{selectedInvoice.companySnapshot.companyName}</strong></div>{selectedInvoice.companySnapshot.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoice.companySnapshot.legalName}</p>}{selectedInvoice.companySnapshot.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoice.companySnapshot.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoice.companySnapshot.officeAddress, selectedInvoice.companySnapshot.city, selectedInvoice.companySnapshot.state, selectedInvoice.companySnapshot.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoice.companySnapshot.mobile, selectedInvoice.companySnapshot.alternateMobile, selectedInvoice.companySnapshot.email, selectedInvoice.companySnapshot.website, selectedInvoice.companySnapshot.gstin ? `GSTIN ${selectedInvoice.companySnapshot.gstin}` : "", selectedInvoice.companySnapshot.pan ? `PAN ${selectedInvoice.companySnapshot.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
+            {!selectedInvoiceLetterheadMode && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-center gap-3">{selectedInvoiceCompanyDetails?.logo && <Image src={selectedInvoiceCompanyDetails.logo} alt="" width={56} height={40} unoptimized className="h-10 w-14 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
             <PartyPreview title="Bill To" party={selectedInvoice.billTo} />
             <PartyPreview title="Ship To" party={selectedInvoice.shipTo} />
             <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms} · {selectedInvoice.taxMode === "without-gst" ? "Without GST" : selectedInvoice.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</div>
-          </div>
+          </div>}
           <DocumentItemPreviewTable columns={selectedInvoiceLayout.columns} items={selectedInvoice.items.map((item) => ({
             ...item,
+            hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
             productDescription: sanitizeProductDescriptionHtml(item.productDescription?.trim()
               || products.find((product) => product.id === item.productId)?.description
               || ""),
-          }))} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} leftPaddingMm={selectedInvoiceHorizontalMarginMm} rightPaddingMm={selectedInvoiceRightMarginMm} />
-          <div className="grid grid-cols-1 gap-5 pb-5 sm:grid-cols-[1fr_320px]" style={{ paddingLeft: `${selectedInvoiceHorizontalMarginMm}mm`, paddingRight: `${selectedInvoiceRightMarginMm}mm` }}>
-            <div className="space-y-3 text-sm">{selectedInvoice.notes && <p><strong>Notes:</strong> {selectedInvoice.notes}</p>}{selectedInvoice.terms && <p className="whitespace-pre-wrap"><strong>Terms &amp; Conditions:</strong> {selectedInvoice.terms}</p>}{selectedInvoice.companySnapshot.bankName && <div><p className="font-semibold">Bank Details</p><p>{[selectedInvoice.companySnapshot.bankName, selectedInvoice.companySnapshot.accountNumber, selectedInvoice.companySnapshot.ifsc, selectedInvoice.companySnapshot.branch, selectedInvoice.companySnapshot.upi].filter(Boolean).join(" · ")}</p></div>}{selectedInvoice.companySnapshot.termsAndConditions && <p className="whitespace-pre-wrap"><strong>Company Terms &amp; Conditions:</strong> {selectedInvoice.companySnapshot.termsAndConditions}</p>}{(selectedInvoice.companySnapshot.authorisedSignatoryName || selectedInvoice.companySnapshot.authorisedSignatoryDesignation) && <p className="pt-4 font-semibold">{selectedInvoice.companySnapshot.authorisedSignatoryName}{selectedInvoice.companySnapshot.authorisedSignatoryDesignation ? ` · ${selectedInvoice.companySnapshot.authorisedSignatoryDesignation}` : ""}</p>}</div>
-            <div className={`space-y-2 p-4 ${
-              selectedInvoiceTemplate.layout === "tally-classic" ? "rounded-none border-t border-slate-200 bg-white text-xs" :
-              selectedInvoiceTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
-              selectedInvoiceTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
-              selectedInvoiceTemplate.layout === "simple-gst" ? "rounded-none border-2 border-slate-300 bg-white" :
-              selectedInvoiceTemplate.layout === "modern" ? "rounded-none border-l-4 bg-white" :
-              selectedInvoiceTemplate.layout === "bold-header" ? "rounded-none border-2 bg-slate-50" :
-              selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
-              "rounded-lg bg-slate-50"
-            }`} style={{ borderColor: selectedInvoiceTemplate.accent }}>
-              {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout)}
-              {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout)}
-              {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout))}
-              {renderSummary("Grand Total", selectedInvoice.grandTotal, true, selectedInvoiceTemplate.layout)}
-              {renderSummary("Payment Received", selectedInvoice.paymentReceived, false, selectedInvoiceTemplate.layout)}
-              {renderSummary("Balance Due", selectedInvoice.balanceDue, true, selectedInvoiceTemplate.layout)}
+          }))} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} layoutVariant={isSelectedInvoiceTallyGST ? "tally-gst-standard" : "standard"} leftPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceHorizontalMarginMm} rightPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceRightMarginMm} />
+          {isSelectedInvoiceTallyGST && (
+            <TallyGSTStandardSummary
+              items={selectedInvoice.items.map((item) => ({
+                ...item,
+                hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
+                productDescription: item.productDescription
+                  || products.find((product) => product.id === item.productId)?.description
+                  || "",
+              }))}
+              currency={currency}
+              taxMode={selectedInvoice.taxMode}
+              subtotal={selectedInvoice.subtotal}
+              discountAmount={selectedInvoice.discountAmount}
+              cgst={selectedInvoice.cgst}
+              sgst={selectedInvoice.sgst}
+              igst={selectedInvoice.igst}
+              grandTotal={selectedInvoice.grandTotal}
+              paymentReceived={selectedInvoice.paymentReceived}
+              balanceDue={selectedInvoice.balanceDue}
+            />
+          )}
+          {isSelectedInvoiceTallyGST && (
+            <TallyGSTStandardTaxSummary
+              data-document-repeated-summary
+              items={selectedInvoice.items.map((item) => ({
+                ...item,
+                hsn: item.hsn || products.find((product) => product.id === item.productId)?.hsn || "",
+                productDescription: item.productDescription
+                  || products.find((product) => product.id === item.productId)?.description
+                  || "",
+              }))}
+              currency={currency}
+              taxMode={selectedInvoice.taxMode}
+              taxableAmount={selectedInvoice.taxableAmount}
+              cgst={selectedInvoice.cgst}
+              sgst={selectedInvoice.sgst}
+              igst={selectedInvoice.igst}
+              grandTotal={selectedInvoice.grandTotal}
+            />
+          )}
+          {isSelectedInvoiceTallyGST && <TallyGSTStandardFooter data-document-repeated-footer company={selectedInvoiceCompanyDetails} />}
+          {!isSelectedInvoiceTallyGST && <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4 pb-2" style={{ paddingLeft: `${selectedInvoiceHorizontalMarginMm}mm`, paddingRight: `${selectedInvoiceRightMarginMm}mm` }}>
+            <div className="space-y-3 text-sm">{selectedInvoice.notes && <p><strong>Notes:</strong> {selectedInvoice.notes}</p>}{selectedInvoice.terms && <p className="whitespace-pre-wrap"><strong>Terms &amp; Conditions:</strong> {selectedInvoice.terms}</p>}{!selectedInvoiceLetterheadMode && selectedInvoiceBankDetails && <div><p className="font-semibold">Bank Details</p><p>{selectedInvoiceBankDetails}</p></div>}{!selectedInvoiceLetterheadMode && selectedInvoiceCompanyDetails?.termsAndConditions && <p className="whitespace-pre-wrap"><strong>Company Terms &amp; Conditions:</strong> {selectedInvoiceCompanyDetails.termsAndConditions}</p>}</div>
+            <div className="break-inside-avoid print:break-inside-avoid">
+              <div className={`space-y-1.5 p-2 ${
+                selectedInvoiceTemplate.layout === "tally-classic" ? "rounded-none border-t border-slate-200 bg-white text-xs" :
+                selectedInvoiceTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
+                selectedInvoiceTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
+                selectedInvoiceTemplate.layout === "simple-gst" ? "rounded-none border-2 border-slate-300 bg-white" :
+                selectedInvoiceTemplate.layout === "modern" ? "rounded-none border-l-4 bg-white" :
+                selectedInvoiceTemplate.layout === "bold-header" ? "rounded-none border-2 bg-slate-50" :
+                selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
+                "rounded-lg bg-slate-50"
+              }`} style={{ borderColor: selectedInvoiceTemplate.accent }}>
+                {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout)}
+                {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout)}
+                {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout))}
+                {renderSummary("Grand Total", selectedInvoice.grandTotal, true, selectedInvoiceTemplate.layout)}
+                {renderSummary("Payment Received", selectedInvoice.paymentReceived, false, selectedInvoiceTemplate.layout)}
+                {renderSummary("Balance Due", selectedInvoice.balanceDue, true, selectedInvoiceTemplate.layout)}
+              </div>
+              <div className="mt-2 flex min-h-20 justify-end">
+                {selectedInvoiceCompany?.companySealSignature && <Image src={selectedInvoiceCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />}
+              </div>
             </div>
-          </div>
+          </div>}
           </DocumentPreviewPaper>
           <div data-print-exclude className="px-5 pb-5 sm:px-7">
             <LetterheadCalibrationPanel
-              key={selectedInvoiceCompany?.id ?? "no-company"}
+              key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.templateId}`}
               company={selectedInvoiceCompany}
-              onSaved={(updatedCompany) => setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company))}
+              customLetterheadActive={selectedInvoiceLetterheadMode}
+              onChange={({ letterheadTopMarginMm, letterheadBottomMarginMm, letterheadLeftPaddingMm, letterheadRightPaddingMm, letterheadContentScalePercent }) => setLiveInvoiceCalibration({
+                documentNumber: selectedInvoice.invoiceNumber,
+                settings: {
+                  letterheadTopMarginMm,
+                  letterheadBottomMarginMm,
+                  letterheadLeftPaddingMm,
+                  letterheadRightPaddingMm,
+                  letterheadContentScalePercent,
+                },
+              })}
+              onSaved={(updatedCompany) => {
+                setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company));
+                setLiveInvoiceCalibration(null);
+              }}
             />
           </div>
-          <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button></footer>
+          <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button></footer>
         </article>
       </div>}
     </main>

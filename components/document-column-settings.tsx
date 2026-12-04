@@ -437,39 +437,134 @@ export function DocumentItemTable({
   })}</tbody></table>{columns.length === 0 && <p className="p-3 text-sm text-slate-600">No columns are shown in this form. Use Customize Columns to select columns.</p>}</div>;
 }
 
-type DocumentItemPreviewTableProps = {
+export type DocumentItemPreviewTableProps = {
   columns: DocumentColumn[];
   items: DocumentItemValues[];
   currency: (value: number) => string;
   surface: "pdf" | "print";
   templateId: string;
   taxMode: DocumentTaxMode;
+  layoutVariant?: "standard" | "tally-gst-standard";
+  itemIndexOffset?: number;
   leftPaddingMm?: number;
   rightPaddingMm?: number;
 };
 
-export function DocumentItemPreviewTable({ columns, items, currency, surface, templateId, taxMode, leftPaddingMm, rightPaddingMm }: DocumentItemPreviewTableProps) {
+export function DocumentItemPreviewTable({ columns, items, currency, surface, templateId, taxMode, layoutVariant = "standard", itemIndexOffset = 0, leftPaddingMm, rightPaddingMm }: DocumentItemPreviewTableProps) {
   const template = getQuotationTemplate(templateId);
+  if (layoutVariant === "tally-gst-standard") {
+    return (
+      <div
+        className="min-h-0 flex-1 overflow-x-auto"
+        style={{
+          paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined,
+          paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined,
+        }}
+      >
+        <table data-tally-gst-standard-items className="h-full w-full table-fixed border-collapse border border-slate-500 text-[10px] leading-tight">
+          <colgroup>
+            <col style={{ width: "6%" }} />
+            <col style={{ width: "52%" }} />
+            <col style={{ width: "12%" }} />
+            <col style={{ width: "15%" }} />
+            <col style={{ width: "15%" }} />
+          </colgroup>
+          <thead className="bg-slate-100 text-slate-900">
+            <tr>
+              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-900">S.NO.</th>
+              <th className="border border-slate-800 bg-slate-100 px-2.5 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-900">ITEMS</th>
+              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">QTY.</th>
+              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">RATE</th>
+              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">AMOUNT</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, index) => {
+              const productDescription = sanitizeProductDescriptionHtml(item.productDescription);
+              const amount = Number(item.taxableAmount ?? item.amount ?? 0);
+              return (
+                <tr key={index} className="text-slate-900">
+                  <td className="border border-slate-500 px-1.5 py-1 text-center align-top tabular-nums">{itemIndexOffset + index + 1}</td>
+                  <td className="border border-slate-500 px-2.5 py-1 align-top">
+                    <p className="font-bold text-slate-950">{item.productName || "-"}</p>
+                    <div data-product-description className={`mt-0.5 ${productDescriptionClass} text-[11px] leading-snug text-slate-600`} style={{ fontSize: "11px" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
+                  </td>
+                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top tabular-nums">
+                    <span className="block">{Number(item.quantity || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 })}</span>
+                    <span className="block text-slate-600">{item.unit || "-"}</span>
+                  </td>
+                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top tabular-nums">
+                    <span className="block">{currency(Number(item.rate) || 0)}</span>
+                    <span className="block text-slate-600">per {item.unit || "unit"}</span>
+                  </td>
+                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top font-semibold tabular-nums">{currency(amount)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface);
   const layout = template.layout;
+  const standardWidths: Record<string, number> = {
+    description: 46,
+    unit: 10,
+    quantity: 11,
+    rate: 11,
+    gst: 8,
+    amount: 14,
+  };
+  const hasStandardLayout = visibleColumns.length === Object.keys(standardWidths).length
+    && Object.keys(standardWidths).every((id) => visibleColumns.some((column) => column.id === id));
   const descriptionWidth = visibleColumns.some((column) => column.id === "description")
     ? 40
     : visibleColumns.length ? 100 / visibleColumns.length : 100;
   const otherWidth = visibleColumns.length > 1
     ? (100 - descriptionWidth) / (visibleColumns.length - 1)
     : 100;
-  return <div className="overflow-x-auto py-5" style={{ paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined, paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined }}>
+  const columnWidth = (column: DocumentColumn) => hasStandardLayout
+    ? standardWidths[column.id]
+    : column.id === "description" ? descriptionWidth : otherWidth;
+  const alignmentClass = (column: DocumentColumn, header = false) => {
+    if (column.id === "description") {
+      return `${hasStandardLayout ? "w-[46%] " : ""}text-left align-top pr-3`;
+    }
+    if (column.id === "unit") {
+      return `${hasStandardLayout ? "w-[10%] " : ""}text-center align-top`;
+    }
+    if (column.id === "quantity") {
+      return `${hasStandardLayout ? "w-[11%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+    }
+    if (column.id === "rate") {
+      return `${hasStandardLayout ? "w-[11%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+    }
+    if (column.id === "gst") {
+      return `${hasStandardLayout ? "w-[8%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+    }
+    if (column.id === "amount") {
+      return `${hasStandardLayout ? "w-[14%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"} font-semibold`;
+    }
+    const numericCustomColumn = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
+    const tallyNumericColumn = ["tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id);
+    const numericColumn = numericCustomColumn || tallyNumericColumn;
+    return `align-top ${numericColumn ? "text-right text-[10px]" : "text-left"}${numericColumn && !header ? " whitespace-nowrap" : ""}`;
+  };
+  const isNowrapColumn = (column: DocumentColumn) => ["quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
+    || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
+  const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1 py-1.5";
+  return <div className="overflow-x-auto py-2" style={{ paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined, paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined }}>
     <table className={`w-full table-fixed border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined }}>
-      <colgroup>{visibleColumns.map((column) => <col key={column.id} style={{ width: `${column.id === "description" ? descriptionWidth : otherWidth}%` }} />)}</colgroup>
+      <colgroup>{visibleColumns.map((column) => <col key={column.id} style={{ width: `${columnWidth(column)}%` }} />)}</colgroup>
       <thead className={`border-b border-slate-300 text-left font-semibold uppercase ${layout === "tally-classic" ? "text-white" : ""}`} style={{ color: layout === "tally-classic" ? template.accentText : template.accent, backgroundColor: layout === "tally-classic" ? template.accent : undefined }}>
-        <tr>{visibleColumns.map((column) => <th key={column.id} className="whitespace-normal break-words px-2 py-2 align-bottom">{documentColumnLabel(column, items)}</th>)}</tr>
+        <tr>{visibleColumns.map((column) => <th key={column.id} className={`${isNowrapColumn(column) ? "whitespace-normal break-words text-[10px] leading-tight" : "whitespace-normal break-words"} ${spacingClass(column)} ${alignmentClass(column, true)}`}>{documentColumnLabel(column, items)}</th>)}</tr>
       </thead>
       <tbody>{items.map((item, index) => <tr key={index} className={`border-b border-slate-100 text-slate-700 ${layout === "tally-classic" && index % 2 === 1 ? "bg-slate-50" : ""}`}>
         {visibleColumns.map((column) => {
-          const numericCustomColumn = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
-          const leftAligned = column.id === "description" || (column.custom && !numericCustomColumn);
           const productDescription = column.id === "description" ? sanitizeProductDescriptionHtml(item.productDescription) : "";
-          return <td key={column.id} className={`whitespace-normal break-words px-2 py-2 align-top tabular-nums ${leftAligned ? "text-left" : "text-right"}`}>
+          return <td key={column.id} className={`${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums ${alignmentClass(column)}`}>
             {column.id === "description" ? <>
               <div>{item.productName}</div>
               <div data-product-description className={productDescriptionClass} dangerouslySetInnerHTML={{ __html: productDescription }} />

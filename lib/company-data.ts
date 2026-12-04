@@ -16,8 +16,10 @@ export const initialCompany: CompanyProfile = {
   companyName: "Indian Art",
   legalName: "",
   logo: "",
+  companySealSignature: "",
   letterheadImage: "",
   letterheadTopMarginMm: 0,
+  letterheadBottomMarginMm: 0,
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
@@ -69,54 +71,63 @@ export function ensureCompanyFiles() {
   }
 }
 
-export function readCompanies(): CompanyProfile[] {
-  ensureCompanyFiles();
+function normalizeCompany(entry: unknown): CompanyProfile {
+  const company = entry as Partial<CompanyProfile>;
+  const code = String(company.code || "COMP");
+  return {
+    ...company,
+    id: Number(company.id),
+    code,
+    companyName: String(company.companyName ?? ""),
+    legalName: String(company.legalName ?? ""),
+    logo: String(company.logo ?? ""),
+    companySealSignature: String(company.companySealSignature ?? ""),
+    letterheadImage: String(company.letterheadImage ?? ""),
+    letterheadTopMarginMm: Number(company.letterheadTopMarginMm ?? 0),
+    letterheadBottomMarginMm: Number(company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0)),
+    letterheadLeftPaddingMm: Number(company.letterheadLeftPaddingMm ?? 15),
+    letterheadRightPaddingMm: Number(company.letterheadRightPaddingMm ?? 15),
+    letterheadContentScalePercent: Number(company.letterheadContentScalePercent ?? 100),
+    businessType: String(company.businessType ?? company.taglineBusinessType ?? ""),
+    taglineBusinessType: String(company.taglineBusinessType ?? company.businessType ?? ""),
+    officeAddress: String(company.officeAddress ?? ""),
+    country: String(company.country ?? ""),
+    city: String(company.city ?? ""),
+    state: String(company.state ?? ""),
+    pincode: String(company.pincode ?? ""),
+    mobile: String(company.mobile ?? ""),
+    alternateMobile: String(company.alternateMobile ?? ""),
+    email: String(company.email ?? ""),
+    website: String(company.website ?? ""),
+    gstin: String(company.gstin ?? ""),
+    pan: String(company.pan ?? ""),
+    cin: String(company.cin ?? ""),
+    invoicePrefix: String(company.invoicePrefix ?? `${code}-INV`),
+    quotationPrefix: String(company.quotationPrefix ?? code),
+    bankName: String(company.bankName ?? ""),
+    accountNumber: String(company.accountNumber ?? ""),
+    ifsc: String(company.ifsc ?? ""),
+    branch: String(company.branch ?? ""),
+    upi: String(company.upi ?? ""),
+    termsAndConditions: String(company.termsAndConditions ?? ""),
+    authorisedSignatoryName: String(company.authorisedSignatoryName ?? ""),
+    authorisedSignatoryDesignation: String(company.authorisedSignatoryDesignation ?? ""),
+    active: company.active !== false,
+  } as CompanyProfile;
+}
+
+export function readExistingCompanies(): CompanyProfile[] {
+  if (!fs.existsSync(companiesFile)) return [];
   const contents = fs.readFileSync(companiesFile, "utf-8");
   if (!contents.trim()) return [];
   const data: unknown = JSON.parse(contents);
   if (!Array.isArray(data)) throw new Error("Company data must be an array.");
-  return data.map((entry) => {
-    const company = entry as Partial<CompanyProfile>;
-    const code = String(company.code || "COMP");
-    return {
-      ...company,
-      id: Number(company.id),
-      code,
-      companyName: String(company.companyName ?? ""),
-      legalName: String(company.legalName ?? ""),
-      logo: String(company.logo ?? ""),
-      letterheadImage: String(company.letterheadImage ?? ""),
-      letterheadTopMarginMm: Number(company.letterheadTopMarginMm ?? 0),
-      letterheadLeftPaddingMm: Number(company.letterheadLeftPaddingMm ?? 15),
-      letterheadRightPaddingMm: Number(company.letterheadRightPaddingMm ?? 15),
-      letterheadContentScalePercent: Number(company.letterheadContentScalePercent ?? 100),
-      businessType: String(company.businessType ?? company.taglineBusinessType ?? ""),
-      taglineBusinessType: String(company.taglineBusinessType ?? company.businessType ?? ""),
-      officeAddress: String(company.officeAddress ?? ""),
-      country: String(company.country ?? ""),
-      city: String(company.city ?? ""),
-      state: String(company.state ?? ""),
-      pincode: String(company.pincode ?? ""),
-      mobile: String(company.mobile ?? ""),
-      alternateMobile: String(company.alternateMobile ?? ""),
-      email: String(company.email ?? ""),
-      website: String(company.website ?? ""),
-      gstin: String(company.gstin ?? ""),
-      pan: String(company.pan ?? ""),
-      cin: String(company.cin ?? ""),
-      invoicePrefix: String(company.invoicePrefix ?? `${code}-INV`),
-      quotationPrefix: String(company.quotationPrefix ?? code),
-      bankName: String(company.bankName ?? ""),
-      accountNumber: String(company.accountNumber ?? ""),
-      ifsc: String(company.ifsc ?? ""),
-      branch: String(company.branch ?? ""),
-      upi: String(company.upi ?? ""),
-      termsAndConditions: String(company.termsAndConditions ?? ""),
-      authorisedSignatoryName: String(company.authorisedSignatoryName ?? ""),
-      authorisedSignatoryDesignation: String(company.authorisedSignatoryDesignation ?? ""),
-      active: company.active !== false,
-    } as CompanyProfile;
-  });
+  return data.map(normalizeCompany);
+}
+
+export function readCompanies(): CompanyProfile[] {
+  ensureCompanyFiles();
+  return readExistingCompanies();
 }
 
 export function writeCompanies(companies: CompanyProfile[]) {

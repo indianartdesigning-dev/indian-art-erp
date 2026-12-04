@@ -48,10 +48,20 @@ const allowedFiles = new Set([
   "jarvis-threads.json",
 ]);
 
-function resolveFile(fileName: string) {
+function resolveFile(fileName: string, createDirectory = true) {
   if (!allowedFiles.has(fileName)) throw new Error("Unsupported accounting data file.");
-  if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+  if (createDirectory && !fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
   return path.join(dataDir, fileName);
+}
+
+export function readExistingRecords<T>(fileName: string): T[] {
+  const file = resolveFile(fileName, false);
+  if (!fs.existsSync(file)) return [];
+  const contents = fs.readFileSync(file, "utf-8");
+  if (!contents.trim()) return [];
+  const records: unknown = JSON.parse(contents);
+  if (!Array.isArray(records)) throw new Error(`${fileName} must contain a JSON array.`);
+  return records as T[];
 }
 
 export function readRecords<T>(fileName: string): T[] {

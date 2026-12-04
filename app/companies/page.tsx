@@ -14,8 +14,10 @@ const blankCompany: CompanyForm = {
   companyName: "",
   legalName: "",
   logo: "",
+  companySealSignature: "",
   letterheadImage: "",
   letterheadTopMarginMm: 0,
+  letterheadBottomMarginMm: 0,
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
@@ -117,14 +119,45 @@ export default function CompaniesPage() {
     setShowForm(true);
   };
 
-  const openEdit = (company: Company) => {
-    setEditingId(company.id);
-    const details = { ...company };
-    delete (details as Partial<Pick<Company, "id">>).id;
-    delete (details as Partial<Pick<Company, "code">>).code;
-    setForm(details);
-    setError("");
-    setShowForm(true);
+  const loadCompanyProfile = async (companyId: number) => {
+    const response = await fetch(`/api/companies?id=${companyId}`, { cache: "no-store" });
+    const data: unknown = await response.json();
+    if (!response.ok) {
+      const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+        ? data.error
+        : "Company profile could not be loaded.";
+      throw new Error(reason);
+    }
+    if (typeof data !== "object" || data === null || !("id" in data) || data.id !== companyId
+      || !("companyName" in data) || typeof data.companyName !== "string"
+      || !("companySealSignature" in data) || typeof data.companySealSignature !== "string") {
+      throw new Error("Company profile returned an invalid response.");
+    }
+    return data as Company;
+  };
+
+  const openCompanyProfile = async (company: Company) => {
+    try {
+      setSelectedCompany(await loadCompanyProfile(company.id));
+      setError("");
+    } catch (profileError) {
+      setError(profileError instanceof Error ? profileError.message : "Company profile could not be loaded.");
+    }
+  };
+
+  const openEdit = async (company: Company) => {
+    try {
+      const fullCompany = await loadCompanyProfile(company.id);
+      setEditingId(company.id);
+      const details = { ...fullCompany };
+      delete (details as Partial<Pick<Company, "id">>).id;
+      delete (details as Partial<Pick<Company, "code">>).code;
+      setForm(details);
+      setError("");
+      setShowForm(true);
+    } catch (profileError) {
+      setError(profileError instanceof Error ? profileError.message : "Company profile could not be loaded.");
+    }
   };
 
   const updateForm = (field: keyof CompanyForm, value: string | boolean) => {
@@ -150,6 +183,31 @@ export default function CompaniesPage() {
     };
     reader.onerror = () => setError("Logo could not be read.");
     reader.readAsDataURL(file);
+  };
+
+  const uploadCompanySealSignature = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.type !== "image/png") {
+      setError("Choose a PNG seal and signature image.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 2_800_000) {
+      setError("Company seal and signature must be smaller than 2.8 MB.");
+      event.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateForm("companySealSignature", reader.result);
+        setError("");
+      }
+    };
+    reader.onerror = () => setError("Company seal and signature could not be read.");
+    reader.readAsDataURL(file);
+    event.target.value = "";
   };
 
   const saveCompany = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -230,8 +288,7 @@ export default function CompaniesPage() {
     ["Office Address", "officeAddress"], ["City", "city"], ["State", "state"], ["Pincode", "pincode"], ["Country", "country"],
     ["Mobile", "mobile"], ["Alternate Mobile", "alternateMobile"], ["Email", "email"], ["Website", "website"],
     ["GSTIN", "gstin"], ["PAN", "pan"], ["CIN", "cin"], ["Invoice Prefix", "invoicePrefix"], ["Quotation Prefix", "quotationPrefix"], ["Bank Name", "bankName"], ["Account Number", "accountNumber"],
-    ["IFSC", "ifsc"], ["Branch", "branch"], ["UPI", "upi"], ["Authorised Signatory Name", "authorisedSignatoryName"],
-    ["Authorised Signatory Designation", "authorisedSignatoryDesignation"], ["Status", "active"],
+    ["IFSC", "ifsc"], ["Branch", "branch"], ["UPI", "upi"], ["Status", "active"],
   ];
 
   return (
@@ -287,7 +344,7 @@ export default function CompaniesPage() {
                     <td className="px-4 py-4"><div className="flex items-center gap-3">{company.logo ? <Image src={company.logo} alt="" width={48} height={36} unoptimized className="h-9 w-12 rounded border border-slate-200 object-contain p-1" /> : <span className="flex h-9 w-12 items-center justify-center rounded border border-slate-200 bg-slate-50 text-xs font-bold text-slate-400">{company.code}</span>}<span className="font-semibold">{company.companyName}</span></div></td>
                     <td className="px-4 py-4 text-sm">{company.gstin || "-"}</td><td className="px-4 py-4 text-sm">{company.city || "-"}</td><td className="px-4 py-4 text-sm">{company.mobile || "-"}</td>
                     <td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${company.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{company.active ? "Active" : "Inactive"}</span></td>
-                    <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => setSelectedCompany(company)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => openEdit(company)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" disabled={!company.active} onClick={() => void archiveCompany(company)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40">Delete / Archive</button></div></td>
+                    <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openCompanyProfile(company)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void openEdit(company)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" disabled={!company.active} onClick={() => void archiveCompany(company)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40">Delete / Archive</button></div></td>
                   </tr>
                 ))}
               </tbody>
@@ -306,10 +363,10 @@ export default function CompaniesPage() {
               {renderField("Legal Name", "legalName")}
               {renderField("Business Type", "businessType")}{renderField("Tagline", "taglineBusinessType")}
               <label className="block sm:col-span-2 lg:col-span-3"><span className="mb-1 block text-xs font-semibold text-slate-700">Logo (PNG or JPEG, up to 1.8 MB)</span><input type="file" accept="image/png,image/jpeg" onChange={uploadLogo} className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />{form.logo && <div className="mt-3 flex items-center gap-3"><Image src={form.logo} alt="Company logo preview" width={192} height={64} unoptimized className="h-16 max-w-48 rounded border border-slate-200 object-contain p-2" /><button type="button" onClick={() => updateForm("logo", "")} className="text-xs font-semibold text-red-700 hover:underline">Remove logo</button></div>}</label>
+              <label className="block sm:col-span-2 lg:col-span-3"><span className="mb-1 block text-xs font-semibold text-slate-700">Company Seal &amp; Signature (PNG, up to 2.8 MB)</span><input type="file" accept="image/png,.png" onChange={uploadCompanySealSignature} className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />{form.companySealSignature && <div className="mt-3 flex items-center gap-3"><div className="flex h-28 w-56 items-center justify-center rounded border border-slate-200 bg-white p-2"><Image src={form.companySealSignature} alt="Company seal and signature preview" width={320} height={160} unoptimized className="h-full w-full object-contain" /></div><button type="button" onClick={() => updateForm("companySealSignature", "")} className="text-xs font-semibold text-red-700 hover:underline">Remove seal &amp; signature</button></div>}</label>
               {renderField("Office Address", "officeAddress")}{renderField("City", "city")}{renderField("State", "state")}{renderField("Pincode", "pincode")}{renderField("Country", "country")}
               {renderField("Mobile", "mobile", "tel")}{renderField("Alternate Mobile", "alternateMobile", "tel")}{renderField("Email", "email", "email")}{renderField("Website", "website", "url")}
               {renderField("GSTIN", "gstin")}{renderField("PAN", "pan")}{renderField("CIN", "cin")}{renderField("Invoice Prefix", "invoicePrefix")}{renderField("Quotation Prefix", "quotationPrefix")}{renderField("Bank Name", "bankName")}{renderField("Account Number", "accountNumber")}{renderField("IFSC", "ifsc")}{renderField("Branch", "branch")}{renderField("UPI", "upi")}
-              {renderField("Authorised Signatory Name", "authorisedSignatoryName")}{renderField("Authorised Signatory Designation", "authorisedSignatoryDesignation")}
               <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={form.active} onChange={(event) => updateForm("active", event.target.checked)} className="h-4 w-4 accent-amber-500" />Active for new quotations</label>
               <label className="block sm:col-span-2 lg:col-span-3"><span className="mb-1 block text-xs font-semibold text-slate-700">Terms &amp; Conditions</span><textarea rows={4} value={form.termsAndConditions} onChange={(event) => updateForm("termsAndConditions", event.target.value)} className={inputClassName} /></label>
             </div>
@@ -321,8 +378,8 @@ export default function CompaniesPage() {
       {selectedCompany && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedCompany(null); }}>
         <article className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white shadow-2xl">
           <header className="flex items-start justify-between border-b border-slate-200 px-5 py-5 sm:px-7"><div className="flex items-center gap-4">{selectedCompany.logo && <Image src={selectedCompany.logo} alt={`${selectedCompany.companyName} logo`} width={96} height={56} unoptimized className="h-14 max-w-24 object-contain" />}<div><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Company Profile</p><h2 className="mt-1 text-xl font-bold">{selectedCompany.companyName}</h2>{selectedCompany.legalName && <p className="text-sm text-slate-500">{selectedCompany.legalName}</p>}</div></div><button type="button" aria-label="Close" onClick={() => setSelectedCompany(null)} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></header>
-          <dl className="grid grid-cols-1 gap-x-8 gap-y-4 p-5 sm:grid-cols-2 sm:p-7">{companyDetailFields.map(([label, key]) => <div key={key} className="border-b border-slate-100 pb-3"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm font-medium">{typeof selectedCompany[key] === "boolean" ? selectedCompany[key] ? "Active" : "Inactive" : selectedCompany[key] || "-"}</dd></div>)}<div className="border-b border-slate-100 pb-3 sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Terms &amp; Conditions</dt><dd className="mt-1 whitespace-pre-wrap text-sm font-medium">{selectedCompany.termsAndConditions || "-"}</dd></div></dl>
-          <footer className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => { setSelectedCompany(null); openEdit(selectedCompany); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Company</button><button type="button" onClick={() => setSelectedCompany(null)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Close</button></footer>
+          <dl className="grid grid-cols-1 gap-x-8 gap-y-4 p-5 sm:grid-cols-2 sm:p-7">{companyDetailFields.map(([label, key]) => <div key={key} className="border-b border-slate-100 pb-3"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm font-medium">{typeof selectedCompany[key] === "boolean" ? selectedCompany[key] ? "Active" : "Inactive" : selectedCompany[key] || "-"}</dd></div>)}{selectedCompany.companySealSignature && <div className="border-b border-slate-100 pb-3 sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Company Seal &amp; Signature</dt><dd className="mt-2"><Image src={selectedCompany.companySealSignature} alt="Company seal and signature" width={320} height={160} unoptimized className="h-28 w-56 object-contain" /></dd></div>}<div className="border-b border-slate-100 pb-3 sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">Terms &amp; Conditions</dt><dd className="mt-1 whitespace-pre-wrap text-sm font-medium">{selectedCompany.termsAndConditions || "-"}</dd></div></dl>
+          <footer className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={() => { setSelectedCompany(null); void openEdit(selectedCompany); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Company</button><button type="button" onClick={() => setSelectedCompany(null)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Close</button></footer>
         </article>
       </div>}
     </main>

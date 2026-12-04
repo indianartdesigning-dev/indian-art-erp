@@ -1,8 +1,12 @@
 import { jsPDF } from "jspdf";
-import { calibratedContentScale, type CompanyDocumentSettings, type CompanySnapshot } from "@/lib/company-types";
+import type { CompanyDocumentSettings, CompanySnapshot } from "@/lib/company-types";
 import type { QuotationTemplate } from "@/lib/quotation-templates";
 
 export type DocumentPdfFont = "helvetica" | "times" | "courier";
+export type DocumentPageMargins = {
+  topMarginMm: number;
+  bottomMarginMm: number;
+};
 
 export type DocumentPdfHeaderData = {
   company: CompanySnapshot;
@@ -26,29 +30,31 @@ export type DocumentPdfSummaryData = {
 
 export function prepareDocumentLetterhead(
   doc: jsPDF,
-  settings: CompanyDocumentSettings & { letterheadBottomMarginMm?: number },
+  settings: CompanyDocumentSettings,
   pageWidth: number,
   pageHeight: number,
-) {
+): DocumentPageMargins {
   const image = settings.letterheadImage ?? "";
-  const bottomMargin = Math.max(0, Math.min(90, Number(settings.letterheadBottomMarginMm ?? 0)));
-  const scale = calibratedContentScale(settings.letterheadTopMarginMm, settings.letterheadContentScalePercent, pageHeight, bottomMargin);
-  const topMargin = Math.max(0, Math.min(90, Number(settings.letterheadTopMarginMm ?? 0)));
+  const topMargin = Math.max(0, Math.min(90, pageHeight, Number(settings.letterheadTopMarginMm ?? 0)));
+  const bottomMargin = Math.max(0, Math.min(90, pageHeight - topMargin, Number(settings.letterheadBottomMarginMm ?? 0)));
   const scaleFactor = doc.internal.scaleFactor;
-  const translateY = ((1 - scale) * pageHeight + 8 * scale - topMargin) * scaleFactor;
+  const translateY = topMargin * scaleFactor;
   const drawBackgroundAndTransform = () => {
     if (image) {
       const format = image.startsWith("data:image/png") ? "PNG" : "JPEG";
       doc.addImage(image, format, 0, 0, pageWidth, pageHeight, undefined, "FAST");
     }
-    doc.saveGraphicsState();
-    doc.setCurrentTransformationMatrix(doc.Matrix(1, 0, 0, scale, 0, translateY));
+    if (topMargin > 0) {
+      doc.saveGraphicsState();
+      doc.setCurrentTransformationMatrix(doc.Matrix(1, 0, 0, 1, 0, translateY));
+    }
   };
 
-  if (image || topMargin > 0 || scale !== 1) {
+  if (image || topMargin > 0) {
     doc.internal.events.subscribe("addPage", drawBackgroundAndTransform);
     drawBackgroundAndTransform();
   }
+  return { topMarginMm: topMargin, bottomMarginMm: bottomMargin };
 }
 
 function addLogo(doc: jsPDF, logo: string, x: number, y: number, maxWidth = 28) {

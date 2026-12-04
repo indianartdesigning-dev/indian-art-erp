@@ -12,13 +12,13 @@ export default function HistoryNavigation({ className = "" }: HistoryNavigationP
   return (
     <nav
       aria-label="Browser history"
-      className={`grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto ${className}`}
+      className={`grid w-auto shrink-0 grid-cols-2 gap-1 sm:flex sm:gap-2 ${className}`}
     >
       <button
         type="button"
         onClick={() => router.back()}
         aria-label="Go back"
-        className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 sm:w-auto sm:px-4"
+        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 sm:gap-2 sm:px-4"
       >
         <span aria-hidden="true">←</span>
         Back
@@ -27,7 +27,7 @@ export default function HistoryNavigation({ className = "" }: HistoryNavigationP
         type="button"
         onClick={() => router.forward()}
         aria-label="Go forward"
-        className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 sm:w-auto sm:px-4"
+        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 sm:gap-2 sm:px-4"
       >
         Forward
         <span aria-hidden="true">→</span>

@@ -1,0 +1,383 @@
+import Image from "next/image";
+import type { CompanySnapshot } from "@/lib/company-types";
+import type { DocumentItemValues, DocumentTaxMode } from "@/lib/document-columns";
+import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
+
+export type TallyGSTStandardCompany = Pick<
+  CompanySnapshot,
+  | "companyName"
+  | "officeAddress"
+  | "city"
+  | "state"
+  | "pincode"
+  | "mobile"
+  | "email"
+  | "gstin"
+  | "pan"
+  | "bankName"
+  | "accountNumber"
+  | "ifsc"
+  | "branch"
+  | "termsAndConditions"
+  | "authorisedSignatoryName"
+  | "authorisedSignatoryDesignation"
+> & {
+  companySealSignature?: string;
+};
+
+export type TallyGSTStandardParty = {
+  name: string;
+  companyName?: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  gstin: string;
+};
+
+type TallyGSTStandardHeaderProps = {
+  title: "QUOTATION" | "TAX INVOICE";
+  isInvoice: boolean;
+};
+
+export function TallyGSTStandardHeader({
+  title,
+  isInvoice,
+}: TallyGSTStandardHeaderProps) {
+  return (
+    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900">
+      {title}
+      {isInvoice && (
+        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal">
+          ORIGINAL FOR RECIPIENT
+        </span>
+      )}
+    </div>
+  );
+}
+
+function partyAddress(party: TallyGSTStandardParty) {
+  return [
+    party.address,
+    [party.city, party.state, party.pincode].filter(Boolean).join(", "),
+  ].filter(Boolean).join("\n");
+}
+
+type TallyGSTStandardPartyBlockProps = {
+  company: TallyGSTStandardCompany | null;
+  billTo: TallyGSTStandardParty;
+  shipTo: TallyGSTStandardParty;
+  placeOfSupply: string;
+  documentNumberLabel: "Quotation No." | "Invoice No.";
+  documentNumber: string;
+  documentDateLabel: "Dated";
+  documentDate: string;
+  paymentTerms?: string;
+  reference?: string;
+};
+
+export function TallyGSTStandardPartyBlock({
+  company,
+  billTo,
+  shipTo,
+  placeOfSupply,
+  documentNumberLabel,
+  documentNumber,
+  documentDateLabel,
+  documentDate,
+  paymentTerms,
+  reference,
+}: TallyGSTStandardPartyBlockProps) {
+  const companyAddress = [
+    company?.officeAddress,
+    [company?.city, company?.state, company?.pincode].filter(Boolean).join(", "),
+  ].filter(Boolean).join("\n");
+
+  return (
+    <section className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.45] text-slate-800">
+      <div className="border-r border-slate-800 p-4">
+        <div className="min-h-24">
+          <h2 className="text-[13px] font-bold tracking-wide text-slate-950">{company?.companyName || "Indian Art"}</h2>
+          <p className="mt-1 whitespace-pre-line leading-relaxed">{companyAddress || "-"}</p>
+          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
+            <p><span className="font-semibold">GSTIN:</span> {company?.gstin || "-"}</p>
+            <p><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
+            <p className="min-w-0 break-words"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
+            <p><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+          </div>
+        </div>
+        <div className="mt-2 border-t border-slate-400 pt-2">
+          <h3 className="font-bold uppercase tracking-wider text-slate-950">Bill To</h3>
+          <p className="mt-1 font-bold text-slate-950">{billTo.name || "-"}</p>
+          {billTo.companyName && <p className="font-medium">{billTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line leading-relaxed">{partyAddress(billTo) || "-"}</p>
+          <p className="mt-1"><span className="font-semibold">GSTIN:</span> {billTo.gstin || "-"}</p>
+          <p><span className="font-semibold">Place of Supply:</span> {placeOfSupply || "-"}</p>
+        </div>
+      </div>
+      <div className="p-4">
+        <div className="grid min-h-24 grid-cols-2 content-start gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-600">{documentNumberLabel}</p>
+            <p className="mt-0.5 break-words font-bold text-slate-950">{documentNumber || "-"}</p>
+          </div>
+          <div>
+            <p className="font-semibold text-slate-600">{documentDateLabel}</p>
+            <p className="mt-0.5 font-bold text-slate-950">{documentDate || "-"}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-600">Payment Terms</p>
+            <p className="mt-0.5 whitespace-pre-line">{paymentTerms || "-"}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-600">Ref.</p>
+            <p className="mt-0.5 break-words">{reference || "-"}</p>
+          </div>
+        </div>
+        <div className="mt-2 border-t border-slate-400 pt-2">
+          <h3 className="font-bold uppercase tracking-wider text-slate-950">Ship To</h3>
+          <p className="mt-1 font-bold text-slate-950">{shipTo.name || "-"}</p>
+          {shipTo.companyName && <p className="font-medium">{shipTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line leading-relaxed">{partyAddress(shipTo) || "-"}</p>
+          {shipTo.gstin && <p className="mt-1"><span className="font-semibold">GSTIN:</span> {shipTo.gstin}</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+type TallyGSTStandardSummaryProps = {
+  items: DocumentItemValues[];
+  currency: (amount: number) => string;
+  taxMode: DocumentTaxMode;
+  subtotal: number;
+  discountAmount: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  grandTotal: number;
+  paymentReceived?: number;
+  balanceDue?: number;
+};
+
+type TallyGSTStandardFooterProps = {
+  company: TallyGSTStandardCompany | null;
+  "data-document-repeated-footer"?: boolean;
+};
+
+type TallyGSTStandardTaxSummaryProps = {
+  items: DocumentItemValues[];
+  currency: (amount: number) => string;
+  taxMode: DocumentTaxMode;
+  taxableAmount: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  grandTotal: number;
+  "data-document-repeated-summary"?: boolean;
+};
+
+function taxRateLabel(items: DocumentItemValues[], halfRate = false) {
+  const rates = [...new Set(items.map((item) => Number(item.gstRate) || 0))];
+  if (rates.length !== 1) return "";
+  const rate = halfRate ? rates[0] / 2 : rates[0];
+  return ` @${Number(rate.toFixed(2))}%`;
+}
+
+export function TallyGSTStandardSummary({
+  items,
+  currency,
+  taxMode,
+  subtotal,
+  discountAmount,
+  cgst,
+  sgst,
+  igst,
+  grandTotal,
+  paymentReceived,
+  balanceDue,
+}: TallyGSTStandardSummaryProps) {
+  const summaryRows: Array<[string, number, boolean]> = [
+    ["Total", subtotal, false],
+    ...(discountAmount > 0 ? [["Discount", -discountAmount, false] as [string, number, boolean]] : []),
+    ...(taxMode === "local" ? [
+      [`CGST${taxRateLabel(items, true)}`, cgst, false] as [string, number, boolean],
+      [`SGST${taxRateLabel(items, true)}`, sgst, false] as [string, number, boolean],
+    ] : taxMode === "interstate" ? [
+      [`IGST${taxRateLabel(items)}`, igst, false] as [string, number, boolean],
+    ] : []),
+    ["GRAND TOTAL", grandTotal, true],
+    ...(paymentReceived === undefined ? [] : [["Payment Received", paymentReceived, false] as [string, number, boolean]]),
+    ...(balanceDue === undefined ? [] : [["Balance Due", balanceDue, true] as [string, number, boolean]]),
+  ];
+
+  return (
+    <section className="text-[10px] leading-4 text-slate-900">
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col style={{ width: "6%" }} />
+          <col style={{ width: "52%" }} />
+          <col style={{ width: "12%" }} />
+          <col style={{ width: "15%" }} />
+          <col style={{ width: "15%" }} />
+        </colgroup>
+        <tbody>
+          {summaryRows.map(([label, amount, isGrandTotal]) => (
+            <tr key={label} className={isGrandTotal ? "font-bold" : ""}>
+              {label === "GRAND TOTAL" ? (
+                <th colSpan={4} className="border border-black px-1.5 py-1 text-right text-[11px] uppercase tracking-wide" style={{ backgroundColor: "#dce8d3" }}>{label}</th>
+              ) : (
+                <>
+                  <td colSpan={2} className="border-b border-slate-300 p-0" />
+                  <th className="border-x border-b border-slate-300 px-1.5 py-0.5 text-right">{label}</th>
+                  <td className="border-b border-slate-300 px-1.5 py-0.5 text-right">-</td>
+                </>
+              )}
+              <td className={`border border-black px-1.5 py-1 text-right tabular-nums ${label === "GRAND TOTAL" ? "text-[11px]" : "border-slate-300 px-1.5 py-0.5"}`} style={label === "GRAND TOTAL" ? { backgroundColor: "#dce8d3" } : undefined}>
+                {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+    </section>
+  );
+}
+
+export function TallyGSTStandardTaxSummary({
+  items,
+  currency,
+  taxMode,
+  taxableAmount,
+  cgst,
+  sgst,
+  igst,
+  grandTotal,
+  "data-document-repeated-summary": repeatedSummary = false,
+}: TallyGSTStandardTaxSummaryProps) {
+  const breakdown = tallyGSTBreakdown(items, taxMode);
+  const totalTax = taxMode === "local" ? cgst + sgst : taxMode === "interstate" ? igst : 0;
+  return (
+    <section
+      data-document-repeated-summary={repeatedSummary || undefined}
+      className="bg-white text-slate-900"
+    >
+      <table className="w-full table-fixed border-collapse text-[8px] leading-tight">
+        <colgroup>
+          <col style={{ width: "14%" }} />
+          <col style={{ width: "18%" }} />
+          <col style={{ width: "10%" }} />
+          <col style={{ width: "14%" }} />
+          <col style={{ width: "10%" }} />
+          <col style={{ width: "14%" }} />
+          <col style={{ width: "20%" }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold uppercase tracking-wide" style={{ backgroundColor: "#dce8d3" }}>HSN/SAC</th>
+            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>Taxable Value</th>
+            <th colSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
+            <th colSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>SGST</th>
+            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
+          </tr>
+          <tr>
+            {["Rate", "Amount", "Rate", "Amount"].map((label, index) => (
+              <th key={`${label}-${index}`} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {breakdown.map((row, index) => (
+            <tr key={`${row.hsn}-${row.gstRate}-${index}`}>
+              <td className="border border-black px-1 py-1 text-center">{row.hsn}</td>
+              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.taxableValue)}</td>
+              <td className="border border-black px-1 py-1 text-center">{taxMode === "interstate" ? `${row.gstRate}%` : `${row.cgstRate}%`}</td>
+              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxMode === "interstate" ? row.igstAmount : row.cgstAmount)}</td>
+              {taxMode === "interstate" ? (
+                <td colSpan={2} className="border border-black px-1 py-1 text-center">-</td>
+              ) : (
+                <>
+                  <td className="border border-black px-1 py-1 text-center">{row.sgstRate}%</td>
+                  <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.sgstAmount)}</td>
+                </>
+              )}
+              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.totalTax)}</td>
+            </tr>
+          ))}
+          <tr className="font-bold">
+            <th className="border border-black px-1 py-1 text-left">Total</th>
+            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxableAmount)}</td>
+            <td className="border border-black px-1 py-1" />
+            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxMode === "interstate" ? igst : cgst)}</td>
+            {taxMode === "interstate" ? (
+              <td colSpan={2} className="border border-black px-1 py-1" />
+            ) : (
+              <>
+                <td className="border border-black px-1 py-1" />
+                <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(sgst)}</td>
+              </>
+            )}
+            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(totalTax)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="border-x border-b border-black px-3 py-1.5 text-[10px] leading-4">
+        <p className="font-bold uppercase tracking-wide">Total Amount (in words)</p>
+        <p className="font-bold">{amountInIndianWords(grandTotal)}</p>
+      </div>
+    </section>
+  );
+}
+
+export function TallyGSTStandardFooter({
+  company,
+  "data-document-repeated-footer": repeatedFooter = false,
+}: TallyGSTStandardFooterProps) {
+  const terms = (company?.termsAndConditions || "")
+    .split(/\r?\n/)
+    .map((term) => term.replace(/^\s*\d+[.)]\s*/, "").trim())
+    .filter(Boolean);
+
+  return (
+    <section
+      data-document-repeated-footer={repeatedFooter || undefined}
+      className="grid grid-cols-[1fr_1.35fr_1fr] border border-black bg-white text-[9px] leading-4 text-slate-900"
+    >
+      <div className="p-2">
+        <h3 className="font-bold uppercase tracking-wider text-slate-950">Bank Details</h3>
+        <div className="mt-1 grid grid-cols-1 gap-y-0.5">
+          <p><span className="font-semibold">Name:</span> {company?.companyName || "Indian Art"}</p>
+          <p><span className="font-semibold">IFSC Code:</span> {company?.ifsc || "-"}</p>
+          <p><span className="font-semibold">Account No:</span> {company?.accountNumber || "-"}</p>
+          <p><span className="font-semibold">Bank:</span> {company?.bankName || "-"}</p>
+        </div>
+      </div>
+      <div className="border-x border-black p-2">
+        <h3 className="font-bold uppercase tracking-wider text-slate-950">Terms and Conditions</h3>
+        {terms.length > 0 ? (
+          <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+            {terms.map((term, index) => <li key={`${index}-${term}`}>{term}</li>)}
+          </ol>
+        ) : <p className="mt-1">-</p>}
+      </div>
+      <div className="flex flex-col items-center p-2 text-center">
+        {company?.companySealSignature && (
+          <>
+            <Image
+              src={company.companySealSignature}
+              alt=""
+              width={320}
+              height={160}
+              unoptimized
+              className="h-20 w-full max-w-40 object-contain"
+            />
+            <p className="mt-1 font-semibold">Authorised Signatory</p>
+            {company.authorisedSignatoryName && <p>{company.authorisedSignatoryName}</p>}
+            {company.authorisedSignatoryDesignation && <p>{company.authorisedSignatoryDesignation}</p>}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -11,6 +11,7 @@ type ChatResponse =
   | { error: string };
 
 type MeetingAlertsResponse = { alerts?: BossMeetingAlert[]; error?: string };
+type CreatedDocumentLink = { id: string; label: string; href: string };
 type SpeechRecognitionResultItem = { transcript: string; isFinal: boolean };
 type SpeechRecognitionResultEvent = { results: ArrayLike<ArrayLike<SpeechRecognitionResultItem>> };
 type SpeechRecognitionErrorEvent = { error: string };
@@ -64,6 +65,7 @@ export default function JarvisAssistant() {
     },
   ]);
   const [proposal, setProposal] = useState<JarvisActionPreview | null>(null);
+  const [createdDocuments, setCreatedDocuments] = useState<CreatedDocumentLink[]>([]);
   const [loading, setLoading] = useState(false);
   const [longWait, setLongWait] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
@@ -473,6 +475,7 @@ export default function JarvisAssistant() {
         partial?: boolean;
         retryable?: boolean;
         completedSteps?: string[];
+        data?: unknown;
       };
       if (!response.ok) {
         if (data.retryable === false) setProposal(null);
@@ -484,6 +487,20 @@ export default function JarvisAssistant() {
       } else {
         const completedSteps = data.completedSteps?.length ? `\n${data.completedSteps.join("\n")}` : "";
         appendMessage("assistant", `Approved action complete ho gayi: ${proposal.summary}${completedSteps}`);
+        if (data.success && isRecord(data.data) && Number.isInteger(Number(data.data.id)) && Number(data.data.id) > 0) {
+          const documentId = Number(data.data.id);
+          const documentNumber = proposal.route === "/api/invoices"
+            ? data.data.invoiceNumber
+            : data.data.quotationNumber;
+          if (proposal.route === "/api/invoices" || proposal.route === "/api/quotations") {
+            const isInvoice = proposal.route === "/api/invoices";
+            setCreatedDocuments((current) => [...current, {
+              id: `${proposal.id}-${documentId}`,
+              label: `View ${isInvoice ? "Invoice" : "Quotation"}${typeof documentNumber === "string" && documentNumber ? ` · ${documentNumber}` : ""}`,
+              href: isInvoice ? `/invoices?invoiceId=${documentId}` : `/quotations?quotationId=${documentId}`,
+            }].slice(-5));
+          }
+        }
       }
       setProposal(null);
     } catch (error) {
@@ -531,6 +548,7 @@ export default function JarvisAssistant() {
           setOpen((value) => !value);
         }}
         className="fixed bottom-5 right-5 z-[70] flex h-14 items-center gap-3 rounded-full border border-cyan-300/30 bg-slate-950 px-4 text-white shadow-2xl shadow-cyan-950/30 ring-1 ring-white/10 transition hover:-translate-y-0.5 hover:bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+        style={{ bottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
         aria-label={open ? "Close JARVIS" : "Open JARVIS"}
       >
         <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-cyan-300 to-violet-500 text-sm font-black text-slate-950">
@@ -543,7 +561,11 @@ export default function JarvisAssistant() {
       {open && (
         <section
           aria-label="JARVIS AI assistant"
-          className="fixed bottom-24 right-3 z-[70] flex h-[min(680px,calc(100dvh-120px))] w-[calc(100%-24px)] max-w-[430px] flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950 text-white shadow-2xl sm:right-5"
+          className="fixed right-3 z-[70] flex h-[min(680px,calc(100dvh-120px))] w-[calc(100%-24px)] max-w-[430px] flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950 text-white shadow-2xl sm:right-5"
+          style={{
+            bottom: "calc(6rem + env(safe-area-inset-bottom, 0px))",
+            height: "min(680px, calc(100dvh - 7.5rem - env(safe-area-inset-bottom, 0px)))",
+          }}
         >
           <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
             <div className="flex items-center gap-3">
@@ -605,6 +627,19 @@ export default function JarvisAssistant() {
                   </div>
                 </div>
               ))}
+              {createdDocuments.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {createdDocuments.map((document) => (
+                    <a
+                      key={document.id}
+                      href={document.href}
+                      className="rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/20"
+                    >
+                      {document.label}
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
 
             {proposal && (

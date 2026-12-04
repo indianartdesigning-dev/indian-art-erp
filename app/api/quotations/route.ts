@@ -23,6 +23,7 @@ type QuotationItem = {
   productId: number | null;
   productName: string;
   productDescription?: string;
+  hsn?: string;
   unit: string;
   quantity: number;
   rate: number;
@@ -166,6 +167,7 @@ function normalizeQuotation(
       productId: item.productId === null ? null : Number(item.productId) || null,
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
+      hsn: String(item.hsn ?? "").trim(),
       unit: String(item.unit ?? "").trim(),
       quantity,
       rate,

@@ -4,8 +4,10 @@ export type CompanyProfile = {
   companyName: string;
   legalName: string;
   logo: string;
+  companySealSignature?: string;
   letterheadImage: string;
   letterheadTopMarginMm: number;
+  letterheadBottomMarginMm: number;
   letterheadLeftPaddingMm: number;
   letterheadRightPaddingMm: number;
   letterheadContentScalePercent: number;
@@ -40,33 +42,29 @@ export type CompanyDocumentSettings = Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
+  | "letterheadBottomMarginMm"
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
 >;
-export type DocumentLetterheadSettings = CompanyDocumentSettings & {
-  letterheadBottomMarginMm: number;
-};
-export type CompanySnapshot = Omit<CompanyProfile, "active" | keyof CompanyDocumentSettings>;
+export type DocumentLetterheadSettings = CompanyDocumentSettings;
+export type CompanySnapshot = Omit<CompanyProfile, "active" | keyof CompanyDocumentSettings | "companySealSignature">;
 
 export type QuotationSettings = {
   defaultCompanyId: number;
   defaultTemplateId: import("./quotation-templates").QuotationTemplateId;
 };
 
-export function calibratedContentScale(topMarginMm: number, scalePercent: number, pageHeightMm = 297, bottomMarginMm = 0) {
-  const topMargin = Math.max(0, Math.min(90, Number(topMarginMm) || 0));
-  const bottomMargin = Math.max(0, Math.min(90, Number(bottomMarginMm) || 0));
+export function calibratedContentScale(scalePercent: number) {
   const requestedScale = Math.max(70, Math.min(100, Number(scalePercent) || 100)) / 100;
-  const naturalContentHeight = pageHeightMm - 14;
-  const availableContentHeight = pageHeightMm - 6 - topMargin - bottomMargin;
-  return Math.min(1, availableContentHeight / naturalContentHeight) * requestedScale;
+  return requestedScale;
 }
 
 export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
   return {
     letterheadImage: "",
     letterheadTopMarginMm: 0,
+    letterheadBottomMarginMm: 0,
     letterheadLeftPaddingMm: 15,
     letterheadRightPaddingMm: 15,
     letterheadContentScalePercent: 100,
@@ -74,13 +72,38 @@ export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
 }
 
 export function defaultDocumentLetterheadSettings(
-  settings: Partial<CompanyDocumentSettings> & { letterheadBottomMarginMm?: number } = {},
+  settings: Partial<CompanyDocumentSettings> = {},
 ): DocumentLetterheadSettings {
   return {
     ...defaultCompanyDocumentSettings(),
     ...settings,
-    letterheadBottomMarginMm: settings.letterheadBottomMarginMm ?? 15,
+    letterheadBottomMarginMm: settings.letterheadBottomMarginMm
+      ?? (settings.letterheadImage ? 45 : 15),
   };
+}
+
+export function customLetterheadDocumentSettings(
+  settings: Partial<CompanyDocumentSettings> = {},
+): DocumentLetterheadSettings {
+  const defaults = defaultDocumentLetterheadSettings(settings);
+  const topMargin = Number(settings.letterheadTopMarginMm);
+  const bottomMargin = Number(settings.letterheadBottomMarginMm);
+  return {
+    ...defaults,
+    letterheadTopMarginMm: Number.isFinite(topMargin) && topMargin > 0 ? topMargin : 38,
+    letterheadBottomMarginMm: Number.isFinite(bottomMargin) && bottomMargin > 0 ? bottomMargin : 15,
+  };
+}
+
+export function isSupportedLetterheadImageReference(value: string) {
+  if (/^data:image\/(png|jpeg);base64,/i.test(value)) return value.length <= 4_000_000;
+  if (/^\/(?:api\/)?uploads\/[^?#]+(?:[?#].*)?$/i.test(value)) return true;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function validateDocumentLetterheadSettings(value: unknown, required = false): string | null {
@@ -90,11 +113,12 @@ export function validateDocumentLetterheadSettings(value: unknown, required = fa
   const settings = value as Partial<DocumentLetterheadSettings>;
   const image = typeof settings.letterheadImage === "string" ? settings.letterheadImage : "";
   if (required && !image) return "Upload a letterhead image for the Custom Letterhead Overlay template.";
-  if (image && (!/^data:image\/(png|jpeg);base64,/i.test(image) || image.length > 3_800_000)) {
+  if (image && (!isSupportedLetterheadImageReference(image)
+    || (/^data:image\//i.test(image) && image.length > 3_800_000))) {
     return "Letterhead image must be a PNG or JPEG smaller than 2.8 MB.";
   }
   const marginRanges: Array<[keyof DocumentLetterheadSettings, number, number]> = [
-    ["letterheadTopMarginMm", required ? 50 : 0, 90],
+    ["letterheadTopMarginMm", 0, 90],
     ["letterheadBottomMarginMm", 0, 90],
     ["letterheadLeftPaddingMm", 5, 35],
     ["letterheadRightPaddingMm", 5, 35],

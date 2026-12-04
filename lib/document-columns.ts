@@ -45,6 +45,7 @@ export type DocumentTaxMode = "local" | "interstate" | "without-gst";
 export type DocumentItemValues = {
   productName: string;
   productDescription?: string;
+  hsn?: string;
   unit: string;
   quantity: number;
   rate: number;

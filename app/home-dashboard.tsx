@@ -185,14 +185,20 @@ export default function HomeDashboard() {
             id="dashboard-mobile-menu"
             aria-hidden={!mobileMenuOpen}
             inert={!mobileMenuOpen}
-            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out motion-reduce:transition-none md:hidden ${mobileMenuOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Main navigation"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setMobileMenuOpen(false);
+            }}
+            className={`fixed inset-0 z-[190] bg-slate-950/45 opacity-100 transition-opacity duration-200 ease-in-out motion-reduce:transition-none md:hidden ${mobileMenuOpen ? "pointer-events-auto" : "pointer-events-none opacity-0"}`}
           >
-            <div className="min-h-0 overflow-hidden">
+            <aside className={`absolute inset-y-0 left-0 flex w-[min(85vw,18rem)] flex-col bg-slate-950 pt-[calc(4rem+env(safe-area-inset-top))] text-white shadow-2xl transition-transform duration-300 ease-in-out motion-reduce:transition-none ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}>
               <SidebarMenu
                 onNavigate={() => setMobileMenuOpen(false)}
-                className="max-h-[70dvh] overflow-y-auto bg-slate-950 px-3 py-3 text-white"
+                className="flex-1 overflow-y-auto px-3 py-3 pb-[calc(1rem+env(safe-area-inset-bottom))] text-white"
               />
-            </div>
+            </aside>
           </div>
 
           <div className="min-w-0 p-3 sm:p-5 md:p-8">

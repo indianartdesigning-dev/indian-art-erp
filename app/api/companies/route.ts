@@ -9,19 +9,23 @@ import {
   writeCompanies,
   writeQuotationSettings,
 } from "@/lib/company-data";
+import { isSupportedLetterheadImageReference } from "@/lib/company-types";
 import { readRecords } from "@/lib/accounting-store";
 
 type CompanyInput = Partial<CompanyProfile>;
 
 function normalizeCompany(data: CompanyInput, id: number, code: string): CompanyProfile {
+  const letterheadImage = String(data.letterheadImage ?? "");
   return {
     id,
     code,
     companyName: String(data.companyName ?? "").trim(),
     legalName: String(data.legalName ?? "").trim(),
     logo: String(data.logo ?? ""),
-    letterheadImage: String(data.letterheadImage ?? ""),
+    companySealSignature: String(data.companySealSignature ?? ""),
+    letterheadImage,
     letterheadTopMarginMm: Number(data.letterheadTopMarginMm ?? 0),
+    letterheadBottomMarginMm: Number(data.letterheadBottomMarginMm ?? (letterheadImage ? 45 : 0)),
     letterheadLeftPaddingMm: Number(data.letterheadLeftPaddingMm ?? 15),
     letterheadRightPaddingMm: Number(data.letterheadRightPaddingMm ?? 15),
     letterheadContentScalePercent: Number(data.letterheadContentScalePercent ?? 100),
@@ -70,15 +74,32 @@ function validateCompany(data: CompanyInput) {
   if (data.logo && !/^data:image\/(png|jpeg);base64,/.test(String(data.logo))) {
     return "Logo must be a PNG or JPEG image.";
   }
-  if (data.letterheadImage && String(data.letterheadImage).length > 4_000_000) return "Letterhead image must be smaller than 2.8 MB.";
-  if (data.letterheadImage && !/^data:image\/(png|jpeg);base64,/.test(String(data.letterheadImage))) {
+  const companySealSignature = String(data.companySealSignature ?? "");
+  if (companySealSignature.length > 4_000_000) {
+    return "Company seal and signature must be smaller than 2.8 MB.";
+  }
+  if (companySealSignature) {
+    const png = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/i.exec(companySealSignature);
+    if (!png) return "Company seal and signature must be a PNG image.";
+    const bytes = Buffer.from(png[1], "base64");
+    const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (bytes.length > 2_800_000 || !pngSignature.every((byte, index) => bytes[index] === byte)) {
+      return "Company seal and signature must be a valid PNG smaller than 2.8 MB.";
+    }
+  }
+  if (data.letterheadImage && String(data.letterheadImage).length > 4_000_000) {
+    return "Letterhead image must be smaller than 2.8 MB.";
+  }
+  if (data.letterheadImage && !isSupportedLetterheadImageReference(String(data.letterheadImage))) {
     return "Letterhead must be a PNG or JPEG image.";
   }
   const topMargin = Number(data.letterheadTopMarginMm ?? 0);
+  const bottomMargin = Number(data.letterheadBottomMarginMm ?? 0);
   const leftPadding = Number(data.letterheadLeftPaddingMm ?? 15);
   const rightPadding = Number(data.letterheadRightPaddingMm ?? 15);
   const contentScale = Number(data.letterheadContentScalePercent ?? 100);
   if (!Number.isFinite(topMargin) || topMargin < 0 || topMargin > 90) return "Letterhead top margin must be between 0 and 90 mm.";
+  if (!Number.isFinite(bottomMargin) || bottomMargin < 0 || bottomMargin > 90) return "Letterhead bottom margin must be between 0 and 90 mm.";
   if (!Number.isFinite(leftPadding) || leftPadding < 5 || leftPadding > 35) return "Left padding must be between 5 and 35 mm.";
   if (!Number.isFinite(rightPadding) || rightPadding < 5 || rightPadding > 35) return "Right padding must be between 5 and 35 mm.";
   if (!Number.isFinite(contentScale) || contentScale < 70 || contentScale > 100) return "Content height scale must be between 70% and 100%.";
@@ -100,10 +121,14 @@ export async function GET(request: Request) {
       return NextResponse.json(companies.map((company) => ({
         ...company,
         logo: "",
+        companySealSignature: "",
         letterheadImage: "",
       })));
     }
-    return NextResponse.json(companies);
+    return NextResponse.json(companies.map((company) => ({
+      ...company,
+      companySealSignature: "",
+    })));
   } catch (error) {
     console.error("Companies GET error:", error);
     return NextResponse.json({ error: "Companies could not be loaded." }, { status: 500 });

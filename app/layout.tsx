@@ -1,7 +1,8 @@
-﻿import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { connection } from "next/server";
 import Script from "next/script";
+import DataBackupActions from "@/components/data-backup-actions";
 import GlobalHistoryNavigation from "@/components/global-history-navigation";
 import "./globals.css";
 
@@ -118,6 +119,12 @@ export const metadata: Metadata = {
   description: "Indian Art ERP for company-wise accounting, quotations, clients, products, purchases, and payments.",
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   await connection();
 
@@ -133,6 +140,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: browserRecoveryBootstrap }}
         />
         <GlobalHistoryNavigation />
+        <DataBackupActions />
         {children}
       </body>
     </html>
