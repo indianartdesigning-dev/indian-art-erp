@@ -56,7 +56,7 @@ export type QuotationSettings = {
 };
 
 export function calibratedContentScale(scalePercent: number) {
-  const requestedScale = Math.max(70, Math.min(100, Number(scalePercent) || 100)) / 100;
+  const requestedScale = Math.max(60, Math.min(150, Number(scalePercent) || 100)) / 100;
   return requestedScale;
 }
 
@@ -122,12 +122,12 @@ export function validateDocumentLetterheadSettings(value: unknown, required = fa
     ["letterheadBottomMarginMm", 0, 90],
     ["letterheadLeftPaddingMm", 5, 35],
     ["letterheadRightPaddingMm", 5, 35],
-    ["letterheadContentScalePercent", 70, 100],
+    ["letterheadContentScalePercent", 60, 150],
   ];
   for (const [key, min, max] of marginRanges) {
     const margin = Number(settings[key]);
     if (!Number.isFinite(margin) || margin < min || margin > max) {
-      return "Letterhead margins and content scaling are outside the allowed range.";
+      return "Letterhead margins and content vertical spacing are outside the allowed range.";
     }
   }
   return null;

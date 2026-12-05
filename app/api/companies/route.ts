@@ -102,7 +102,7 @@ function validateCompany(data: CompanyInput) {
   if (!Number.isFinite(bottomMargin) || bottomMargin < 0 || bottomMargin > 90) return "Letterhead bottom margin must be between 0 and 90 mm.";
   if (!Number.isFinite(leftPadding) || leftPadding < 5 || leftPadding > 35) return "Left padding must be between 5 and 35 mm.";
   if (!Number.isFinite(rightPadding) || rightPadding < 5 || rightPadding > 35) return "Right padding must be between 5 and 35 mm.";
-  if (!Number.isFinite(contentScale) || contentScale < 70 || contentScale > 100) return "Content height scale must be between 70% and 100%.";
+  if (!Number.isFinite(contentScale) || contentScale < 60 || contentScale > 150) return "Content vertical spacing must be between 60% and 150%.";
   return null;
 }
 

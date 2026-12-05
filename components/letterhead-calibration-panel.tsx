@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { calibratedContentScale, type CompanyProfile } from "@/lib/company-types";
 
 type LetterheadSettings = Pick<
@@ -150,12 +150,21 @@ export default function LetterheadCalibrationPanel({
     }
   };
 
-  const calibratedContentStyle = {
+  const contentDensity = calibratedContentScale(settings.letterheadContentScalePercent);
+  const calibratedContentStyle: CSSProperties & {
+    "--doc-density": string;
+    "--doc-line-height": string;
+  } = {
     left: `${(settings.letterheadLeftPaddingMm / 210) * 100}%`,
     right: `${(settings.letterheadRightPaddingMm / 210) * 100}%`,
     top: `${(settings.letterheadTopMarginMm / 297) * 100}%`,
     bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%`,
-    transform: `scaleY(${calibratedContentScale(settings.letterheadContentScalePercent)})`,
+    "--doc-density": String(contentDensity),
+    "--doc-line-height": "calc(1.22 + (var(--doc-density) - 1) * 0.35)",
+    lineHeight: "var(--doc-line-height)",
+    display: "flex",
+    flexDirection: "column",
+    gap: "calc(4px * var(--doc-density))",
   };
 
   return (
@@ -187,7 +196,16 @@ export default function LetterheadCalibrationPanel({
             <Control label="Left padding" value={settings.letterheadLeftPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadLeftPaddingMm", value)} />
             <Control label="Right padding" value={settings.letterheadRightPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadRightPaddingMm", value)} />
           </div>
-          <Control label="Content height scaling" value={settings.letterheadContentScalePercent} min={70} max={100} suffix="%" onChange={(value) => update("letterheadContentScalePercent", value)} />
+          <Control
+            label="Content vertical spacing"
+            value={settings.letterheadContentScalePercent}
+            min={60}
+            max={150}
+            step={5}
+            suffix="%"
+            helperText="< 100% fits more matter on 1 page • > 100% spreads short matter across the page"
+            onChange={(value) => update("letterheadContentScalePercent", value)}
+          />
         </div>
 
         <div className="mx-auto w-full max-w-[190px]">
@@ -197,15 +215,15 @@ export default function LetterheadCalibrationPanel({
             <div className="absolute inset-0 bg-white/10" />
             <div className="absolute left-0 right-0 border-t border-dashed border-amber-600" style={{ top: `${(settings.letterheadTopMarginMm / 297) * 100}%` }} />
             <div className="absolute bottom-0 left-0 right-0 border-t border-dashed border-red-500" style={{ bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%` }} />
-            <div className="absolute origin-top text-[6px]" style={calibratedContentStyle}>
+            <div className="absolute text-[6px]" style={calibratedContentStyle}>
               <p className="border-b border-slate-300 pb-1 text-right font-bold text-slate-800">INVOICE / QUOTATION</p>
-              <div className="mt-2 grid grid-cols-2 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 <div className="h-5 border-b border-slate-300 bg-white/80 p-1 text-slate-600">BILL TO</div>
                 <div className="h-5 border-b border-slate-300 bg-white/80 p-1 text-slate-600">SHIP TO</div>
               </div>
-              <div className="mt-2 h-3 bg-slate-800 p-1 text-white">ITEMS &amp; TAX</div>
+              <div className="h-3 bg-slate-800 p-1 text-white">ITEMS &amp; TAX</div>
               <div className="space-y-1 bg-white/80 p-1"><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /></div>
-              <div className="ml-auto mt-2 h-6 w-2/5 border-t border-slate-400 bg-white/80" />
+              <div className="ml-auto h-6 w-2/5 border-t border-slate-400 bg-white/80" />
             </div>
           </div>
           <p className="mt-1 text-center text-[10px] text-slate-500">Dashed lines mark the safe content area.</p>
@@ -220,14 +238,18 @@ function Control({
   value,
   min,
   max,
+  step,
   suffix,
+  helperText,
   onChange,
 }: {
   label: string;
   value: number;
   min: number;
   max: number;
+  step?: number;
   suffix: string;
+  helperText?: string;
   onChange: (value: number) => void;
 }) {
   return (
@@ -235,11 +257,12 @@ function Control({
       <span className="mb-1.5 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">
         {label}
         <span className="flex items-center gap-1.5">
-          <input type="number" min={min} max={max} value={value} onChange={(event) => onChange(Math.max(min, Math.min(max, Number(event.target.value) || min)))} className={numberClass} />
+          <input type="number" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Math.max(min, Math.min(max, Number(event.target.value) || min)))} className={numberClass} />
           <span className="w-5 text-[10px] font-normal text-slate-500">{suffix}</span>
         </span>
       </span>
-      <input type="range" min={min} max={max} value={value} onChange={(event) => onChange(Number(event.target.value))} className={controlClass} />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} className={controlClass} />
+      {helperText && <p className="mt-1 text-[10px] text-slate-500">{helperText}</p>}
     </label>
   );
 }

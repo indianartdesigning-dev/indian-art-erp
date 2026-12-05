@@ -56,6 +56,31 @@ export function normalizeShipToDetails(input: ShipToInput): ShipToDetails {
   };
 }
 
+export function shipToRegisterDetails(input: ShipToInput) {
+  const shipTo = normalizeShipToDetails(input);
+  const primary = shipTo.name || shipTo.companyName || shipTo.city || "-";
+  const location = shipTo.city || shipTo.address;
+  const normalizedPrimary = primary.replace(/\s+/g, " ").toLocaleLowerCase();
+  const normalizedLocation = location.replace(/\s+/g, " ").toLocaleLowerCase();
+  return {
+    primary,
+    secondary: location && !normalizedPrimary.includes(normalizedLocation) ? location : "",
+    hasData: Boolean(shipTo.name || shipTo.companyName || shipTo.address || shipTo.city),
+  };
+}
+
+export function shipToSearchText(input: ShipToInput): string {
+  const shipTo = normalizeShipToDetails(input);
+  return [
+    shipTo.name,
+    shipTo.companyName,
+    shipTo.address,
+    shipTo.city,
+    shipTo.state,
+    shipTo.pincode,
+  ].filter(Boolean).join(" ");
+}
+
 export function shipToBranchKey(branch: ShipToDetails) {
   const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
   return `${normalize(branch.name)}\u0000${normalize(branch.address)}`;

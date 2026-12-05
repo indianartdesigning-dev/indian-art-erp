@@ -1,4 +1,5 @@
 import Image from "next/image";
+import type { CSSProperties } from "react";
 import type { CompanySnapshot } from "@/lib/company-types";
 import type { DocumentItemValues, DocumentTaxMode } from "@/lib/document-columns";
 import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
@@ -45,10 +46,10 @@ export function TallyGSTStandardHeader({
   isInvoice,
 }: TallyGSTStandardHeaderProps) {
   return (
-    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900">
+    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900" style={densityPadding(8)}>
       {title}
       {isInvoice && (
-        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal">
+        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={densityPadding(4)}>
           ORIGINAL FOR RECIPIENT
         </span>
       )}
@@ -61,6 +62,26 @@ function partyAddress(party: TallyGSTStandardParty) {
     party.address,
     [party.city, party.state, party.pincode].filter(Boolean).join(", "),
   ].filter(Boolean).join("\n");
+}
+
+function stripGstinPrefix(gstin: string | undefined) {
+  return gstin?.replace(/^(?:gstin|gst\s*no\.?)\s*:?\s*/i, "").trim() || "";
+}
+
+function densityPadding(basePixels: number): CSSProperties {
+  return {
+    paddingTop: `calc(${basePixels}px * var(--doc-density, 1))`,
+    paddingBottom: `calc(${basePixels}px * var(--doc-density, 1))`,
+    lineHeight: "var(--doc-line-height, 1.22)",
+  };
+}
+
+function densityMargin(basePixels: number): CSSProperties {
+  return { marginTop: `calc(${basePixels}px * var(--doc-density, 1))` };
+}
+
+function densityRowGap(basePixels: number): CSSProperties {
+  return { rowGap: `calc(${basePixels}px * var(--doc-density, 1))` };
 }
 
 type TallyGSTStandardPartyBlockProps = {
@@ -94,54 +115,57 @@ export function TallyGSTStandardPartyBlock({
     company?.officeAddress,
     [company?.city, company?.state, company?.pincode].filter(Boolean).join(", "),
   ].filter(Boolean).join("\n");
+  const companyGstin = stripGstinPrefix(company?.gstin);
+  const billToGstin = stripGstinPrefix(billTo.gstin);
+  const shipToGstin = stripGstinPrefix(shipTo.gstin);
 
   return (
-    <section data-document-page-one-only={pageOneOnly || undefined} className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.45] text-slate-800">
-      <div className="border-r border-slate-800 p-4">
-        <div className="min-h-24">
+    <section data-document-page-one-only={pageOneOnly || undefined} className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
+      <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
+        <div className="min-h-24" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
           <h2 className="text-[13px] font-bold tracking-wide text-slate-950">{company?.companyName || "Indian Art"}</h2>
-          <p className="mt-1 whitespace-pre-line leading-relaxed">{companyAddress || "-"}</p>
-          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5">
-            <p><span className="font-semibold">GSTIN:</span> {company?.gstin || "-"}</p>
+          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{companyAddress || "-"}</p>
+          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5" style={{ ...densityMargin(4), ...densityRowGap(2) }}>
+            <p><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
             <p><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
             <p className="min-w-0 break-words"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
             <p><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
           </div>
         </div>
-        <div className="mt-2 border-t border-slate-400 pt-2">
+        <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
           <h3 className="font-bold uppercase tracking-wider text-slate-950">Bill To</h3>
-          <p className="mt-1 font-bold text-slate-950">{billTo.name || "-"}</p>
+          <p className="mt-1 font-bold text-slate-950" style={densityMargin(4)}>{billTo.name || "-"}</p>
           {billTo.companyName && <p className="font-medium">{billTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line leading-relaxed">{partyAddress(billTo) || "-"}</p>
-          <p className="mt-1"><span className="font-semibold">GSTIN:</span> {billTo.gstin || "-"}</p>
+          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{partyAddress(billTo) || "-"}</p>
+          <p className="mt-1" style={densityMargin(4)}><span className="font-semibold">GSTIN:</span> {billToGstin || "-"}</p>
           <p><span className="font-semibold">Place of Supply:</span> {placeOfSupply || "-"}</p>
         </div>
       </div>
-      <div className="p-4">
-        <div className="grid min-h-24 grid-cols-2 content-start gap-x-3 gap-y-2">
+      <div className="px-4 py-1.5" style={densityPadding(6)}>
+        <div className="grid min-h-24 grid-cols-2 content-start gap-x-3 gap-y-1" style={{ rowGap: "calc(4px * var(--doc-density, 1))", minHeight: "calc(96px * var(--doc-density, 1))" }}>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">{documentNumberLabel}</p>
-            <p className="mt-0.5 break-words font-bold text-slate-950">{documentNumber || "-"}</p>
+            <p className="mt-0.5 break-words font-bold text-slate-950" style={densityMargin(2)}>{documentNumber || "-"}</p>
           </div>
           <div>
             <p className="font-semibold text-slate-600">{documentDateLabel}</p>
-            <p className="mt-0.5 font-bold text-slate-950">{documentDate || "-"}</p>
+            <p className="mt-0.5 font-bold text-slate-950" style={densityMargin(2)}>{documentDate || "-"}</p>
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">Payment Terms</p>
-            <p className="mt-0.5 whitespace-pre-line">{paymentTerms || "-"}</p>
+            <p className="mt-0.5 whitespace-pre-line" style={densityMargin(2)}>{paymentTerms || "-"}</p>
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">Ref.</p>
-            <p className="mt-0.5 break-words">{reference || "-"}</p>
+            <p className="mt-0.5 break-words" style={densityMargin(2)}>{reference || "-"}</p>
           </div>
         </div>
-        <div className="mt-2 border-t border-slate-400 pt-2">
+        <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
           <h3 className="font-bold uppercase tracking-wider text-slate-950">Ship To</h3>
-          <p className="mt-1 font-bold text-slate-950">{shipTo.name || "-"}</p>
+          <p className="mt-1 font-bold text-slate-950" style={densityMargin(4)}>{shipTo.name || "-"}</p>
           {shipTo.companyName && <p className="font-medium">{shipTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line leading-relaxed">{partyAddress(shipTo) || "-"}</p>
-          {shipTo.gstin && <p className="mt-1"><span className="font-semibold">GSTIN:</span> {shipTo.gstin}</p>}
+          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{partyAddress(shipTo) || "-"}</p>
+          {shipToGstin && <p className="mt-1" style={densityMargin(4)}><span className="font-semibold">GSTIN:</span> {shipToGstin}</p>}
         </div>
       </div>
     </section>
@@ -214,7 +238,7 @@ export function TallyGSTStandardSummary({
   ];
 
   return (
-    <section className="text-[10px] leading-4 text-slate-900">
+    <section className="text-[10px] leading-[1.28] text-slate-900" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col style={{ width: "6%" }} />
@@ -227,15 +251,15 @@ export function TallyGSTStandardSummary({
           {summaryRows.map(([label, amount, isGrandTotal]) => (
             <tr key={label} className={isGrandTotal ? "font-bold" : ""}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={4} className="border border-black px-1.5 py-1 text-right text-[11px] uppercase tracking-wide" style={{ backgroundColor: "#dce8d3" }}>{label}</th>
+                <th colSpan={4} className="border border-black px-2 py-0.5 text-right text-[11px] uppercase tracking-wide" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
-                  <th className="border-x border-b border-slate-300 px-1.5 py-0.5 text-right">{label}</th>
-                  <td className="border-b border-slate-300 px-1.5 py-0.5 text-right">-</td>
+                  <th className="border-x border-b border-slate-300 px-2 py-0.5 text-right" style={densityPadding(2)}>{label}</th>
+                  <td className="border-b border-slate-300 px-2 py-0.5 text-right" style={densityPadding(2)}>-</td>
                 </>
               )}
-              <td className={`border border-black px-1.5 py-1 text-right tabular-nums ${label === "GRAND TOTAL" ? "text-[11px]" : "border-slate-300 px-1.5 py-0.5"}`} style={label === "GRAND TOTAL" ? { backgroundColor: "#dce8d3" } : undefined}>
+              <td className={`border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "text-[11px]" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...densityPadding(2), backgroundColor: "#dce8d3" } : densityPadding(2)}>
                 {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
               </td>
             </tr>
@@ -264,8 +288,9 @@ export function TallyGSTStandardTaxSummary({
     <section
       data-document-repeated-summary={repeatedSummary || undefined}
       className="bg-white text-slate-900"
+      style={{ lineHeight: "var(--doc-line-height, 1.22)" }}
     >
-      <table className="w-full table-fixed border-collapse text-[8px] leading-tight">
+      <table className="w-full table-fixed border-collapse text-[8px] leading-tight" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
         <colgroup>
           <col style={{ width: "14%" }} />
           <col style={{ width: "18%" }} />
@@ -277,54 +302,54 @@ export function TallyGSTStandardTaxSummary({
         </colgroup>
         <thead>
           <tr>
-            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold uppercase tracking-wide" style={{ backgroundColor: "#dce8d3" }}>HSN/SAC</th>
-            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>Taxable Value</th>
-            <th colSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
-            <th colSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>SGST</th>
-            <th rowSpan={2} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold uppercase tracking-wide" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>HSN/SAC</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>Taxable Value</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>SGST</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
           </tr>
           <tr>
             {["Rate", "Amount", "Rate", "Amount"].map((label, index) => (
-              <th key={`${label}-${index}`} className="border border-black px-1 py-1 text-center align-middle font-semibold" style={{ backgroundColor: "#dce8d3" }}>{label}</th>
+              <th key={`${label}-${index}`} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {breakdown.map((row, index) => (
             <tr key={`${row.hsn}-${row.gstRate}-${index}`}>
-              <td className="border border-black px-1 py-1 text-center">{row.hsn}</td>
-              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.taxableValue)}</td>
-              <td className="border border-black px-1 py-1 text-center">{taxMode === "interstate" ? `${row.gstRate}%` : `${row.cgstRate}%`}</td>
-              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxMode === "interstate" ? row.igstAmount : row.cgstAmount)}</td>
+              <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{row.hsn}</td>
+              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.taxableValue)}</td>
+              <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{taxMode === "interstate" ? `${row.gstRate}%` : `${row.cgstRate}%`}</td>
+              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxMode === "interstate" ? row.igstAmount : row.cgstAmount)}</td>
               {taxMode === "interstate" ? (
-                <td colSpan={2} className="border border-black px-1 py-1 text-center">-</td>
+                <td colSpan={2} className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>-</td>
               ) : (
                 <>
-                  <td className="border border-black px-1 py-1 text-center">{row.sgstRate}%</td>
-                  <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.sgstAmount)}</td>
+                  <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{row.sgstRate}%</td>
+                  <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.sgstAmount)}</td>
                 </>
               )}
-              <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(row.totalTax)}</td>
+              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.totalTax)}</td>
             </tr>
           ))}
           <tr className="font-bold">
-            <th className="border border-black px-1 py-1 text-left">Total</th>
-            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxableAmount)}</td>
-            <td className="border border-black px-1 py-1" />
-            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(taxMode === "interstate" ? igst : cgst)}</td>
+            <th className="border border-black px-2 py-0.5 text-left" style={densityPadding(2)}>Total</th>
+            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxableAmount)}</td>
+            <td className="border border-black px-2 py-0.5" style={densityPadding(2)} />
+            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxMode === "interstate" ? igst : cgst)}</td>
             {taxMode === "interstate" ? (
-              <td colSpan={2} className="border border-black px-1 py-1" />
+              <td colSpan={2} className="border border-black px-2 py-0.5" style={densityPadding(2)} />
             ) : (
               <>
-                <td className="border border-black px-1 py-1" />
-                <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(sgst)}</td>
+                <td className="border border-black px-2 py-0.5" style={densityPadding(2)} />
+                <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(sgst)}</td>
               </>
             )}
-            <td className="border border-black px-1 py-1 text-right tabular-nums">{currency(totalTax)}</td>
+            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(totalTax)}</td>
           </tr>
         </tbody>
       </table>
-      <div className="border-x border-b border-black px-3 py-1.5 text-[10px] leading-4">
+      <div className="border-x border-b border-black px-2 py-0.5 text-[10px] leading-[1.28]" style={densityPadding(2)}>
         <p className="font-bold uppercase tracking-wide">Total Amount (in words)</p>
         <p className="font-bold">{amountInIndianWords(grandTotal)}</p>
       </div>
@@ -344,26 +369,27 @@ export function TallyGSTStandardFooter({
   return (
     <section
       data-document-repeated-footer={repeatedFooter || undefined}
-      className="grid grid-cols-[1fr_1.35fr_1fr] border border-black bg-white text-[9px] leading-4 text-slate-900"
+      className={`grid ${terms.length > 0 ? "grid-cols-[1fr_1.35fr_1fr]" : "grid-cols-2"} border border-black bg-white text-[9px] leading-4 text-slate-900`}
+      style={{ lineHeight: "var(--doc-line-height, 1.22)" }}
     >
-      <div className="p-2">
+      <div className="px-2 py-0.5" style={densityPadding(2)}>
         <h3 className="font-bold uppercase tracking-wider text-slate-950">Bank Details</h3>
-        <div className="mt-1 grid grid-cols-1 gap-y-0.5">
+        <div className="mt-1 grid grid-cols-1 gap-y-0.5" style={{ ...densityMargin(4), ...densityRowGap(2) }}>
           <p><span className="font-semibold">Name:</span> {company?.companyName || "Indian Art"}</p>
           <p><span className="font-semibold">IFSC Code:</span> {company?.ifsc || "-"}</p>
           <p><span className="font-semibold">Account No:</span> {company?.accountNumber || "-"}</p>
           <p><span className="font-semibold">Bank:</span> {company?.bankName || "-"}</p>
         </div>
       </div>
-      <div className="border-x border-black p-2">
-        <h3 className="font-bold uppercase tracking-wider text-slate-950">Terms and Conditions</h3>
-        {terms.length > 0 ? (
-          <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-            {terms.map((term, index) => <li key={`${index}-${term}`}>{term}</li>)}
+      {terms.length > 0 && (
+        <div className="border-x border-black px-2 py-0.5" style={densityPadding(2)}>
+          <h3 className="font-bold uppercase tracking-wider text-slate-950">Terms and Conditions</h3>
+          <ol className="mt-1 list-decimal space-y-0.5 pl-4" style={densityMargin(4)}>
+            {terms.map((term, index) => <li key={`${index}-${term}`} style={index > 0 ? densityMargin(2) : undefined}>{term}</li>)}
           </ol>
-        ) : <p className="mt-1">-</p>}
-      </div>
-      <div className="flex flex-col items-center p-2 text-center">
+        </div>
+      )}
+      <div className="flex flex-col items-center p-2 text-center" style={densityPadding(8)}>
         {company?.companySealSignature && (
           <>
             <Image
@@ -374,7 +400,7 @@ export function TallyGSTStandardFooter({
               unoptimized
               className="h-20 w-full max-w-40 object-contain"
             />
-            <p className="mt-1 font-semibold">Authorised Signatory</p>
+            <p className="mt-1 font-semibold" style={densityMargin(4)}>Authorised Signatory</p>
             {company.authorisedSignatoryName && <p>{company.authorisedSignatoryName}</p>}
             {company.authorisedSignatoryDesignation && <p>{company.authorisedSignatoryDesignation}</p>}
           </>

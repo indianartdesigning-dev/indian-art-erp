@@ -24,6 +24,8 @@ import { itemDescriptionForDocument, renderProductDescriptionHtml } from "@/lib/
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import {
   normalizeShipToDetails,
+  shipToRegisterDetails,
+  shipToSearchText,
   shipToFromBillTo,
   uniqueShipToBranches,
   upsertShipToBranch,
@@ -664,7 +666,7 @@ export default function QuotationsPage() {
     const query = search.trim().toLowerCase();
     if (!query) return quotations;
     return quotations.filter((quotation) =>
-      `${quotation.quotationNumber} ${quotation.clientName} ${quotation.companyName} ${quotation.companySnapshot?.companyName ?? ""} ${quotation.convertedInvoiceNumber ?? ""} ${quotation.status}`
+      `${quotation.quotationNumber} ${quotation.clientName} ${quotation.companyName} ${quotation.companySnapshot?.companyName ?? ""} ${quotation.convertedInvoiceNumber ?? ""} ${quotation.status} ${shipToSearchText(quotation.shipTo)}`
         .toLowerCase()
         .includes(query)
     );
@@ -1277,19 +1279,20 @@ export default function QuotationsPage() {
           </div>
           <label className="w-full sm:max-w-sm">
             <span className="sr-only">Search quotations</span>
-            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search quote no. or client" className={inputClassName} />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search quote no., client, or ship-to site" className={inputClassName} />
           </label>
         </div>
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px]">
+            <table className="w-full min-w-[1100px]">
               <thead className="bg-slate-50">
                 <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <th className="px-4 py-3.5">Quotation No.</th>
                   <th className="px-4 py-3.5">Date</th>
                   <th className="px-4 py-3.5">Company</th>
                   <th className="px-4 py-3.5">Client</th>
+                  <th className="px-4 py-3.5">Ship To</th>
                   <th className="px-4 py-3.5">Items</th>
                   <th className="px-4 py-3.5 text-right">Grand Total</th>
                   <th className="px-4 py-3.5">Status</th>
@@ -1298,10 +1301,12 @@ export default function QuotationsPage() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
                 ) : filteredQuotations.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">{search ? "No quotations match your search." : "No quotations yet. Create a quotation to get started."}</td></tr>
-                ) : pagedQuotations.map((quotation) => (
+                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">{search ? "No quotations match your search." : "No quotations yet. Create a quotation to get started."}</td></tr>
+                ) : pagedQuotations.map((quotation) => {
+                  const shipTo = shipToRegisterDetails(quotation.shipTo);
+                  return (
                   <tr key={quotation.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                     <td className="px-4 py-4 font-semibold text-slate-900">{quotation.quotationNumber}</td>
                     <td className="px-4 py-4 text-sm text-slate-600">{formatDate(quotation.quotationDate)}</td>
@@ -1309,6 +1314,12 @@ export default function QuotationsPage() {
                     <td className="px-4 py-4">
                       <p className="text-sm font-semibold">{quotation.clientName}</p>
                       <p className="mt-0.5 text-xs text-slate-500">{quotation.companyName || quotation.city || "-"}</p>
+                    </td>
+                    <td className="px-4 py-4">
+                      {shipTo.hasData ? <>
+                        <p className="text-sm font-semibold text-slate-900">{shipTo.primary}</p>
+                        {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
+                      </> : <p className="text-sm font-semibold text-slate-400">-</p>}
                     </td>
                     <td className="px-4 py-4 text-sm text-slate-600">{quotation.itemCount ?? quotation.items?.length ?? 0}</td>
                     <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{formatCurrency(quotation.grandTotal)}</td>
@@ -1326,7 +1337,8 @@ export default function QuotationsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1682,7 +1694,6 @@ export default function QuotationsPage() {
                 letterheadImage: "",
                 letterheadTopMarginMm: 0,
                 letterheadBottomMarginMm: 0,
-                letterheadContentScalePercent: 100,
               }}
               className={selectedQuotationTemplate.layout === "tally-classic" ? "border border-slate-200" : selectedQuotationTemplate.layout === "elegant-gold" ? "border border-amber-700 font-serif" : ""}
               style={{ fontFamily: selectedQuotationTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}

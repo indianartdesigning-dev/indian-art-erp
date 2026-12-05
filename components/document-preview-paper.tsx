@@ -54,9 +54,15 @@ export default function DocumentPreviewPaper({
     letterheadContentScalePercent,
   } = letterheadSettings;
   const contentScale = calibratedContentScale(letterheadContentScalePercent);
-  const contentScaleStyle: React.CSSProperties | undefined = contentScale < 1
-    ? { transform: `scaleY(${contentScale})`, transformOrigin: "top" }
-    : undefined;
+  const contentDensityStyle: React.CSSProperties & {
+    "--doc-density": string;
+    "--doc-line-height": string;
+  } = {
+    "--doc-density": String(contentScale),
+    "--doc-line-height": "calc(1.22 + (var(--doc-density) - 1) * 0.35)",
+    lineHeight: "var(--doc-line-height)",
+  };
+  const densitySectionGap = "calc(1px * var(--doc-density, 1))";
   const childElements = Children.toArray(children);
   const tableIndex = childElements.findIndex((child) =>
     isValidElement(child) && child.type === DocumentItemPreviewTable
@@ -84,17 +90,39 @@ export default function DocumentPreviewPaper({
   const afterTable = allAfterTable.filter(
     (child) => child !== repeatedFooterChild && child !== repeatedSummaryChild,
   );
-  const pageLayoutKey = `${documentNumber}:${itemCount}:${topMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${letterheadContentScalePercent}`;
+  const summarySection = afterTable.length > 0
+    ? <div key="document-summary" className="flow-root shrink-0" style={{ marginTop: densitySectionGap }}>{afterTable}</div>
+    : null;
+  const taxSummarySection = repeatedSummaryChild
+    ? <div key="document-tax-summary" className="flow-root shrink-0" style={{ marginTop: densitySectionGap }}>{repeatedSummaryChild}</div>
+    : null;
+  const footerSection = repeatedFooterChild
+    ? <div key="document-footer" className="flow-root shrink-0" style={{ marginTop: densitySectionGap }}>{repeatedFooterChild}</div>
+    : null;
+  const trailingSections = [summarySection, taxSummarySection, footerSection]
+    .filter((section): section is ReactElement => section !== null);
+  const pageLayoutKey = `${documentNumber}:${itemCount}:${tallyGSTStandard}:${topMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${letterheadContentScalePercent}`;
   const [pagination, setPagination] = useState({
     key: pageLayoutKey,
     pageSizes: [itemCount],
     separateSummaryPage: false,
+    sectionPageIndexes: [] as number[],
   });
   const [previewScale, setPreviewScale] = useState(1);
   const [measurementEnabled, setMeasurementEnabled] = useState(false);
   const pageSizes = pagination.key === pageLayoutKey ? pagination.pageSizes : [itemCount];
   const separateSummaryPage = pagination.key === pageLayoutKey && pagination.separateSummaryPage;
-  const pageCount = pageSizes.length + (separateSummaryPage ? 1 : 0);
+  const trailingSectionCount = (afterTable.length > 0 ? 1 : 0)
+    + (repeatedSummaryChild ? 1 : 0)
+    + (repeatedFooterChild ? 1 : 0);
+  const sectionPageIndexes = pagination.key === pageLayoutKey
+    && pagination.sectionPageIndexes.length === trailingSectionCount
+    ? pagination.sectionPageIndexes
+    : Array.from({ length: trailingSectionCount }, () => pageSizes.length - 1);
+  const pageCount = Math.max(
+    pageSizes.length + (separateSummaryPage ? 1 : 0),
+    sectionPageIndexes.reduce((count, pageIndex) => Math.max(count, pageIndex + 1), 0),
+  );
   const beforeTable = (tableIndex >= 0 ? childElements.slice(0, tableIndex) : childElements)
     .filter((child) => child !== pageHeaderChild);
   const repeatedBeforeTable = beforeTable.filter(
@@ -175,9 +203,15 @@ export default function DocumentPreviewPaper({
       const introHeight = measurementIntroRef.current?.getBoundingClientRect().height ?? 0;
       const repeatedHeaderHeight = measurementRepeatedHeaderRef.current?.getBoundingClientRect().height ?? 0;
       const footerHeight = measurementFooterRef.current?.getBoundingClientRect().height ?? 0;
-      const repeatedSectionsHeight = (measurementRepeatedFooterRef.current?.getBoundingClientRect().height ?? 0)
-        + (measurementRepeatedSummaryRef.current?.getBoundingClientRect().height ?? 0);
-      const hasFinalSections = afterTable.length > 0 || repeatedSectionsHeight > 0;
+      const repeatedSummaryHeight = measurementRepeatedSummaryRef.current?.getBoundingClientRect().height ?? 0;
+      const repeatedFooterHeight = measurementRepeatedFooterRef.current?.getBoundingClientRect().height ?? 0;
+      const sectionHeights = [
+        ...(afterTable.length > 0 ? [footerHeight] : []),
+        ...(repeatedSummaryChild ? [repeatedSummaryHeight] : []),
+        ...(repeatedFooterChild ? [repeatedFooterHeight] : []),
+      ];
+      const repeatedSectionsHeight = repeatedFooterHeight + repeatedSummaryHeight;
+      const hasFinalSections = sectionHeights.length > 0;
 
       const fitFromStart = (
         start: number,
@@ -245,7 +279,35 @@ export default function DocumentPreviewPaper({
 
       let nextPageSizes: number[];
       let nextSeparateSummaryPage = false;
-      if (rowHeights.length === 0) {
+      let nextSectionPageIndexes: number[] = [];
+      if (tallyGSTStandard) {
+        nextPageSizes = packRows(rowHeights.length);
+        if (nextPageSizes.length === 0) nextPageSizes = [0];
+        let currentPageIndex = nextPageSizes.length - 1;
+        const currentPageStart = nextPageSizes
+          .slice(0, currentPageIndex)
+          .reduce((total, count) => total + count, 0);
+        const currentPageItemCount = nextPageSizes[currentPageIndex] ?? 0;
+        let usedHeight = currentPageIndex === 0 ? introHeight : repeatedHeaderHeight;
+        if (currentPageItemCount > 0 || rowHeights.length === 0) usedHeight += tableChromeHeight;
+        for (let index = currentPageStart; index < currentPageStart + currentPageItemCount; index += 1) {
+          usedHeight += rowHeights[index];
+        }
+        let availableHeight = currentPageIndex === 0 && nextPageSizes.length === 1
+          ? finalPageAvailableHeight
+          : currentPageIndex === 0 ? firstPageAvailableHeight : finalPageAvailableHeight;
+
+        for (const sectionHeight of sectionHeights) {
+          if (usedHeight + sectionHeight > availableHeight) {
+            currentPageIndex = nextPageSizes.length;
+            nextPageSizes.push(0);
+            usedHeight = repeatedHeaderHeight;
+            availableHeight = finalPageAvailableHeight;
+          }
+          nextSectionPageIndexes.push(currentPageIndex);
+          usedHeight += sectionHeight;
+        }
+      } else if (rowHeights.length === 0) {
         nextPageSizes = [0];
       } else if (!hasFinalSections) {
         nextPageSizes = packRows(rowHeights.length);
@@ -303,12 +365,16 @@ export default function DocumentPreviewPaper({
       setPagination((current) => {
         const samePageSizes = current.pageSizes.length === nextPageSizes.length
           && current.pageSizes.every((size, index) => size === nextPageSizes[index]);
+        const sameSectionPageIndexes = current.sectionPageIndexes.length === nextSectionPageIndexes.length
+          && current.sectionPageIndexes.every((pageIndex, index) => pageIndex === nextSectionPageIndexes[index]);
         if (current.key === pageLayoutKey && samePageSizes
-          && current.separateSummaryPage === nextSeparateSummaryPage) return current;
+          && current.separateSummaryPage === nextSeparateSummaryPage
+          && sameSectionPageIndexes) return current;
         return {
           key: pageLayoutKey,
           pageSizes: nextPageSizes,
           separateSummaryPage: nextSeparateSummaryPage,
+          sectionPageIndexes: nextSectionPageIndexes,
         };
       });
       const resolvePrintPreparation = pendingPrintPreparationRef.current;
@@ -361,7 +427,7 @@ export default function DocumentPreviewPaper({
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [afterTable.length, itemCount, itemTable, measurementEnabled, pageCount, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild]);
+  }, [afterTable.length, itemCount, itemTable, measurementEnabled, pageCount, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild, tallyGSTStandard]);
 
   return (
     <div
@@ -390,7 +456,7 @@ export default function DocumentPreviewPaper({
         className={`pointer-events-none invisible fixed left-[-10000px] top-0 ${tallyGSTStandard ? "w-[190mm]" : "w-[210mm]"} ${className ?? ""}`}
         style={{ ...style, width: tallyGSTStandard ? "190mm" : "210mm" }}
       >
-        <div className="w-full" style={contentScaleStyle}>
+        <div data-doc-density-root className="w-full" style={contentDensityStyle}>
           <div ref={measurementIntroRef} className="flow-root">
             {pageHeader}
             {beforeTable}
@@ -404,15 +470,15 @@ export default function DocumentPreviewPaper({
               {cloneElement(itemTable, { items, hasAnySize })}
             </div>
           )}
-          <div ref={measurementFooterRef} className="flow-root">{afterTable}</div>
+          <div ref={measurementFooterRef} className="flow-root">{summarySection}</div>
           {repeatedSummaryChild && (
             <div ref={measurementRepeatedSummaryRef} className="flow-root">
-              {repeatedSummaryChild}
+              {taxSummarySection}
             </div>
           )}
           {repeatedFooterChild && (
             <div ref={measurementRepeatedFooterRef} className="flow-root">
-              {repeatedFooterChild}
+              {footerSection}
             </div>
           )}
         </div>
@@ -421,7 +487,7 @@ export default function DocumentPreviewPaper({
         const pageItemCount = pageSizes[pageIndex] ?? 0;
         const hasItemTable = Boolean(itemTable)
           && pageIndex < pageSizes.length
-          && (itemCount === 0 || pageItemCount > 0);
+          && (itemCount === 0 ? pageIndex === 0 : pageItemCount > 0);
         const pageItemStart = pageSizes.slice(0, pageIndex).reduce((total, count) => total + count, 0);
         const pageItems = hasItemTable ? items.slice(pageItemStart, pageItemStart + pageItemCount) : [];
         const isFirstPage = pageIndex === 0;
@@ -466,9 +532,10 @@ export default function DocumentPreviewPaper({
               style={contentAreaStyle}
             >
               <div
+                data-doc-density-root
                 data-document-preview-content
-                className={tallyGSTStandard ? "flex h-full w-full flex-col" : "w-full"}
-                style={contentScaleStyle}
+                className={tallyGSTStandard ? "flex h-full w-full flex-col justify-start" : "w-full"}
+                style={contentDensityStyle}
               >
                 {isFirstPage && (
                   <div className={tallyGSTStandard ? "flow-root shrink-0" : "flow-root"}>
@@ -488,25 +555,20 @@ export default function DocumentPreviewPaper({
                   itemIndexOffset: pageItemStart,
                   hasAnySize,
                 })}
+                {tallyGSTStandard && trailingSections.flatMap((section, sectionIndex) =>
+                  sectionPageIndexes[sectionIndex] === pageIndex ? [section] : []
+                )}
                 {tallyGSTStandard && !isLastPage && (
                   <div className="mt-auto shrink-0 border-t border-slate-300 py-1 text-center text-[8px] leading-3 text-slate-500">
                     Page {pageIndex + 1} of {pageCount} | Continued on next page...
                   </div>
                 )}
-                {isLastPage && (
-                  <div className={tallyGSTStandard ? "mt-auto flow-root shrink-0" : "flow-root"}>
-                    {afterTable}
-                  </div>
-                )}
-                {isLastPage && repeatedSummaryChild && (
-                  <div className="flow-root shrink-0">
-                    {repeatedSummaryChild}
-                  </div>
-                )}
-                {isLastPage && repeatedFooterChild && (
-                  <div className="flow-root shrink-0">
-                    {repeatedFooterChild}
-                  </div>
+                {!tallyGSTStandard && isLastPage && (
+                  <>
+                    {summarySection}
+                    {taxSummarySection}
+                    {footerSection}
+                  </>
                 )}
               </div>
             </div>

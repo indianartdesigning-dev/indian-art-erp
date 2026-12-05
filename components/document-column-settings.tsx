@@ -1,6 +1,6 @@
 "use client";
 
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, type Dispatch, type SetStateAction, useEffect, useMemo, useState } from "react";
 import {
   activeDocumentColumnLayout,
   defaultDocumentColumnSettings,
@@ -59,7 +59,17 @@ type DocumentColumnSettingsState = {
 
 const inputClass = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100";
 const buttonClass = "rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
-const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-0.5 [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4";
+const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-[calc(2px*var(--doc-density,1))] [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4";
+
+function documentDensityCellStyle(basePaddingPx: number): CSSProperties {
+  return {
+    paddingTop: `calc(${basePaddingPx}px * var(--doc-density, 1))`,
+    paddingBottom: `calc(${basePaddingPx}px * var(--doc-density, 1))`,
+    lineHeight: "var(--doc-line-height, 1.22)",
+  };
+}
+
+const documentDensitySectionGap = "calc(1px * var(--doc-density, 1))";
 
 function newId() {
   return `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -613,13 +623,14 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   if (layoutVariant === "tally-gst-standard") {
     return (
       <div
-        className="min-h-0 flex-1 overflow-x-auto"
+        className="overflow-x-auto"
         style={{
           paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined,
           paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined,
+          marginTop: documentDensitySectionGap,
         }}
       >
-        <table data-tally-gst-standard-items className="h-full w-full table-fixed border-collapse border border-slate-500 text-[10px] leading-tight">
+        <table data-tally-gst-standard-items className="w-full table-fixed border-collapse border border-slate-500 text-[10.5px] leading-[1.28]" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
           <colgroup>
             <col style={{ width: "6%" }} />
             <col style={{ width: "52%" }} />
@@ -629,11 +640,11 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
           </colgroup>
           <thead className="bg-slate-100 text-slate-900">
             <tr>
-              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-900">S.NO.</th>
-              <th className="border border-slate-800 bg-slate-100 px-2.5 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-900">ITEMS</th>
-              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">QTY.</th>
-              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">RATE</th>
-              <th className="border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900">AMOUNT</th>
+              <th className="border border-slate-800 bg-slate-100 px-2 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>S.NO.</th>
+              <th className="border border-slate-800 bg-slate-100 px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>ITEMS</th>
+              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>QTY.</th>
+              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>RATE</th>
+              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>AMOUNT</th>
             </tr>
           </thead>
           <tbody>
@@ -644,22 +655,22 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
               const sizeValues = itemSizeValues(item);
               return (
                 <tr key={index} className="text-slate-900">
-                  <td className="border border-slate-500 px-1.5 py-1 text-center align-top tabular-nums">{itemIndexOffset + index + 1}</td>
-                  <td className="border border-slate-500 px-2.5 py-1 align-top">
-                    <p className="font-bold text-slate-950">{item.productName || "-"}</p>
-                    {sizeLabel && <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-600">{sizeLabel}</p>}
+                  <td className="border border-slate-500 px-2 py-1 text-center align-top tabular-nums" style={documentDensityCellStyle(4)}>{itemIndexOffset + index + 1}</td>
+                  <td className="border border-slate-500 px-2 py-1 align-top" style={documentDensityCellStyle(4)}>
+                    <p className="text-[10.5px] leading-[1.28] font-bold text-slate-950" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>{item.productName || "-"}</p>
+                    {sizeLabel && <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-600" style={{ marginTop: "calc(2px * var(--doc-density, 1))" }}>{sizeLabel}</p>}
                     {(sizeValues.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-[10px] text-slate-600">({sizeValues.pieces} Pcs)</span>}
-                    <div data-product-description className={`mt-0.5 ${productDescriptionClass} text-[11px] leading-snug text-slate-600`} style={{ fontSize: "11px" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
+                    <div data-product-description className={`mt-0.5 ${productDescriptionClass} text-[10.5px] leading-[1.28] text-slate-600`} style={{ fontSize: "10.5px", marginTop: "calc(2px * var(--doc-density, 1))", lineHeight: "var(--doc-line-height, 1.22)" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
                   </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top tabular-nums">
+                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top" style={documentDensityCellStyle(4)}>
                     <span className="block">{Number(item.quantity || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 })}</span>
                     <span className="block text-slate-600">{item.unit || "-"}</span>
                   </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top tabular-nums">
+                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top" style={documentDensityCellStyle(4)}>
                     <span className="block">{currency(Number(item.rate) || 0)}</span>
                     <span className="block text-slate-600">per {item.unit || "unit"}</span>
                   </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right align-top font-semibold tabular-nums">{currency(amount)}</td>
+                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top font-semibold" style={documentDensityCellStyle(4)}>{currency(amount)}</td>
                 </tr>
               );
             })}
@@ -731,18 +742,18 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   const isNowrapColumn = (column: DocumentColumn) => ["quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
     || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
   const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1 py-1.5";
-  return <div className="overflow-x-auto py-2" style={{ paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined, paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined }}>
-    <table className={`w-full table-fixed border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined }}>
+  return <div className="overflow-x-auto py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined, paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined }}>
+    <table className={`w-full table-fixed border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "var(--doc-line-height, 1.22)" }}>
       <colgroup>{visibleColumns.map((column) => <col key={column.id} style={{ width: `${columnWidth(column)}%` }} />)}</colgroup>
       <thead className={`border-b border-slate-300 text-left font-semibold uppercase ${layout === "tally-classic" ? "text-white" : ""}`} style={{ color: layout === "tally-classic" ? template.accentText : template.accent, backgroundColor: layout === "tally-classic" ? template.accent : undefined }}>
-        <tr>{visibleColumns.map((column) => <th key={column.id} className={`${isNowrapColumn(column) ? "whitespace-normal break-words text-[10px] leading-tight" : "whitespace-normal break-words"} ${spacingClass(column)} ${alignmentClass(column, true)}`}>{documentColumnLabel(column, items)}</th>)}</tr>
+        <tr>{visibleColumns.map((column) => <th key={column.id} className={`${isNowrapColumn(column) ? "whitespace-normal break-words text-[10px] leading-tight" : "whitespace-normal break-words"} ${spacingClass(column)} ${alignmentClass(column, true)}`} style={documentDensityCellStyle(6)}>{documentColumnLabel(column, items)}</th>)}</tr>
       </thead>
       <tbody>{items.map((item, index) => <tr key={index} className={`border-b border-slate-100 text-slate-700 ${layout === "tally-classic" && index % 2 === 1 ? "bg-slate-50" : ""}`}>
         {visibleColumns.map((column) => {
           const productDescription = column.id === "description" ? renderProductDescriptionHtml(item.productDescription) : "";
           const itemSize = itemSizeValues(item);
           const sizeValue = formatItemSizeValue(item);
-          return <td key={column.id} className={`${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums ${alignmentClass(column)}`}>
+          return <td key={column.id} className={`${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums ${alignmentClass(column)}`} style={documentDensityCellStyle(6)}>
             {column.id === "description" ? <>
               <div>{item.productName}</div>
               <div data-product-description className={productDescriptionClass} dangerouslySetInnerHTML={{ __html: productDescription }} />

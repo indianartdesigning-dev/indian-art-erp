@@ -25,6 +25,8 @@ import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } fr
 import { snapshotCompany } from "@/lib/company-types";
 import {
   normalizeShipToDetails,
+  shipToRegisterDetails,
+  shipToSearchText,
   shipToFromBillTo,
   uniqueShipToBranches,
   upsertShipToBranch,
@@ -607,7 +609,7 @@ export default function InvoicesPage() {
     const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
     return invoices.filter((invoice) => {
       const matchesStatus = statusFilter === "All" || invoice.status === statusFilter;
-      const matchesQuery = !query || `${invoice.invoiceNumber} ${invoice.billTo.name} ${invoice.billTo.companyName} ${invoice.companySnapshot.companyName}`.toLowerCase().includes(query);
+      const matchesQuery = !query || `${invoice.invoiceNumber} ${invoice.billTo.name} ${invoice.billTo.companyName} ${invoice.companySnapshot.companyName} ${shipToSearchText(invoice.shipTo)}`.toLowerCase().includes(query);
       const matchesDateRange = !invalidDateRange
         && (!fromDate || invoice.invoiceDate >= fromDate)
         && (!toDate || invoice.invoiceDate <= toDate);
@@ -1257,7 +1259,7 @@ export default function InvoicesPage() {
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div><h2 className="font-semibold">Invoice register</h2><p className="mt-0.5 text-sm text-slate-500">{filteredInvoices.length} shown · {invoices.length} saved {invoices.length === 1 ? "invoice" : "invoices"}</p></div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(240px,1fr)_180px]">
-            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no. or client" className={inputClass} />
+            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no., client, or ship-to site" className={inputClass} />
             <select aria-label="Filter invoice status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as InvoiceStatus | "All"); setListPage(1); }} className={inputClass}><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
           </div>
         </div>
@@ -1272,15 +1274,29 @@ export default function InvoicesPage() {
         </div>
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto"><table className="w-full min-w-[1100px]">
-            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5">Date</th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5">Company</th><th className="px-4 py-3.5">Bill To</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full min-w-[1250px]">
+            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5">Date</th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5">Company</th><th className="px-4 py-3.5">Client</th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
             <tbody>
-              {loading ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => (
+              {loading ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
+                const shipTo = shipToRegisterDetails(invoice.shipTo);
+                return (
                 <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
-                  <td className="px-4 py-4 font-semibold">{invoice.invoiceNumber}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.invoiceDate)}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.dueDate)}</td><td className="px-4 py-4 text-sm font-medium">{invoice.companySnapshot.companyName}</td><td className="px-4 py-4 text-sm">{invoice.billTo.name}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span></td>
+                  <td className="px-4 py-4 font-semibold">{invoice.invoiceNumber}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.invoiceDate)}</td><td className="px-4 py-4 text-sm">{dateLabel(invoice.dueDate)}</td><td className="px-4 py-4 text-sm font-medium">{invoice.companySnapshot.companyName}</td>
+                  <td className="px-4 py-4">
+                    <p className="text-sm font-semibold">{invoice.billTo.name}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{invoice.billTo.companyName || invoice.billTo.city || "-"}</p>
+                  </td>
+                  <td className="px-4 py-4">
+                    {shipTo.hasData ? <>
+                      <p className="text-sm font-semibold text-slate-900">{shipTo.primary}</p>
+                      {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
+                    </> : <p className="text-sm font-semibold text-slate-400">-</p>}
+                  </td>
+                  <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span></td>
                   <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table></div>
           {filteredInvoices.length > invoicePageSize && (
@@ -1453,7 +1469,6 @@ export default function InvoicesPage() {
               letterheadImage: "",
               letterheadTopMarginMm: 0,
               letterheadBottomMarginMm: 0,
-              letterheadContentScalePercent: 100,
             }}
             className={selectedInvoiceTemplate.layout === "tally-classic" ? "border border-slate-200" : selectedInvoiceTemplate.layout === "elegant-gold" ? "border border-amber-700 font-serif" : ""}
             style={{ fontFamily: selectedInvoiceTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}
