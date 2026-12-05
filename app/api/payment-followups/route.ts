@@ -9,6 +9,9 @@ type PaymentFollowUpInput = {
   totalAmount?: unknown;
   dueDate?: unknown;
   status?: unknown;
+  paidDate?: unknown;
+  paymentMode?: unknown;
+  paymentReference?: unknown;
   remarks?: unknown;
   newRemark?: unknown;
 };
@@ -53,9 +56,34 @@ function normalizeFollowUp(entry: LegacyPaymentFollowUp): PaymentFollowUp {
     totalAmount: entry.totalAmount,
     dueDate: entry.dueDate,
     status: entry.status,
+    ...(typeof entry.paidDate === "string" && isValidDate(entry.paidDate) ? { paidDate: entry.paidDate } : {}),
+    ...(typeof entry.paymentMode === "string" && entry.paymentMode.trim() ? { paymentMode: entry.paymentMode } : {}),
+    ...(typeof entry.paymentReference === "string" && entry.paymentReference ? { paymentReference: entry.paymentReference } : {}),
     remarksHistory,
     createdAt,
   };
+}
+
+function validatePaymentDetails(data: PaymentFollowUpInput) {
+  if (data.paidDate !== undefined && data.paidDate !== "" && (typeof data.paidDate !== "string" || !isValidDate(data.paidDate))) {
+    return "Enter a valid payment received date.";
+  }
+  if (data.paymentMode !== undefined && data.paymentMode !== "" && (typeof data.paymentMode !== "string" || data.paymentMode.length > 80)) {
+    return "Choose a valid payment mode.";
+  }
+  if (data.paymentReference !== undefined && (typeof data.paymentReference !== "string" || data.paymentReference.length > 500)) {
+    return "Payment details must be 500 characters or fewer.";
+  }
+  return null;
+}
+
+function paymentRemark(data: PaymentFollowUpInput) {
+  if (typeof data.paidDate !== "string" || !isValidDate(data.paidDate) || typeof data.paymentMode !== "string" || !data.paymentMode.trim()) return null;
+  const paidDate = new Date(`${data.paidDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const reference = typeof data.paymentReference === "string" && data.paymentReference.trim()
+    ? ` (Reference: ${data.paymentReference.trim()})`
+    : "";
+  return `Marked Paid on ${paidDate} via ${data.paymentMode.trim()}${reference}`;
 }
 
 function validateNewFollowUp(data: PaymentFollowUpInput) {
@@ -68,7 +96,7 @@ function validateNewFollowUp(data: PaymentFollowUpInput) {
   if (data.status !== "Paid" && data.status !== "Unpaid") return "Choose Paid or Unpaid as the payment status.";
   if (data.remarks !== undefined && typeof data.remarks !== "string") return "Remarks must be text.";
   if (typeof data.remarks === "string" && data.remarks.length > 2000) return "Remarks must be 2000 characters or fewer.";
-  return null;
+  return validatePaymentDetails(data);
 }
 
 export async function GET() {
@@ -100,11 +128,18 @@ export async function POST(request: Request) {
       totalAmount: Math.round(Number(data.totalAmount) * 100) / 100,
       dueDate: data.dueDate as string,
       status: data.status as PaymentFollowUp["status"],
+      ...(typeof data.paidDate === "string" && data.paidDate ? { paidDate: data.paidDate } : {}),
+      ...(typeof data.paymentMode === "string" && data.paymentMode.trim() ? { paymentMode: data.paymentMode.trim() } : {}),
+      ...(typeof data.paymentReference === "string" && data.paymentReference.trim() ? { paymentReference: data.paymentReference.trim() } : {}),
       remarksHistory: [],
       createdAt: new Date().toISOString(),
     };
     if (typeof data.remarks === "string" && data.remarks.trim()) {
       followUp.remarksHistory.push({ text: data.remarks.trim(), createdAt: followUp.createdAt });
+    }
+    if (followUp.status === "Paid") {
+      const remark = paymentRemark(data);
+      if (remark) followUp.remarksHistory.push({ text: remark, createdAt: followUp.createdAt });
     }
     followUps.unshift(followUp);
     writeRecords("payment-followups.json", followUps);
@@ -130,6 +165,7 @@ export async function PUT(request: Request) {
     const followUps = readRecords<LegacyPaymentFollowUp>("payment-followups.json").map(normalizeFollowUp);
     const index = followUps.findIndex((entry) => entry.id === id);
     if (index < 0) return NextResponse.json({ error: "Payment follow-up was not found." }, { status: 404 });
+    const wasPaid = followUps[index].status === "Paid";
     followUps[index] = {
       ...followUps[index],
       clientName: (data.clientName as string).trim(),
@@ -138,7 +174,14 @@ export async function PUT(request: Request) {
       totalAmount: Math.round(Number(data.totalAmount) * 100) / 100,
       dueDate: data.dueDate as string,
       status: data.status as PaymentFollowUp["status"],
+      ...(typeof data.paidDate === "string" && data.paidDate ? { paidDate: data.paidDate } : {}),
+      ...(typeof data.paymentMode === "string" && data.paymentMode.trim() ? { paymentMode: data.paymentMode.trim() } : {}),
+      ...(typeof data.paymentReference === "string" ? { paymentReference: data.paymentReference.trim() } : {}),
     };
+    if (!wasPaid && followUps[index].status === "Paid") {
+      const remark = paymentRemark(data);
+      if (remark) followUps[index].remarksHistory.push({ text: remark, createdAt: new Date().toISOString() });
+    }
     writeRecords("payment-followups.json", followUps);
     return NextResponse.json(followUps[index]);
   } catch (error) {
@@ -159,6 +202,8 @@ export async function PATCH(request: Request) {
     if (data.status !== undefined && data.status !== "Paid" && data.status !== "Unpaid") {
       return NextResponse.json({ error: "Choose Paid or Unpaid as the payment status." }, { status: 400 });
     }
+    const paymentDetailsError = validatePaymentDetails(data);
+    if (paymentDetailsError) return NextResponse.json({ error: paymentDetailsError }, { status: 400 });
     if (data.contactNumber !== undefined && !validContactNumber(data.contactNumber)) {
       return NextResponse.json({ error: "Enter a valid client contact number." }, { status: 400 });
     }
@@ -171,17 +216,29 @@ export async function PATCH(request: Request) {
     if (typeof data.newRemark === "string" && !data.newRemark.trim()) {
       return NextResponse.json({ error: "Enter a remark before adding it to the history." }, { status: 400 });
     }
-    if (data.status === undefined && data.contactNumber === undefined && data.newRemark === undefined) {
-      return NextResponse.json({ error: "Provide a contact number, payment status, or new remark." }, { status: 400 });
+    if (data.status === undefined && data.contactNumber === undefined && data.newRemark === undefined && data.paidDate === undefined && data.paymentMode === undefined && data.paymentReference === undefined) {
+      return NextResponse.json({ error: "Provide a contact number, payment details, payment status, or new remark." }, { status: 400 });
     }
 
     const followUps = readRecords<LegacyPaymentFollowUp>("payment-followups.json").map(normalizeFollowUp);
     const index = followUps.findIndex((entry) => entry.id === id);
     if (index < 0) return NextResponse.json({ error: "Payment follow-up was not found." }, { status: 404 });
+    const wasPaid = followUps[index].status === "Paid";
     if (data.status === "Paid" || data.status === "Unpaid") followUps[index].status = data.status;
     if (typeof data.contactNumber === "string") followUps[index].contactNumber = data.contactNumber.trim();
+    if (typeof data.paidDate === "string" && data.paidDate) followUps[index].paidDate = data.paidDate;
+    if (typeof data.paymentMode === "string" && data.paymentMode.trim()) followUps[index].paymentMode = data.paymentMode.trim();
+    if (typeof data.paymentReference === "string") {
+      const reference = data.paymentReference.trim();
+      if (reference) followUps[index].paymentReference = reference;
+      else delete followUps[index].paymentReference;
+    }
     if (typeof data.newRemark === "string") {
       followUps[index].remarksHistory.push({ text: data.newRemark.trim(), createdAt: new Date().toISOString() });
+    }
+    if (!wasPaid && followUps[index].status === "Paid") {
+      const remark = paymentRemark(data);
+      if (remark) followUps[index].remarksHistory.push({ text: remark, createdAt: new Date().toISOString() });
     }
     writeRecords("payment-followups.json", followUps);
     return NextResponse.json(followUps[index]);

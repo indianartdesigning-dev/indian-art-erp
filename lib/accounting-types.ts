@@ -232,6 +232,9 @@ export type PaymentFollowUp = {
   totalAmount: number;
   dueDate: string;
   status: "Paid" | "Unpaid";
+  paidDate?: string;
+  paymentMode?: string;
+  paymentReference?: string;
   remarksHistory: PaymentFollowUpRemark[];
   createdAt: string;
 };

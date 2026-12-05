@@ -36,6 +36,16 @@ const moduleOrder = [
 ] as const;
 const modulesById = new Map(ERP_MODULES.map((module) => [module.id, module]));
 const financeModules = moduleOrder.map((id) => modulesById.get(id)).filter((module) => module !== undefined);
+const paymentModes = ["Bank Transfer", "UPI", "Cash", "Cheque", "Other"] as const;
+const todayDate = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+const formatPaymentDate = (value?: string) => {
+  if (!value) return "";
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+};
 const modulePresentation: Record<string, { description: string; iconStyle: string }> = {
   quotations: { description: "Prepare and track client quotations.", iconStyle: "bg-violet-50 text-violet-700 ring-violet-100" },
   companies: { description: "Manage company profiles and financial settings.", iconStyle: "bg-sky-50 text-sky-700 ring-sky-100" },
@@ -64,6 +74,9 @@ export default function AccountsFinancePage() {
   const [followUpLoading, setFollowUpLoading] = useState(true);
   const [followUpDialogOpen, setFollowUpDialogOpen] = useState(false);
   const [editingFollowUpId, setEditingFollowUpId] = useState<number | null>(null);
+  const [followUpStatusFilter, setFollowUpStatusFilter] = useState<"All" | "Unpaid" | "Paid">("All");
+  const [followUpSearch, setFollowUpSearch] = useState("");
+  const [paymentPrompt, setPaymentPrompt] = useState<{ id: number; paidDate: string; paymentMode: string; paymentReference: string } | null>(null);
   const [followUpForm, setFollowUpForm] = useState({
     clientName: "",
     contactNumber: "",
@@ -71,6 +84,9 @@ export default function AccountsFinancePage() {
     totalAmount: "",
     dueDate: "",
     status: "Unpaid" as PaymentFollowUp["status"],
+    paidDate: "",
+    paymentMode: "",
+    paymentReference: "",
     remarks: "",
   });
   const [savingFollowUp, setSavingFollowUp] = useState(false);
@@ -157,11 +173,17 @@ export default function AccountsFinancePage() {
   useEffect(() => {
     if (!followUpDialogOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFollowUpDialogOpen(false);
+      if (event.key === "Escape") {
+        if (paymentPrompt) setPaymentPrompt(null);
+        else {
+          setPaymentPrompt(null);
+          setFollowUpDialogOpen(false);
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [followUpDialogOpen]);
+  }, [followUpDialogOpen, paymentPrompt]);
 
   const changeFilters = async (nextCompany: string, nextYear: string) => {
     setCompanyId(nextCompany);
@@ -199,7 +221,7 @@ export default function AccountsFinancePage() {
       setFollowUps((current) => recordId === null
         ? [savedFollowUp, ...current]
         : current.map((entry) => entry.id === recordId ? savedFollowUp : entry));
-      setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", remarks: "" });
+      setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", paidDate: "", paymentMode: "", paymentReference: "", remarks: "" });
       setEditingFollowUpId(null);
     } catch (saveError) {
       setFollowUpError(saveError instanceof Error ? saveError.message : "Payment follow-up could not be saved.");
@@ -217,6 +239,9 @@ export default function AccountsFinancePage() {
       totalAmount: String(entry.totalAmount),
       dueDate: entry.dueDate,
       status: entry.status,
+      paidDate: entry.paidDate ?? "",
+      paymentMode: entry.paymentMode ?? "",
+      paymentReference: entry.paymentReference ?? "",
       remarks: "",
     });
     setFollowUpError("");
@@ -224,7 +249,7 @@ export default function AccountsFinancePage() {
 
   const cancelEditFollowUp = () => {
     setEditingFollowUpId(null);
-    setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", remarks: "" });
+    setFollowUpForm({ clientName: "", contactNumber: "", invoiceNumber: "", totalAmount: "", dueDate: "", status: "Unpaid", paidDate: "", paymentMode: "", paymentReference: "", remarks: "" });
     setFollowUpError("");
   };
 
@@ -258,7 +283,7 @@ export default function AccountsFinancePage() {
     const remarksCount = Math.max(0, ...followUps.map((entry) => entry.remarksHistory.length));
     const headers = [
       "Sr. No.", "Client Name", "Client Contact Number", "Invoice Number", "Total Amount",
-      "Due Date", "Payment Status", "Remarks History",
+      "Due Date", "Payment Status", "Payment Received Date", "Payment Mode", "Payment Details / Reference", "Remarks History",
       ...Array.from({ length: remarksCount }, (_unused, index) => `Remark ${index + 1}`),
     ];
     const rows = followUps.map((entry, index) => {
@@ -277,6 +302,9 @@ export default function AccountsFinancePage() {
         String(entry.totalAmount),
         entry.dueDate,
         entry.status,
+        entry.paidDate ?? "",
+        entry.paymentMode ?? "",
+        entry.paymentReference ?? "",
         remarks.join("\n"),
         ...Array.from({ length: remarksCount }, (_unused, remarkIndex) => remarks[remarkIndex] ?? ""),
       ];
@@ -304,7 +332,7 @@ export default function AccountsFinancePage() {
     URL.revokeObjectURL(url);
   };
 
-  const updateFollowUp = async (id: number, changes: { status?: PaymentFollowUp["status"]; contactNumber?: string; newRemark?: string }) => {
+  const updateFollowUp = async (id: number, changes: { status?: PaymentFollowUp["status"]; contactNumber?: string; newRemark?: string; paidDate?: string; paymentMode?: string; paymentReference?: string }) => {
     setSavingFollowUpId(id);
     setFollowUpError("");
     try {
@@ -323,11 +351,32 @@ export default function AccountsFinancePage() {
       const updatedFollowUp = data as PaymentFollowUp;
       setFollowUps((current) => current.map((entry) => entry.id === id ? updatedFollowUp : entry));
       if (changes.newRemark !== undefined) setNewRemarkDrafts((current) => ({ ...current, [id]: "" }));
+      return true;
     } catch (saveError) {
       setFollowUpError(saveError instanceof Error ? saveError.message : "Payment follow-up could not be updated.");
+      return false;
     } finally {
       setSavingFollowUpId(null);
     }
+  };
+
+  const changeFollowUpStatus = (entry: PaymentFollowUp, status: PaymentFollowUp["status"]) => {
+    if (status === "Paid" && entry.status !== "Paid") {
+      setPaymentPrompt({ id: entry.id, paidDate: todayDate(), paymentMode: "", paymentReference: "" });
+      return;
+    }
+    if (status !== entry.status) void updateFollowUp(entry.id, { status });
+  };
+
+  const savePaymentPrompt = async () => {
+    if (!paymentPrompt) return;
+    const saved = await updateFollowUp(paymentPrompt.id, {
+      status: "Paid",
+      paidDate: paymentPrompt.paidDate,
+      paymentMode: paymentPrompt.paymentMode,
+      paymentReference: paymentPrompt.paymentReference,
+    });
+    if (saved) setPaymentPrompt(null);
   };
 
   const addFollowUpRemark = async (id: number) => {
@@ -337,6 +386,15 @@ export default function AccountsFinancePage() {
   };
 
   const unpaidFollowUpCount = followUps.filter((followUp) => followUp.status === "Unpaid").length;
+  const paidFollowUpCount = followUps.filter((followUp) => followUp.status === "Paid").length;
+  const totalPaidAmount = followUps.reduce((total, followUp) => total + (followUp.status === "Paid" ? followUp.totalAmount : 0), 0);
+  const totalPendingAmount = followUps.reduce((total, followUp) => total + (followUp.status === "Unpaid" ? followUp.totalAmount : 0), 0);
+  const visibleFollowUps = followUps.filter((entry) => {
+    if (followUpStatusFilter !== "All" && entry.status !== followUpStatusFilter) return false;
+    const query = followUpSearch.trim().toLocaleLowerCase();
+    return !query || [entry.clientName, entry.contactNumber, entry.invoiceNumber, entry.paymentReference ?? ""]
+      .some((value) => value.toLocaleLowerCase().includes(query));
+  });
 
   const netProfit = report
     ? report.summary.netSales - report.summary.netPurchases - report.summary.expenseTotal
@@ -427,7 +485,7 @@ export default function AccountsFinancePage() {
         </section>
 
         {followUpDialogOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-5" onClick={(event) => { if (event.target === event.currentTarget) setFollowUpDialogOpen(false); }}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-5" onClick={(event) => { if (event.target === event.currentTarget) { setPaymentPrompt(null); setFollowUpDialogOpen(false); } }}>
             <section role="dialog" aria-modal="true" aria-labelledby="payment-follow-up-dialog-title" className="flex max-h-[94vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
               <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-7">
                 <div>
@@ -437,7 +495,7 @@ export default function AccountsFinancePage() {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <button type="button" onClick={() => downloadFollowUps("xls")} className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 sm:text-sm">Download Excel</button>
                   <button type="button" onClick={() => downloadFollowUps("csv")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:text-sm">Download CSV</button>
-                  <button type="button" autoFocus onClick={() => setFollowUpDialogOpen(false)} aria-label="Close payment follow-up" className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800">✕</button>
+                  <button type="button" autoFocus onClick={() => { setPaymentPrompt(null); setFollowUpDialogOpen(false); }} aria-label="Close payment follow-up" className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800">✕</button>
                 </div>
               </header>
 
@@ -466,11 +524,33 @@ export default function AccountsFinancePage() {
                   </label>
                   <label className="text-xs font-semibold text-slate-600">
                     Payment Status
-                    <select value={followUpForm.status} onChange={(event) => setFollowUpForm((current) => ({ ...current, status: event.target.value as PaymentFollowUp["status"] }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100">
+                    <select value={followUpForm.status} onChange={(event) => setFollowUpForm((current) => {
+                      const status = event.target.value as PaymentFollowUp["status"];
+                      return { ...current, status, paidDate: status === "Paid" && !current.paidDate ? todayDate() : current.paidDate };
+                    })} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100">
                       <option value="Unpaid">Pending / Unpaid</option>
                       <option value="Paid">Paid</option>
                     </select>
                   </label>
+                  {followUpForm.status === "Paid" && (
+                    <>
+                      <label className="text-xs font-semibold text-slate-600">
+                        Payment Received Date
+                        <input required type="date" value={followUpForm.paidDate} onChange={(event) => setFollowUpForm((current) => ({ ...current, paidDate: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                      </label>
+                      <label className="text-xs font-semibold text-slate-600">
+                        Payment Mode
+                        <select required value={followUpForm.paymentMode} onChange={(event) => setFollowUpForm((current) => ({ ...current, paymentMode: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100">
+                          <option value="">Select mode</option>
+                          {paymentModes.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
+                        </select>
+                      </label>
+                      <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
+                        Bank / Transaction / Cash Details
+                        <input maxLength={500} value={followUpForm.paymentReference} onChange={(event) => setFollowUpForm((current) => ({ ...current, paymentReference: event.target.value }))} placeholder="e.g., HDFC Bank NEFT / UTR No. / Cash received by..." className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                      </label>
+                    </>
+                  )}
                   {editingFollowUpId === null ? (
                     <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
                       Initial Remark (optional)
@@ -487,16 +567,46 @@ export default function AccountsFinancePage() {
 
                 {followUpError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{followUpError}</p>}
 
+                <section aria-label="Payment follow-up filters and totals" className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by payment status">
+                      {([
+                        ["All", `All (${followUps.length})`],
+                        ["Unpaid", `Unpaid / Pending (${unpaidFollowUpCount})`],
+                        ["Paid", `Paid (${paidFollowUpCount})`],
+                      ] as const).map(([status, label]) => (
+                        <button key={status} type="button" aria-pressed={followUpStatusFilter === status} onClick={() => setFollowUpStatusFilter(status)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${followUpStatusFilter === status ? "border-amber-500 bg-amber-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50"}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">Total Paid: {money(totalPaidAmount)}</span>
+                      <span className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">Total Pending: {money(totalPendingAmount)}</span>
+                    </div>
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Search payment follow-ups
+                    <input type="search" value={followUpSearch} onChange={(event) => setFollowUpSearch(event.target.value)} placeholder="Client, contact, invoice, or payment reference" className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                  </label>
+                </section>
+
                 <div className="space-y-3 xl:hidden">
                   {followUpLoading ? <p className="rounded-xl border border-slate-200 py-8 text-center text-sm text-slate-500">Loading payment follow-ups...</p>
-                    : followUps.length ? followUps.map((entry, index) => (
+                    : visibleFollowUps.length ? visibleFollowUps.map((entry, index) => (
                       <article key={entry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Sr. No. {index + 1} · Invoice {entry.invoiceNumber}</p><h3 className="mt-1 font-bold text-slate-900">{entry.clientName}</h3></div>
-                          <select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => void updateFollowUp(entry.id, { status: event.target.value as PaymentFollowUp["status"] })} className={`rounded-full border px-3 py-1.5 text-xs font-semibold outline-none disabled:opacity-60 ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+                          <select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => changeFollowUpStatus(entry, event.target.value as PaymentFollowUp["status"])} className={`rounded-full border px-3 py-1.5 text-xs font-semibold outline-none disabled:opacity-60 ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
                             <option value="Paid">Paid</option><option value="Unpaid">Pending / Unpaid</option>
                           </select>
                         </div>
+                        {entry.status === "Paid" && (entry.paidDate || entry.paymentMode || entry.paymentReference) && (
+                          <div className="mt-3 rounded-lg bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+                            <p className="font-semibold">{formatPaymentDate(entry.paidDate)}{entry.paymentMode ? ` · ${entry.paymentMode}` : ""}</p>
+                            {entry.paymentReference && <p className="mt-0.5 break-words text-emerald-800">{entry.paymentReference}</p>}
+                          </div>
+                        )}
                         <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
                           <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Client Contact Number</p>{entry.contactNumber ? <a href={`tel:${entry.contactNumber.replace(/[^\d+]/g, "")}`} className="break-all font-medium text-amber-700">{entry.contactNumber}</a> : <p className="text-slate-400">Not provided</p>}</div>
                           <div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Total Amount</p><p className="font-semibold">{money(entry.totalAmount)}</p></div>
@@ -524,22 +634,22 @@ export default function AccountsFinancePage() {
                           <button type="button" disabled={savingFollowUpId === entry.id} onClick={() => void deleteFollowUp(entry)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Delete</button>
                         </div>
                       </article>
-                    )) : <p className="rounded-xl border border-slate-200 py-8 text-center text-sm text-slate-500">No payment follow-ups yet. Add one using the form above.</p>}
+                    )) : <p className="rounded-xl border border-slate-200 py-8 text-center text-sm text-slate-500">{followUps.length ? "No payment follow-ups match these filters." : "No payment follow-ups yet. Add one using the form above."}</p>}
                 </div>
 
                 <div className="hidden overflow-hidden rounded-xl border border-slate-200 xl:block">
                   <table className="w-full table-fixed text-left text-xs 2xl:text-sm">
                     <colgroup>
-                      <col style={{ width: "4%" }} /><col style={{ width: "11%" }} /><col style={{ width: "9%" }} />
+                      <col style={{ width: "4%" }} /><col style={{ width: "10%" }} /><col style={{ width: "9%" }} />
                       <col style={{ width: "8%" }} /><col style={{ width: "8%" }} /><col style={{ width: "8%" }} />
-                      <col style={{ width: "9%" }} /><col style={{ width: "19%" }} /><col style={{ width: "14%" }} /><col style={{ width: "10%" }} />
+                      <col style={{ width: "13%" }} /><col style={{ width: "18%" }} /><col style={{ width: "13%" }} /><col style={{ width: "9%" }} />
                     </colgroup>
                     <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 2xl:text-xs">
                       <tr>{["Sr. No.", "Client Name", "Client Contact", "Invoice", "Total Amount", "Due Date", "Payment Status", "Remarks History", "Add Remark", "Actions"].map((label) => <th key={label} scope="col" className="break-words px-2 py-3 font-semibold">{label}</th>)}</tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {followUpLoading ? <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">Loading payment follow-ups...</td></tr>
-                        : followUps.length ? followUps.map((entry, index) => (
+                        : visibleFollowUps.length ? visibleFollowUps.map((entry, index) => (
                           <tr key={entry.id} className="align-top">
                             <td className="px-2 py-3 text-center font-bold text-slate-500">{index + 1}</td>
                             <td className="break-words px-2 py-3 font-medium text-slate-800">{entry.clientName}</td>
@@ -547,16 +657,49 @@ export default function AccountsFinancePage() {
                             <td className="break-words px-2 py-3 text-slate-600">{entry.invoiceNumber}</td>
                             <td className="break-words px-2 py-3 font-medium text-slate-800">{money(entry.totalAmount)}</td>
                             <td className="break-words px-2 py-3 text-slate-600">{new Date(`${entry.dueDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                            <td className="px-2 py-3"><select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => void updateFollowUp(entry.id, { status: event.target.value as PaymentFollowUp["status"] })} className={`max-w-full rounded-full border px-2 py-1.5 text-[10px] font-semibold outline-none disabled:opacity-60 2xl:text-xs ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}><option value="Paid">Paid</option><option value="Unpaid">Unpaid</option></select></td>
+                            <td className="px-2 py-3">
+                              <select aria-label={`Payment status for ${entry.invoiceNumber}`} value={entry.status} disabled={savingFollowUpId === entry.id} onChange={(event) => changeFollowUpStatus(entry, event.target.value as PaymentFollowUp["status"])} className={`max-w-full rounded-full border px-2 py-1.5 text-[10px] font-semibold outline-none disabled:opacity-60 2xl:text-xs ${entry.status === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}><option value="Paid">Paid</option><option value="Unpaid">Unpaid</option></select>
+                              {entry.status === "Paid" && (entry.paidDate || entry.paymentMode || entry.paymentReference) && <div className="mt-1.5 break-words text-[10px] leading-4 text-emerald-800 2xl:text-[11px]"><p className="font-semibold">{formatPaymentDate(entry.paidDate)}{entry.paymentMode ? ` · ${entry.paymentMode}` : ""}</p>{entry.paymentReference && <p>{entry.paymentReference}</p>}</div>}
+                            </td>
                             <td className="break-words px-2 py-3"><ol className="max-h-40 space-y-2 overflow-y-auto">{entry.remarksHistory.length ? entry.remarksHistory.map((remark, remarkIndex) => <li key={`${entry.id}-${remark.createdAt}-${remarkIndex}`} className="border-l-2 border-amber-200 pl-2"><time dateTime={remark.createdAt} className="block text-[10px] font-medium text-slate-400">{new Date(remark.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</time><p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-4 text-slate-700">{remark.text}</p></li>) : <li className="text-[11px] text-slate-400">No remarks yet</li>}</ol></td>
                             <td className="px-2 py-3"><div className="flex flex-col gap-2"><textarea aria-label={`New remark for ${entry.invoiceNumber}`} rows={2} maxLength={2000} value={newRemarkDrafts[entry.id] ?? ""} disabled={savingFollowUpId === entry.id} onChange={(event) => setNewRemarkDrafts((current) => ({ ...current, [entry.id]: event.target.value }))} placeholder="Add a dated note" className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-amber-400 disabled:opacity-60" /><button type="button" disabled={savingFollowUpId === entry.id || !(newRemarkDrafts[entry.id] ?? "").trim()} onClick={() => void addFollowUpRemark(entry.id)} className="self-start rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-700 hover:border-amber-300 hover:bg-amber-50 disabled:opacity-50">Add to History</button></div></td>
                             <td className="px-2 py-3"><div className="flex flex-col gap-2"><button type="button" onClick={() => startEditFollowUp(entry)} className="rounded-lg border border-blue-200 px-2 py-1.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 2xl:text-xs">Edit</button><button type="button" disabled={savingFollowUpId === entry.id} onClick={() => void deleteFollowUp(entry)} className="rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 2xl:text-xs">Delete</button></div></td>
                           </tr>
-                        )) : <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">No payment follow-ups yet. Add one using the form above.</td></tr>}
+                        )) : <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-500">{followUps.length ? "No payment follow-ups match these filters." : "No payment follow-ups yet. Add one using the form above."}</td></tr>}
                     </tbody>
                   </table>
                 </div>
               </div>
+              {paymentPrompt && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4" onClick={(event) => { if (event.target === event.currentTarget) setPaymentPrompt(null); }}>
+                  <form role="dialog" aria-modal="true" aria-labelledby="payment-confirmation-title" onSubmit={(event) => { event.preventDefault(); void savePaymentPrompt(); }} className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+                    <h3 id="payment-confirmation-title" className="text-lg font-bold text-slate-900">Record payment received</h3>
+                    <p className="mt-1 text-sm text-slate-500">Enter the payment details before marking this follow-up as paid.</p>
+                    {followUpError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{followUpError}</p>}
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs font-semibold text-slate-600">
+                        Paid Date
+                        <input required type="date" value={paymentPrompt.paidDate} onChange={(event) => setPaymentPrompt((current) => current ? { ...current, paidDate: event.target.value } : current)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                      </label>
+                      <label className="text-xs font-semibold text-slate-600">
+                        Payment Mode
+                        <select required value={paymentPrompt.paymentMode} onChange={(event) => setPaymentPrompt((current) => current ? { ...current, paymentMode: event.target.value } : current)} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100">
+                          <option value="">Select mode</option>
+                          {paymentModes.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
+                        </select>
+                      </label>
+                      <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
+                        Bank / Reference Detail
+                        <input maxLength={500} value={paymentPrompt.paymentReference} onChange={(event) => setPaymentPrompt((current) => current ? { ...current, paymentReference: event.target.value } : current)} placeholder="e.g., HDFC Bank NEFT / UTR No. / Cash received by..." className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100" />
+                      </label>
+                    </div>
+                    <div className="mt-5 flex justify-end gap-2">
+                      <button type="button" onClick={() => setPaymentPrompt(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                      <button type="submit" disabled={savingFollowUpId === paymentPrompt.id || !paymentPrompt.paidDate || !paymentPrompt.paymentMode} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">{savingFollowUpId === paymentPrompt.id ? "Saving..." : "Save payment"}</button>
+                    </div>
+                  </form>
+                </div>
+              )}
             </section>
           </div>
         )}
