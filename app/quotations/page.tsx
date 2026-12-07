@@ -63,6 +63,7 @@ type Product = {
 
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
+type PaymentStatus = "Unpaid" | "Paid";
 
 type QuotationItem = {
   id: number;
@@ -89,6 +90,8 @@ type Quotation = {
   id: number;
   itemCount?: number;
   quotationNumber: string;
+  quoteNumber?: string;
+  itemSearchText?: string;
   companyId: number;
   companySnapshot: CompanySnapshot;
   templateId: QuotationTemplateId;
@@ -122,6 +125,8 @@ type Quotation = {
   notes: string;
   terms: string;
   status: QuotationStatus;
+  paymentStatus?: PaymentStatus;
+  paymentStatusFromInvoice?: boolean;
   convertedInvoiceId: number | null;
   convertedInvoiceNumber: string;
 };
@@ -335,11 +340,14 @@ export default function QuotationsPage() {
   const [settings, setSettings] = useState<QuotationSettings>({ defaultCompanyId: 0, defaultTemplateId: "classic" });
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
+  const [workflowFilter, setWorkflowFilter] = useState<"All" | "Draft" | "Sent" | "Accepted">("All");
+  const [paymentFilter, setPaymentFilter] = useState<"All" | PaymentStatus>("All");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [convertingQuotationId, setConvertingQuotationId] = useState<number | null>(null);
   const [revertingQuotationId, setRevertingQuotationId] = useState<number | null>(null);
   const [acceptingQuotationId, setAcceptingQuotationId] = useState<number | null>(null);
+  const [updatingPaymentQuotationId, setUpdatingPaymentQuotationId] = useState<number | null>(null);
   const [duplicatingQuotationId, setDuplicatingQuotationId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -662,15 +670,48 @@ export default function QuotationsPage() {
     };
   };
 
-  const filteredQuotations = useMemo(() => {
+  const filteredQuotationBase = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return quotations;
-    return quotations.filter((quotation) =>
-      `${quotation.quotationNumber} ${quotation.clientName} ${quotation.companyName} ${quotation.companySnapshot?.companyName ?? ""} ${quotation.convertedInvoiceNumber ?? ""} ${quotation.status} ${shipToSearchText(quotation.shipTo)}`
-        .toLowerCase()
-        .includes(query)
-    );
-  }, [quotations, search]);
+    return quotations.filter((quotation) => {
+      const matchesWorkflow = workflowFilter === "All" || quotation.status === workflowFilter;
+      const company = quotation.companySnapshot;
+      const matchesQuery = !query || [
+        quotation.quotationNumber,
+        quotation.quoteNumber,
+        quotation.companyName,
+        company?.companyName,
+        company?.legalName,
+        company?.code,
+        company?.officeAddress,
+        company?.city,
+        company?.state,
+        company?.gstin,
+        quotation.clientName,
+        quotation.billingAddress,
+        quotation.city,
+        quotation.state,
+        quotation.pincode,
+        quotation.gstin,
+        quotation.convertedInvoiceNumber,
+        quotation.status,
+        shipToSearchText(quotation.shipTo),
+        quotation.itemSearchText,
+      ].filter(Boolean).join(" ").toLowerCase().includes(query);
+      return matchesWorkflow && matchesQuery;
+    });
+  }, [quotations, search, workflowFilter]);
+  const filteredQuotations = useMemo(
+    () => filteredQuotationBase.filter((quotation) =>
+      paymentFilter === "All" || (quotation.paymentStatus ?? "Unpaid") === paymentFilter
+    ),
+    [filteredQuotationBase, paymentFilter]
+  );
+  const quotationPaymentCounts = useMemo(() => ({
+    All: filteredQuotationBase.length,
+    Unpaid: filteredQuotationBase.filter((quotation) => (quotation.paymentStatus ?? "Unpaid") === "Unpaid").length,
+    Paid: filteredQuotationBase.filter((quotation) => quotation.paymentStatus === "Paid").length,
+  }), [filteredQuotationBase]);
+  const filteredQuotationTotal = filteredQuotations.reduce((total, quotation) => total + quotation.grandTotal, 0);
   const quotationPageSize = 50;
   const quotationPageCount = Math.max(1, Math.ceil(filteredQuotations.length / quotationPageSize));
   const visibleQuotationPage = Math.min(listPage, quotationPageCount);
@@ -684,6 +725,29 @@ export default function QuotationsPage() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
     setQuotations(Array.isArray(data) ? data : []);
+  };
+
+  const toggleQuotationPaymentStatus = async (quotation: Quotation) => {
+    try {
+      setUpdatingPaymentQuotationId(quotation.id);
+      setError("");
+      const fullQuotation = await loadQuotationDetails(quotation.id);
+      const paymentStatus: PaymentStatus = (quotation.paymentStatus ?? "Unpaid") === "Paid" ? "Unpaid" : "Paid";
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...fullQuotation, paymentStatus }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Quotation payment status could not be updated.");
+      if (selectedQuotation?.id === quotation.id) setSelectedQuotation(data as Quotation);
+      await refreshQuotations();
+    } catch (paymentError) {
+      console.error(paymentError);
+      setError(paymentError instanceof Error ? paymentError.message : "Quotation payment status could not be updated.");
+    } finally {
+      setUpdatingPaymentQuotationId(null);
+    }
   };
 
   const openQuotationDetails = async (quotation: Quotation) => {
@@ -1260,27 +1324,43 @@ export default function QuotationsPage() {
         {error && !showForm && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {[
-            ["All quotations", quotations.length],
-            ["Draft", quotations.filter((quotation) => quotation.status === "Draft").length],
-            ["Sent", quotations.filter((quotation) => quotation.status === "Sent").length],
-            ["Accepted", quotations.filter((quotation) => quotation.status === "Accepted").length],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">{loading ? "..." : value}</p>
-            </div>
+            ["All quotations", quotations.length, "All"],
+            ["Draft", quotations.filter((quotation) => quotation.status === "Draft").length, "Draft"],
+            ["Sent", quotations.filter((quotation) => quotation.status === "Sent").length, "Sent"],
+            ["Accepted", quotations.filter((quotation) => quotation.status === "Accepted").length, "Accepted"],
+          ].map(([label, value, filter]) => (
+            <button key={label} type="button" aria-pressed={workflowFilter === filter} onClick={() => {
+              setWorkflowFilter(filter as "All" | "Draft" | "Sent" | "Accepted");
+              setListPage(1);
+            }} className={`rounded-lg border px-4 py-4 text-left shadow-sm transition ${workflowFilter === filter ? "border-amber-400 bg-amber-50 ring-1 ring-amber-200" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+              <span className="mt-1 block text-2xl font-bold tabular-nums">{loading ? "..." : value}</span>
+            </button>
           ))}
         </div>
 
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div>
             <h2 className="font-semibold">Quotation register</h2>
-            <p className="mt-0.5 text-sm text-slate-500">{quotations.length} saved {quotations.length === 1 ? "quotation" : "quotations"}</p>
+            <p className="mt-0.5 text-sm text-slate-500">{filteredQuotations.length} shown · {quotations.length} saved {quotations.length === 1 ? "quotation" : "quotations"}</p>
           </div>
-          <label className="w-full sm:max-w-sm">
-            <span className="sr-only">Search quotations</span>
-            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search quote no., client, or ship-to site" className={inputClassName} />
-          </label>
+          <div className="flex flex-col gap-3 sm:items-end">
+            <label className="w-full sm:w-80">
+              <span className="sr-only">Search quotations</span>
+              <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search quote no., client, ship-to, or product..." className={inputClassName} />
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {(["All", "Unpaid", "Paid"] as const).map((filter) => (
+                <button key={filter} type="button" aria-pressed={paymentFilter === filter} onClick={() => {
+                  setPaymentFilter(filter);
+                  setListPage(1);
+                }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${paymentFilter === filter ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                  {filter} ({quotationPaymentCounts[filter]})
+                </button>
+              ))}
+              <span className="text-xs font-semibold tabular-nums text-slate-600">Filtered Total Amount: {formatCurrency(filteredQuotationTotal)}</span>
+            </div>
+          </div>
         </div>
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
@@ -1303,7 +1383,7 @@ export default function QuotationsPage() {
                 {loading ? (
                   <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
                 ) : filteredQuotations.length === 0 ? (
-                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">{search ? "No quotations match your search." : "No quotations yet. Create a quotation to get started."}</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">{search || workflowFilter !== "All" || paymentFilter !== "All" ? "No quotations match these filters." : "No quotations yet. Create a quotation to get started."}</td></tr>
                 ) : pagedQuotations.map((quotation) => {
                   const shipTo = shipToRegisterDetails(quotation.shipTo);
                   return (
@@ -1323,7 +1403,7 @@ export default function QuotationsPage() {
                     </td>
                     <td className="px-4 py-4 text-sm text-slate-600">{quotation.itemCount ?? quotation.items?.length ?? 0}</td>
                     <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{formatCurrency(quotation.grandTotal)}</td>
-                    <td className="px-4 py-4"><div className="flex flex-col items-start gap-1"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(quotation.status)}`}>{quotation.status}</span>{quotation.convertedInvoiceNumber && <span className="text-xs text-slate-500">{quotation.convertedInvoiceNumber}</span>}</div></td>
+                    <td className="px-4 py-4"><div className="flex flex-col items-start gap-1"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(quotation.status)}`}>{quotation.status}</span><button type="button" aria-label={quotation.paymentStatusFromInvoice ? `Quotation ${quotation.quotationNumber} is paid on its linked invoice` : `Mark quotation ${quotation.quotationNumber} ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "unpaid" : "paid"}`} title={quotation.paymentStatusFromInvoice ? "Payment status follows the linked paid invoice" : undefined} onClick={() => void toggleQuotationPaymentStatus(quotation)} disabled={updatingPaymentQuotationId === quotation.id || quotation.paymentStatusFromInvoice} className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200" : "bg-amber-100 text-amber-800 hover:bg-amber-200"}`}>{updatingPaymentQuotationId === quotation.id ? "Updating..." : quotation.paymentStatus ?? "Unpaid"}</button>{quotation.convertedInvoiceNumber && <span className="text-xs text-slate-500">{quotation.convertedInvoiceNumber}</span>}</div></td>
                     <td className="px-4 py-4">
                       <div className="flex flex-wrap gap-1.5">
                         <button type="button" onClick={() => void openQuotationDetails(quotation)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button>

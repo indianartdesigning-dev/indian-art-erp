@@ -1,4 +1,5 @@
 import { isQuotationTemplateId } from "@/lib/quotation-templates";
+import { readExistingRecords } from "@/lib/accounting-store";
 import { normalizeJarvisIntent, type JarvisContextSnapshot } from "@/lib/jarvis-context";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
 import type { JarvisActionPrerequisite } from "@/lib/types/jarvis";
@@ -24,6 +25,10 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 
 function recordsFor(context: JarvisContextSnapshot, key: string): JsonRecord[] {
+  if (key === "clients" || key === "products") {
+    const fileName = key === "clients" ? "clients.json" : "products.json";
+    return readExistingRecords<unknown>(fileName).filter(isRecord);
+  }
   const dataset = context.records[key];
   return dataset?.records.filter(isRecord) ?? [];
 }
@@ -33,17 +38,55 @@ function normalizeName(value: string) {
 }
 
 const invoiceDocumentPattern = /\b(?:bill|invoice|inv|invioce|invoce|invocie|billing)\b|बिल|इनवॉइस|चालान/iu;
-const documentCreatePattern = /\b(?:create|add|new|make|prepare|generate|draft|issue|record|bana(?:o|iye|do)?|banaiye|banado|kar\s+do|kar\s+dijiye)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|बनाओ|बनाइए|तैयार/iu;
+const documentCreatePattern = /\b(?:create|add|new|make|prepare|generate|draft|issue|record|bana(?:o|iye|do)?|banaiye|banado|kar\s+do|kar\s+dijiye)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|क्रिएट|बन(?:ाओ|ाइए|ा|ाएं)|तैयार/iu;
+
+function documentWordTokens(value: string) {
+  return normalizeJarvisIntent(value).match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function fuzzyWordMatch(left: string, right: string) {
+  if (left === right) return true;
+  if (left.length < 4 || right.length < 4 || Math.abs(left.length - right.length) > 1) return false;
+  let mismatches = 0;
+  let leftIndex = 0;
+  let rightIndex = 0;
+  while (leftIndex < left.length && rightIndex < right.length) {
+    if (left[leftIndex] === right[rightIndex]) {
+      leftIndex += 1;
+      rightIndex += 1;
+    } else {
+      mismatches += 1;
+      if (mismatches > 1) return false;
+      if (left.length > right.length) leftIndex += 1;
+      else if (right.length > left.length) rightIndex += 1;
+      else {
+        leftIndex += 1;
+        rightIndex += 1;
+      }
+    }
+  }
+  return mismatches + (left.length - leftIndex) + (right.length - rightIndex) <= 1;
+}
+
+function tokenMatchScore(text: string, candidate: string) {
+  const textTokens = documentWordTokens(text);
+  const candidateTokens = documentWordTokens(candidate);
+  if (!candidateTokens.length) return 0;
+  const matched = candidateTokens.filter((candidateToken) =>
+    textTokens.some((textToken) => fuzzyWordMatch(textToken, candidateToken))
+  ).length;
+  return matched / candidateTokens.length;
+}
 
 export function isInvoiceCreateRequest(message: string) {
-  const normalized = normalizeJarvisIntent(message);
+  const normalized = normalizedDocumentText(message);
   if (/\bpurchases?\s+bills?\b/iu.test(normalized) && !/\b(?:invoices?|inv)\b/iu.test(normalized)) return false;
   return invoiceDocumentPattern.test(normalized) && documentCreatePattern.test(normalized);
 }
 
 export function isQuotationCreateRequest(message: string) {
   if (isInvoiceCreateRequest(message)) return false;
-  const normalized = normalizeJarvisIntent(message);
+  const normalized = normalizedDocumentText(message);
   return /\b(?:quotations?|quotes?|estimates?)\b|कोटेशन|क्वोटेशन/iu.test(normalized)
     && documentCreatePattern.test(normalized);
 }
@@ -52,7 +95,24 @@ function normalizedDocumentText(message: string) {
   return normalizeJarvisIntent(message)
     .replace(/\b(?:regioan|regiona)\b/g, "regional")
     .replace(/\b(?:bhoal|hbopal)\b/g, "bhopal")
-    .replace(/\bglosign\b/g, "glow sign");
+    .replace(/\bglosign\b/g, "glow sign")
+    .replace(/\b(quotation|quote|invoice)\s+इस\s+before\b/giu, "$1 is before")
+    .replace(/\bquotation\s+बना(?:ओ|इए|ए|एं|दो|दीजिए)?\b/giu, "create quotation")
+    .replace(/\bbill\s+बना(?:ओ|इए|ए|एं|दो|दीजिए)?\b/giu, "create bill")
+    .replace(/\b(?:state\s+bank(?:\s+of\s+india)?|sbi)\b/giu, "State Bank of India")
+    .replace(/\bhdfc(?:\s+bank)?\b/giu, "HDFC Bank")
+    .replace(/\b(?:icici)(?:\s+bank)?\b/giu, "ICICI Bank")
+    .replace(/\b(?:led\s+)?screen\b/giu, "LED Screen")
+    .replace(/\bglow\s+sign(?:\s+board)?\b/giu, "Glow Sign Board")
+    .replace(/(?<!sign\s)\bboard\b/giu, "Sign Board")
+    .replace(/\bacrylic(?:\s+signage)?\b/giu, "Acrylic Signage")
+    .replace(/\bsquare\s+(?:feet|foot|ft)\b/giu, "Sq.ft")
+    .replace(/\bsquare\s+meters?\b/giu, "Sq.m")
+    .replace(/\bsq\.?\s*feet\b/giu, "Sq.ft")
+    .replace(/\bsq\.?\s*meters?\b/giu, "Sq.m")
+    .replace(/\brunning\s+feet\b/giu, "Running Ft")
+    .replace(/\bred(?=\s+\d)/giu, "rate")
+    .replace(/\b(?:is\s+)?before\s+(?=led\s+screen\b)/giu, " ");
 }
 
 export function requestsCreateIfMissing(message: string, entity: "client" | "product") {
@@ -63,14 +123,37 @@ export function requestsCreateIfMissing(message: string, entity: "client" | "pro
 
 function parseAreaAndRate(message: string) {
   const dimensions = message.match(/(\d+(?:\.\d+)?)\s*(ft|feet|foot|m|meters?|metres?|cm|in|inches?)?\s*(?:[x×*]|by)\s*(\d+(?:\.\d+)?)\s*(ft|feet|foot|m|meters?|metres?|cm|in|inches?)?/i);
-  const rate = message.match(/(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)\s*(?:\/|per)\s*(?:sq\.?\s*(?:f|ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\s*(?:feet|foot|ft|meters?|metres?))/i);
-  if (!dimensions || !rate) return null;
+  const areaUnitPattern = "(?:sq\\.?\\s*(?:f|ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\\s*(?:feet|foot|ft|meters?|metres?))";
+  const areaUnitMatch = new RegExp(areaUnitPattern, "i").exec(message);
+  const areaQuantity = new RegExp(`([\\d,]+(?:\\.\\d+)?)\\s*${areaUnitPattern}`, "i").exec(message);
+  const rate = message.match(/\b(?:rate|price)\b\s*(?:(?:is|hai|hain|of|at|:|=|-)\s*)?(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/i)
+    ?? message.match(/(?:₹|rs\.?\s*)([\d,]+(?:\.\d+)?)/i)
+    ?? message.match(/([\d,]+(?:\.\d+)?)\s*(?:rupees?|₹)?\s*(?:\/|per)\s*(?:sq\.?\s*(?:f|ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\s*(?:feet|foot|ft|meters?|metres?))/i);
+  if ((!dimensions && !areaQuantity) || (!areaUnitMatch && !dimensions) || !rate) return null;
 
-  const rateUnit = /(?:sq\.?\s*(?:m|meters?|metres?)|sqm|square\s*(?:meters?|metres?))/i.test(rate[0]) ? "Sq.m" : "Sq.ft";
+  const rateUnit = areaUnitMatch
+    && /(?:sq\.?\s*(?:m|meters?|metres?)|sqm|square\s*(?:meters?|metres?))/i.test(areaUnitMatch[0])
+    ? "Sq.m"
+    : "Sq.ft";
+  const rateValue = Number(rate[1].replace(/,/g, ""));
+  if (!Number.isFinite(rateValue) || rateValue < 0) return null;
+  const roundedRate = Math.round((rateValue + Number.EPSILON) * 100) / 100;
+  if (!dimensions) {
+    const area = Number(areaQuantity?.[1].replace(/,/g, ""));
+    if (!Number.isFinite(area) || area <= 0) return null;
+    return {
+      dimensionLabel: `${area} ${rateUnit}`,
+      area: Math.round((area + Number.EPSILON) * 100) / 100,
+      rate: roundedRate,
+      unit: rateUnit,
+      subtotal: Math.round((area * roundedRate + Number.EPSILON) * 100) / 100,
+      kind: "area" as const,
+    };
+  }
+
   const firstValue = Number(dimensions[1]);
   const secondValue = Number(dimensions[3]);
-  const rateValue = Number(rate[1].replace(/,/g, ""));
-  if (![firstValue, secondValue, rateValue].every(Number.isFinite) || firstValue <= 0 || secondValue <= 0 || rateValue < 0) {
+  if (![firstValue, secondValue].every(Number.isFinite) || firstValue <= 0 || secondValue <= 0) {
     return null;
   }
 
@@ -87,7 +170,6 @@ function parseAreaAndRate(message: string) {
   const areaSquareMeters = firstValue * unitToMeters(firstUnit) * secondValue * unitToMeters(secondUnit);
   const area = rateUnit === "Sq.ft" ? areaSquareMeters / 0.09290304 : areaSquareMeters;
   const roundedArea = Math.round((area + Number.EPSILON) * 100) / 100;
-  const roundedRate = Math.round((rateValue + Number.EPSILON) * 100) / 100;
   const subtotal = Math.round((roundedArea * roundedRate + Number.EPSILON) * 100) / 100;
   const firstDimensionUnit = firstUnit || secondUnit || defaultUnit;
   const secondDimensionUnit = secondUnit || firstUnit || defaultUnit;
@@ -113,20 +195,27 @@ function parseAreaAndRate(message: string) {
 }
 
 function mentionedClient(message: string, clients: JsonRecord[]) {
-  const normalizedMessage = normalizeName(message);
   const matches = clients.flatMap((client) => {
     if (client.active === false) return [];
-    const aliases = [client.name, client.companyName]
-      .filter((value): value is string => typeof value === "string")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const matchedAlias = aliases
-      .filter((alias) => normalizeName(alias).length >= 4 && normalizedMessage.includes(normalizeName(alias)))
-      .sort((left, right) => normalizeName(right).length - normalizeName(left).length)[0];
-    return matchedAlias ? [{ client, alias: matchedAlias, score: normalizeName(matchedAlias).length }] : [];
+    const mainNames = [client.name, client.companyName]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+    const candidates = [...mainNames, ...mainNames.flatMap((name) =>
+      [client.city, client.branch]
+        .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+        .map((location) => `${name} ${location}`)
+    )];
+    const ranked = candidates.map((alias) => {
+      const score = tokenMatchScore(message, alias);
+      const isDirect = normalizeName(message).includes(normalizeName(alias));
+      return { alias, score: isDirect ? 1.1 + normalizeName(alias).length / 10000 : score };
+    }).sort((left, right) => right.score - left.score);
+    const best = ranked[0];
+    return best && best.score >= 0.6
+      ? [{ client, alias: best.alias, score: best.score }]
+      : [];
   }).sort((left, right) => right.score - left.score);
-  if (!matches.length || (matches[1] && matches[0].score === matches[1].score
-    && Number(matches[0].client.id) !== Number(matches[1].client.id))) return null;
+  if (!matches.length || (matches[1] && Math.abs(matches[0].score - matches[1].score) < 0.0001
+    && String(matches[0].client.id) !== String(matches[1].client.id))) return null;
   return matches[0];
 }
 
@@ -154,7 +243,7 @@ function explicitlyNamedProduct(message: string) {
 }
 
 function productBeforeQuantity(message: string, clientAlias: string) {
-  const quantity = /\b\d[\d,]*(?:\.\d+)?\s*(?:qty|quantity|pieces?|pcs?|nos|units?)\b/i.exec(message);
+  const quantity = /\b\d[\d,]*(?:\.\d+)?\s*(?:qty|quantity|pieces?|pcs?|nos|units?|sq\.?\s*ft|sqft|sq\.?\s*m|sqm)\b/i.exec(message);
   if (!quantity || quantity.index === undefined) return "";
   let candidate = message.slice(0, quantity.index);
   if (clientAlias) {
@@ -162,8 +251,9 @@ function productBeforeQuantity(message: string, clientAlias: string) {
     if (aliasIndex >= 0) candidate = candidate.slice(aliasIndex + clientAlias.length);
   }
   candidate = candidate
-    .replace(/\b(?:regional\s+office|branch)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
-    .replace(/\b(?:bill|invoice|billing|quotation|quote|estimate|create|make|prepare|generate|draft|issue|bana|banao|banaiye|do|please|kindly|for|client|customer|product|item|ka|ke|ki|hai|hain|h|me|mein|diya|di|the|a|an)\b/giu, " ")
+    .replace(/\b(?:(?:regional|zonal)\s+office|branch|site)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
+    .replace(/\b(?:bill|invoice|billing|quotation|quote|estimate|create|make|prepare|generate|draft|issue|bana|banao|banaiye|do|please|kindly|for|client|customer|product|item|ka|ke|ki|hai|hain|h|me|mein|diya|di|the|a|an|rate|price|rupees?|rs|sq\.?\s*(?:ft|feet|foot|m|meters?|metres?)|sqft|sqm|feet|foot|running)\b/giu, " ")
+    .replace(/\d[\d,]*(?:\.\d+)?/gu, " ")
     .replace(/^[\s,:(—-]+|[\s,:(—-]+$/g, "");
   return displayProductName(candidate);
 }
@@ -179,7 +269,7 @@ function productBeforeSize(message: string, clientAlias: string) {
     candidate = candidate.replace(new RegExp(clientPattern, "iu"), " ");
   }
   candidate = candidate
-    .replace(/\b(?:regional\s+office|branch)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
+    .replace(/\b(?:(?:regional|zonal)\s+office|branch|site)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
     .replace(/\b(?:quotation|quote|estimate|create|add|new|make|prepare|generate|draft|issue|bana(?:o|iye|do)?|do|please|kindly|client|customer|ka|ki|ke|for)\b/giu, " ")
     .replace(/^[\s,:(—-]+|[\s,:(—-]+$/g, "");
   const productName = displayProductName(candidate);
@@ -218,7 +308,7 @@ function guessedProductName(message: string, clientAlias: string, modelItemName?
   if (clientIndex >= 0) {
     const tail = message.slice(clientIndex + clientAlias.length).replace(/^[\s,:(—-]+/, "");
     const candidate = tail
-      .replace(/\b(?:regional\s+office|branch)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
+      .replace(/\b(?:(?:regional|zonal)\s+office|branch|site)\b(?:\s+(?:in|at))?\s+[\p{L}-]+/giu, " ")
       .split(/[;,)]|\b(?:rate|size|dimension|gst|if\s+missing|if\s+not\s+found)\b/i)[0]
       .replace(/^(?:for|quotation|quote|product|item|with|using)\s*(?:for|:)?\s*/i, "")
       .replace(/\b(?:ka|ki|ke|hai|hain)\b/giu, " ")
@@ -234,10 +324,10 @@ function branchDetails(message: string) {
   const normalized = normalizedDocumentText(message);
   const parenthetical = [...normalized.matchAll(/\(([^)]*)\)/g)].reverse()
     .map((match) => match[1])
-    .find((value) => /\b(?:regional\s+office|branch)\b/i.test(value));
+    .find((value) => /\b(?:(?:regional|zonal)\s+office|branch|site)\b/i.test(value));
   const locationText = (parenthetical || normalized).replace(/[;,|]/g, " ");
-  const forwardMatch = locationText.match(/\b(regional\s+office|branch)\s+(?:(?:in|at)\s+)?([\p{L}][\p{L}-]*)/iu);
-  const reverseMatch = locationText.match(/\b([\p{L}][\p{L}-]*)\s+(regional\s+office|branch)\b/iu);
+  const forwardMatch = locationText.match(/\b((?:regional|zonal)\s+office|branch|site)\s+(?:(?:in|at)\s+)?([\p{L}][\p{L}-]*)/iu);
+  const reverseMatch = locationText.match(/\b([\p{L}][\p{L}-]*)\s+((?:regional|zonal)\s+office|branch|site)\b/iu);
   const branchLabel = forwardMatch?.[1] || reverseMatch?.[2] || "";
   const requestedCity = forwardMatch?.[2] || reverseMatch?.[1] || "";
   const city = /^(?:ka|ke|ki|hai|hain|wala|wale|wali)$/iu.test(requestedCity) ? "" : requestedCity;
@@ -246,17 +336,43 @@ function branchDetails(message: string) {
   const formattedLabel = titleCase(branchLabel);
   const formattedCity = titleCase(city);
   const branch = [formattedLabel, formattedCity].filter(Boolean).join(", ");
-  return { branch, city: formattedCity, billingAddress: formattedLabel };
+  return { branch, name: formattedLabel, city: formattedCity, billingAddress: "" };
 }
 
 function mentionedProduct(products: JsonRecord[], productName: string) {
-  const target = normalizeName(productName);
-  const candidates = products.filter((product) => (
-    product.active !== false
-    && typeof product.name === "string"
-    && normalizeName(product.name) === target
-  ));
-  return candidates.sort((left, right) => Number(right.id) - Number(left.id))[0] ?? null;
+  const candidates = products
+    .filter((product) => product.active !== false && typeof product.name === "string")
+    .map((product) => {
+      const name = String(product.name);
+      const description = String(product.description ?? "");
+      const exactName = normalizeName(name) === normalizeName(productName);
+      const describedMatch = description
+        && normalizeName(description).includes(normalizeName(productName));
+      const score = Math.max(
+        tokenMatchScore(productName, name),
+        tokenMatchScore(productName, description),
+      );
+      return {
+        product,
+        score: exactName
+          ? 1.1 + normalizeName(name).length / 10000
+          : describedMatch ? 0.9 + normalizeName(productName).length / 10000 : score,
+      };
+    })
+    .filter((entry) => entry.score >= 0.6)
+    .sort((left, right) => right.score - left.score);
+  if (candidates[1] && Math.abs(candidates[0].score - candidates[1].score) < 0.0001
+    && String(candidates[0].product.id) !== String(candidates[1].product.id)) return null;
+  return candidates[0]?.product ?? null;
+}
+
+function normalizeProductUnit(value: string) {
+  const normalized = normalizeName(value);
+  if (/^(?:sqft|squarefeet|sqfoot|squarefoot)$/.test(normalized)) return "sqft";
+  if (/^(?:sqm|squaremeters?|squaremetres?)$/.test(normalized)) return "sqm";
+  if (/^(?:nos|pieces?|peace|pcs?|pc|units?)$/.test(normalized)) return "nos";
+  if (/^(?:runningft|runningfeet|rft)$/.test(normalized)) return "runningft";
+  return normalized;
 }
 
 function todayInIndia() {
@@ -276,9 +392,9 @@ function money(value: number) {
 
 function parseQuantityAndRate(message: string) {
   const quantityMatch = message.match(/\b(?:qty|quantity)\b\s*(?:(?:is|hai|hain|:|=|-)\s*)?([\d,]+(?:\.\d+)?)/i)
-    ?? message.match(/\b([\d,]+(?:\.\d+)?)\s*(?:qty|quantity|pieces?|peace|pcs?|nos|units?)\b/i);
+    ?? message.match(/\b([\d,]+(?:\.\d+)?)\s*(?:qty|quantity|pieces?|peace|pcs?|nos|units?|running\s*(?:ft|feet))\b/i);
   const rateMatch = message.match(/\b(?:rate|price)\b\s*(?:(?:is|hai|hain|of|at|:|=|-)\s*)?(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/i)
-    ?? message.match(/(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)\s*(?:\/|per)\s*(?:pieces?|peace|pcs?|pc|nos|units?|each)\b/i);
+    ?? message.match(/(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)\s*(?:\/|per)\s*(?:pieces?|peace|pcs?|pc|nos|units?|each|running\s*(?:ft|feet))\b/i);
   if (!quantityMatch || !rateMatch) return null;
   const quantity = Number(quantityMatch[1].replace(/,/g, ""));
   const rate = Number(rateMatch[1].replace(/,/g, ""));
@@ -287,12 +403,12 @@ function parseQuantityAndRate(message: string) {
   const roundedRate = Math.round((rate + Number.EPSILON) * 100) / 100;
   const subtotal = Math.round((roundedQuantity * roundedRate + Number.EPSILON) * 100) / 100;
   return {
-    dimensionLabel: `${roundedQuantity} Nos`,
+    dimensionLabel: `${roundedQuantity} ${/running\s*(?:ft|feet)/i.test(message) ? "Running Ft" : "Nos"}`,
     area: roundedQuantity,
     quantity: roundedQuantity,
     quantityStart: quantityMatch.index ?? 0,
     rate: roundedRate,
-    unit: "Nos",
+    unit: /running\s*(?:ft|feet)/i.test(message) ? "Running Ft" : "Nos",
     subtotal,
     kind: "quantity" as const,
   };
@@ -338,11 +454,11 @@ function documentItemName(prefix: string, clientAlias: string) {
 
 function parsePricedDocumentItems(message: string, clientAlias: string): ParsedDocumentItem[] | null {
   const areaUnit = "(?:sq\\.?\\s*(?:f|ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\\s*(?:feet|foot|ft|meters?|metres?))";
-  const countUnit = "(?:pieces?|peace|pcs?|pc|nos|units?|each)";
+  const countUnit = "(?:pieces?|peace|pcs?|pc|nos|units?|each|running\\s*(?:ft|feet))";
   const number = "([\\d,]+(?:\\.\\d+)?)";
   const ratePattern = new RegExp(
-    `\\b(?:rate|price)\\b\\s*(?:(?:is|hai|hain|of|at|to|:|=|-)\\s*)?(?:₹|rs\\.?\\s*)?${number}(?:\\s*(?:\\/|per)\\s*(${areaUnit}|${countUnit}))?`
-      + `|(?:₹|rs\\.?\\s*)${number}(?:\\s*(?:\\/|per)\\s*(${areaUnit}|${countUnit}))?`
+    `\\b(?:rate|price)\\b\\s*(?:(?:is|hai|hain|of|at|to|:|=|-)\\s*)?(?:₹|rs\\.?\\s*)?${number}(?:\\s*(?:rupees?\\s*)?(?:(?:\\/|per)\\s*)?(${areaUnit}|${countUnit}))?`
+      + `|(?:₹|rs\\.?\\s*)${number}(?:\\s*(?:rupees?\\s*)?(?:(?:\\/|per)\\s*)?(${areaUnit}|${countUnit}))?`
       + `|${number}\\s*(?:\\/|per)\\s*(${areaUnit}|${countUnit})`,
     "giu",
   );
@@ -367,7 +483,7 @@ function parsePricedDocumentItems(message: string, clientAlias: string): ParsedD
       const calculation = parseAreaAndRate(region);
       if (calculation) {
         const productName = documentItemName(
-          message.slice(regionStart, regionStart + calculation.dimensionStart),
+          message.slice(regionStart, regionStart + (calculation.dimensionStart ?? 0)),
           clientAlias,
         );
         parsed.push({
@@ -545,12 +661,9 @@ export function calculatedQuotationProposal(
     : undefined);
   const products = recordsFor(context, "products");
   const parsedItems = parsePricedDocumentItems(extractionText, clientMatch?.alias || requestedClientName);
-  const mentionedProductRecord = products
-    .filter((entry) => typeof entry.name === "string" && entry.active !== false
-      && normalizeName(extractionText).includes(normalizeName(entry.name)))
-    .sort((left, right) => normalizeName(String(right.name)).length - normalizeName(String(left.name)).length)[0];
-  const requestedProductName = guessedProductName(extractionText, clientMatch?.alias || requestedClientName, modelItemName)
-    || String(mentionedProductRecord?.name ?? "");
+  const guessedProduct = guessedProductName(extractionText, clientMatch?.alias || requestedClientName, modelItemName);
+  const mentionedProductRecord = guessedProduct ? mentionedProduct(products, guessedProduct) : null;
+  const requestedProductName = String(mentionedProductRecord?.name ?? guessedProduct);
   const itemInputs = parsedItems ?? [{
     productName: requestedProductName || "General Item",
     isPlaceholder: !requestedProductName,
@@ -581,9 +694,9 @@ export function calculatedQuotationProposal(
   if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) return null;
   const lineItems = itemInputs.map((item) => {
     const product = item.isPlaceholder ? null : mentionedProduct(products, item.productName);
-    if (product && normalizeName(String(product.unit ?? "")) !== normalizeName(item.calculation.unit)) return null;
+    if (product && normalizeProductUnit(String(product.unit ?? "")) !== normalizeProductUnit(item.calculation.unit)) return null;
     const gstRate = explicitGstRate
-      ?? (product && Number.isFinite(Number(product.gst)) ? Number(product.gst) : 18);
+      ?? (product && Number.isFinite(Number(product.gst ?? product.gstRate)) ? Number(product.gst ?? product.gstRate) : 18);
     if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) return null;
     return { ...item, product, gstRate };
   });
@@ -600,7 +713,7 @@ export function calculatedQuotationProposal(
       && normalizeName(requestedBranch.city) !== normalizeName(client.city),
   );
   const branch = requestedBranch?.branch || (typeof client?.branch === "string" ? client.branch : "");
-  const quotationClientName = branch ? `${clientName} (${branch})` : clientName;
+  const quotationClientName = clientName;
   const preActions: JarvisActionPrerequisite[] = [];
   if (!clientMatch && createClientIfMissing) {
     preActions.push({
@@ -637,9 +750,9 @@ export function calculatedQuotationProposal(
   });
 
   const companyState = String(company.state ?? "").trim().toLocaleLowerCase();
-  const branchState = requestedBranch?.city.toLocaleLowerCase() === "bhopal" ? "Madhya Pradesh" : "";
-  const quotationState = branchState || String(client?.state ?? "");
-  const clientState = quotationState.trim().toLocaleLowerCase();
+  const branchState = /^(?:bhopal|indore)$/i.test(requestedBranch?.city ?? "") ? "Madhya Pradesh" : "";
+  const quotationState = String(client?.state ?? "");
+  const clientState = (branchState || quotationState).trim().toLocaleLowerCase();
   const taxMode = companyState && clientState && companyState !== clientState ? "interstate" : "local";
   const grossAmounts = resolvedLineItems.map((item) => grossItemAmount(item.calculation.quantity, item.calculation.rate));
   const subtotal = roundItemAmount(grossAmounts.reduce((sum, amount) => sum + amount, 0));
@@ -695,24 +808,38 @@ export function calculatedQuotationProposal(
       clientId,
       clientName: quotationClientName,
       companyName: clientCompanyName,
-      contactPerson: branchIsDifferentCity ? "" : String(client?.contactPerson ?? ""),
-      mobile: branchIsDifferentCity ? "" : String(client?.mobile ?? ""),
-      email: branchIsDifferentCity ? "" : String(client?.email ?? ""),
-      billingAddress: requestedBranch?.billingAddress || String(client?.billingAddress ?? ""),
-      city: requestedBranch?.city || String(client?.city ?? ""),
+      contactPerson: String(client?.contactPerson ?? ""),
+      mobile: String(client?.mobile ?? ""),
+      email: String(client?.email ?? ""),
+      billingAddress: String(client?.billingAddress ?? ""),
+      city: String(client?.city ?? ""),
       state: quotationState,
-      pincode: branchIsDifferentCity ? "" : String(client?.pincode ?? ""),
-      gstin: branchIsDifferentCity ? "" : String(client?.gstin ?? ""),
-      shipToSameAsBillTo: true,
+      pincode: String(client?.pincode ?? ""),
+      gstin: String(client?.gstin ?? ""),
+      shipToSameAsBillTo: !requestedBranch,
+      shipTo: requestedBranch ? {
+        name: `${clientCompanyName} - ${requestedBranch.name}`,
+        companyName: clientCompanyName,
+        contactPerson: "",
+        mobile: "",
+        email: "",
+        address: requestedBranch.name,
+        city: requestedBranch.city,
+        state: branchState || quotationState,
+        pincode: "",
+        gstin: "",
+      } : undefined,
       items: resolvedLineItems.map((item, index) => ({
         id: index + 1,
         productId: Number(item.product?.id) || null,
         productName: String(item.product?.name ?? item.productName),
         productDescription: String(item.product?.description ?? item.productName),
-        unit: item.calculation.unit,
+        hsn: String(item.product?.hsn ?? item.product?.hsnCode ?? ""),
+        size: item.calculation.dimensionLabel,
+        unit: String(item.product?.unit ?? item.calculation.unit),
         quantity: item.calculation.quantity,
         rate: item.calculation.rate,
-        gstRate: item.gstRate,
+        gstRate: Number(item.product?.gst ?? item.product?.gstRate ?? item.gstRate),
       })),
       discountPercent,
       taxMode,
@@ -742,17 +869,19 @@ function parseInvoiceQuantityAndRate(message: string) {
   }
 
   const quantityMatch = message.match(/\b(?:qty|quantity)\b\s*(?:(?:is|hai|hain|:|=|-)\s*)?([\d,]+(?:\.\d+)?)/i)
-    ?? message.match(/\b([\d,]+(?:\.\d+)?)\s*(?:qty|quantity|pieces?|peace|pcs?|pc|nos|units?)\b/i);
+    ?? message.match(/\b([\d,]+(?:\.\d+)?)\s*(?:qty|quantity|pieces?|peace|pcs?|pc|nos|units?|running\s*(?:ft|feet))\b/i);
   const rateMatch = message.match(/\b(?:rate|price)\b\s*(?:(?:is|hai|hain|of|at|:|=|-)\s*)?(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/i)
     ?? message.match(/₹\s*([\d,]+(?:\.\d+)?)/i)
     ?? message.match(/(?:rs\.?\s*)([\d,]+(?:\.\d+)?)/i)
-    ?? message.match(/([\d,]+(?:\.\d+)?)\s*(?:\/|per)\s*(?:pieces?|peace|pcs?|pc|nos|units?|each)\b/i);
+    ?? message.match(/([\d,]+(?:\.\d+)?)\s*(?:\/|per)\s*(?:pieces?|peace|pcs?|pc|nos|units?|each|running\s*(?:ft|feet))\b/i);
   if (!quantityMatch || !rateMatch) return null;
 
   const quantity = Number(quantityMatch[1].replace(/,/g, ""));
   const rate = Number(rateMatch[1].replace(/,/g, ""));
   if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(rate) || rate < 0) return null;
-  const unit = /^(?:pieces?|peace|pcs?|pc|nos)$/i.test(rateMatch[2] ?? "Nos") ? "Nos" : "Unit";
+  const unit = /running\s*(?:ft|feet)/i.test(message)
+    ? "Running Ft"
+    : /^(?:pieces?|peace|pcs?|pc|nos)$/i.test(rateMatch[2] ?? "Nos") ? "Nos" : "Unit";
   const roundedQuantity = Math.round((quantity + Number.EPSILON) * 100) / 100;
   const roundedRate = Math.round((rate + Number.EPSILON) * 100) / 100;
   const subtotal = Math.round((roundedQuantity * roundedRate + Number.EPSILON) * 100) / 100;
@@ -819,8 +948,9 @@ export function calculatedInvoiceProposal(
   const modelItemName = isRecord(modelItems[0]) && typeof modelItems[0].productName === "string"
     ? modelItems[0].productName
     : undefined;
-  const requestedProductName = guessedProductName(extractionText, clientMatch.alias)
-    || (typeof modelItemName === "string" ? displayProductName(modelItemName) : "");
+  const guessedProduct = guessedProductName(extractionText, clientMatch.alias, modelItemName);
+  const matchedProduct = guessedProduct ? mentionedProduct(products, guessedProduct) : null;
+  const requestedProductName = String(matchedProduct?.name ?? guessedProduct);
   const parsedItems = parsePricedDocumentItems(extractionText, clientMatch.alias);
   if (!parsedItems && !requestedProductName) return null;
   const itemInputs = parsedItems ?? [{
@@ -843,10 +973,10 @@ export function calculatedInvoiceProposal(
   if (explicitGstRate !== null && (!Number.isFinite(explicitGstRate) || explicitGstRate < 0 || explicitGstRate > 100)) return null;
   const lineItems = itemInputs.map((item) => {
     const product = item.isPlaceholder ? null : mentionedProduct(products, item.productName);
-    if (product && normalizeName(String(product.unit ?? "")) !== normalizeName(item.calculation.unit)
+    if (product && normalizeProductUnit(String(product.unit ?? "")) !== normalizeProductUnit(item.calculation.unit)
       && !(isCountUnit(String(product.unit ?? "")) && isCountUnit(item.calculation.unit))) return null;
     const gstRate = explicitGstRate
-      ?? (product && Number.isFinite(Number(product.gst)) ? Number(product.gst) : 18);
+      ?? (product && Number.isFinite(Number(product.gst ?? product.gstRate)) ? Number(product.gst ?? product.gstRate) : 18);
     if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) return null;
     return {
       ...item,
@@ -869,16 +999,11 @@ export function calculatedInvoiceProposal(
   const clientName = String(client.name || client.companyName || "").trim();
   const companyName = String(client.companyName || client.name || "").trim();
   const requestedBranch = branchDetails(extractionText);
-  const branchIsDifferentCity = Boolean(
-    requestedBranch?.city
-      && typeof client.city === "string"
-      && normalizeName(requestedBranch.city) !== normalizeName(client.city),
-  );
-  const state = requestedBranch?.city.toLocaleLowerCase() === "bhopal"
-    ? "Madhya Pradesh"
-    : String(client.state ?? "");
+  const state = String(client.state ?? "");
   const companyState = String(company.state ?? "").trim().toLocaleLowerCase();
-  const clientState = state.trim().toLocaleLowerCase();
+  const clientState = (/^(?:bhopal|indore)$/i.test(requestedBranch?.city ?? "")
+    ? "Madhya Pradesh"
+    : state).trim().toLocaleLowerCase();
   const taxMode = companyState && clientState && companyState !== clientState ? "interstate" : "local";
   const subtotal = roundItemAmount(resolvedLineItems.reduce((sum, item) => (
     sum + grossItemAmount(item.calculation.quantity, item.calculation.rate)
@@ -923,8 +1048,8 @@ export function calculatedInvoiceProposal(
   });
 
   const invoiceDate = todayInIndia();
-  const address = requestedBranch?.billingAddress || String(client.billingAddress ?? "");
-  const city = requestedBranch?.city || String(client.city ?? "");
+  const address = String(client.billingAddress ?? "");
+  const city = String(client.city ?? "");
   const exactChanges = {
     quotationId: null,
     quotationNumber: "",
@@ -935,21 +1060,35 @@ export function calculatedInvoiceProposal(
     billTo: {
       name: clientName,
       companyName,
-      contactPerson: branchIsDifferentCity ? "" : String(client.contactPerson ?? ""),
-      mobile: branchIsDifferentCity ? "" : String(client.mobile ?? ""),
-      email: branchIsDifferentCity ? "" : String(client.email ?? ""),
+      contactPerson: String(client.contactPerson ?? ""),
+      mobile: String(client.mobile ?? ""),
+      email: String(client.email ?? ""),
       address,
       city,
       state,
-      pincode: branchIsDifferentCity ? "" : String(client.pincode ?? ""),
-      gstin: branchIsDifferentCity ? "" : String(client.gstin ?? ""),
+      pincode: String(client.pincode ?? ""),
+      gstin: String(client.gstin ?? ""),
     },
-    shipToSameAsBillTo: true,
+    shipToSameAsBillTo: !requestedBranch,
+    shipTo: requestedBranch ? {
+      name: `${companyName} - ${requestedBranch.name}`,
+      companyName,
+      contactPerson: "",
+      mobile: "",
+      email: "",
+      address: requestedBranch.name,
+      city: requestedBranch.city,
+      state: /^(?:bhopal|indore)$/i.test(requestedBranch.city) ? "Madhya Pradesh" : String(client.state ?? ""),
+      pincode: "",
+      gstin: "",
+    } : undefined,
     items: resolvedLineItems.map((item, index) => ({
       id: index + 1,
       productId: Number(item.product?.id) || null,
       productName: item.productRecordName,
       productDescription: String(item.product?.description ?? item.productRecordName),
+      hsn: String(item.product?.hsn ?? item.product?.hsnCode ?? ""),
+      size: item.calculation.label,
       category: String(item.product?.category ?? (/sign|board|banner|hoarding|display/i.test(item.productRecordName) ? "Signage" : "General")),
       unit: item.productUnit,
       quantity: item.calculation.quantity,
@@ -989,5 +1128,130 @@ export function calculatedInvoiceProposal(
       ? "On approval, resolve or create the product, then save this invoice as a draft."
       : "On approval, save this invoice as a draft.",
     warning,
+  };
+}
+
+type CalculatedDocumentProposal =
+  | NonNullable<ReturnType<typeof calculatedInvoiceProposal>>
+  | QuotationProposal;
+
+export type DeterministicDocumentResolution =
+  | { kind: "proposal"; proposal: CalculatedDocumentProposal }
+  | { kind: "answer"; answer: string };
+
+function spokenRate(message: string) {
+  const match = message.match(/\b(?:rate|price)\b\s*(?:(?:is|hai|hain|of|at|:|=|-)\s*)?(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/i)
+    ?? message.match(/(?:₹|rs\.?\s*)([\d,]+(?:\.\d+)?)/i)
+    ?? message.match(/([\d,]+(?:\.\d+)?)\s*rupees?\b/i);
+  if (!match) return null;
+  const value = Number(match[1].replace(/,/g, ""));
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function hasAreaQuantity(message: string) {
+  return /\d+(?:\.\d+)?\s*(?:sq\.?\s*(?:ft|feet|foot|m|meters?|metres?)|sqft|sqm|square\s*(?:feet|foot|ft|meters?|metres?))/i.test(message)
+    || /\d+(?:\.\d+)?\s*(?:ft|feet|foot|m|meters?|metres?|cm|in|inches?)?\s*(?:[x×*]|by)\s*\d+(?:\.\d+)?/i.test(message);
+}
+
+function hasCountQuantity(message: string) {
+  return /\b(?:qty|quantity)\b\s*(?:(?:is|hai|hain|:|=|-)\s*)?[\d,]+(?:\.\d+)?/i.test(message)
+    || /\b[\d,]+(?:\.\d+)?\s*(?:pieces?|peace|pcs?|pc|nos|units?|running\s*(?:ft|feet))\b/i.test(message);
+}
+
+function followUpDocumentType(message: string, turns: JarvisConversationTurn[]) {
+  if (isInvoiceCreateRequest(message)) return "invoice" as const;
+  if (isQuotationCreateRequest(message)) return "quotation" as const;
+  const activeTurns = relevantDocumentConversation(message, turns);
+  const priorRequests = activeTurns.filter((turn) => turn.role === "user").map((turn) => turn.content);
+  if (priorRequests.some(isInvoiceCreateRequest)) return "invoice" as const;
+  if (priorRequests.some(isQuotationCreateRequest)) return "quotation" as const;
+  return null;
+}
+
+export function resolveDeterministicDocumentRequest(
+  message: string,
+  context: JarvisContextSnapshot,
+  turns: JarvisConversationTurn[] = [],
+): DeterministicDocumentResolution | null {
+  const documentType = followUpDocumentType(message, turns);
+  if (!documentType) return null;
+
+  const activeTurns = relevantDocumentConversation(message, turns);
+  const priorUserMessages = activeTurns.filter((turn) => turn.role === "user").map((turn) => turn.content);
+  const combinedMessage = normalizedDocumentText([...priorUserMessages, message].join("\n"));
+  const clients = recordsFor(context, "clients");
+  const clientMatch = mentionedClient(combinedMessage, clients);
+  const clientName = clientMatch
+    ? String(clientMatch.client.name || clientMatch.client.companyName)
+    : guessedClientName(combinedMessage);
+  const products = recordsFor(context, "products");
+  const requestedProduct = clientMatch
+    ? guessedProductName(combinedMessage, clientMatch.alias)
+    : "";
+  const product = requestedProduct ? mentionedProduct(products, requestedProduct) : null;
+  const userRate = spokenRate(combinedMessage);
+  const savedRate = Number(product?.salesRate ?? product?.rate);
+  const effectiveRate = userRate ?? (Number.isFinite(savedRate) && savedRate >= 0 ? savedRate : null);
+  const combinedWithSavedRate = userRate === null && effectiveRate !== null
+    ? `${combinedMessage}\nrate ${effectiveRate}`
+    : combinedMessage;
+
+  const proposal = documentType === "invoice"
+    ? calculatedInvoiceProposal(combinedWithSavedRate, context)
+    : calculatedQuotationProposal(combinedWithSavedRate, context);
+  if (proposal) {
+    if (proposal.preActions.length > 0) {
+      return {
+        kind: "answer",
+        answer: requestedProduct && !product
+          ? `Mujhe "${requestedProduct}" ka matching saved product nahi mila. Kripya Products list mein se exact product name batayein; main bina product details match kiye draft save nahi karunga.`
+          : "Draft safely banane ke liye client/product ka matching saved ERP record chahiye. Kripya existing record ka exact naam batayein.",
+      };
+    }
+    return { kind: "proposal", proposal };
+  }
+
+  if (!clientMatch) {
+    return {
+      kind: "answer",
+      answer: clientName
+        ? `"${clientName}" ke liye matching saved client nahi mila. Kripya **Client ka exact naam** batayein; main naya client record automatically nahi banaunga.`
+        : "Samajh gaya, main draft taiyar kar dunga. Pehle **Client ka exact naam** bata dijiye.",
+    };
+  }
+  if (!product) {
+    return {
+      kind: "answer",
+      answer: requestedProduct
+        ? `"${requestedProduct}" ka matching saved product nahi mila. Kripya Products mein saved exact product ka naam batayein, taaki uska unit, HSN aur GST sahi tarah use ho.`
+        : `Samajh gaya! **${clientName}** ke liye ${documentType === "invoice" ? "Invoice" : "Quotation"} banaunga. Kaunsa saved product/item add karna hai?`,
+    };
+  }
+  if (effectiveRate === null) {
+    return {
+      kind: "answer",
+      answer: `Samajh gaya! **${clientName}** ke liye **${String(product.name)}** ka ${documentType === "invoice" ? "Invoice" : "Quotation"} banaunga. Is product ka ERP sales rate available nahi hai; kripya per-unit rate bata dijiye.`,
+    };
+  }
+
+  const productUnit = String(product.unit ?? "");
+  const isAreaUnit = /sq\.?\s*(?:ft|feet|foot|m|meters?|metres?)|sqft|sqm|square/i.test(productUnit)
+    || /(?:sq\.?\s*(?:ft|feet|foot|m|meters?|metres?)|sqft|sqm|square)/i.test(combinedMessage);
+  if (isAreaUnit && !hasAreaQuantity(combinedMessage)) {
+    const branch = branchDetails(combinedMessage)?.branch;
+    return {
+      kind: "answer",
+      answer: `Samajh gaya! **${clientName}${branch ? ` (${branch})` : ""}** ke liye **${String(product.name)} @ ₹${effectiveRate}/${productUnit || "Sq.ft"}** ka ${documentType === "invoice" ? "Invoice" : "Quotation"} taiyar kar raha hoon. Bas **Size (jaise 10x5 ft) ya Total Sq.ft (jaise 50 sq.ft)** bata dijiye, main turant draft bana doonga!`,
+    };
+  }
+  if (!isAreaUnit && !hasCountQuantity(combinedMessage)) {
+    return {
+      kind: "answer",
+      answer: `Samajh gaya! **${clientName}** ke liye **${String(product.name)} @ ₹${effectiveRate}/${productUnit || "unit"}** ka ${documentType === "invoice" ? "Invoice" : "Quotation"} banaunga. Bas quantity bata dijiye.`,
+    };
+  }
+  return {
+    kind: "answer",
+    answer: "Details mil gaye, lekin ERP ke saved defaults se draft safely calculate nahi ho saka. Kripya item ki quantity/size aur rate ko ek message mein confirm karein.",
   };
 }

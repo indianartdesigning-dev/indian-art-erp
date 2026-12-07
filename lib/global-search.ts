@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { branchKeyForRecord, workerCanAccessRecord, workerHasModulePermission } from "@/lib/worker-access";
 import { readCustomWorkerModules, type CustomWorkerModule } from "@/lib/custom-worker-modules";
+import { documentItemSearchText } from "@/lib/document-item-search";
 import { ERP_MODULES } from "@/lib/worker-modules";
 import type { InstallationSession } from "@/lib/types/installation-user";
 import type { WorkerModuleId } from "@/lib/types/worker-access";
@@ -425,7 +426,13 @@ function extractRecordItem(
   };
   return {
     item,
-    searchable: [title, item.subtitle, store.filename, ...searchableValues(record)].join(" "),
+    searchable: [
+      title,
+      item.subtitle,
+      store.filename,
+      ...searchableValues(record),
+      documentItemSearchText(record.items),
+    ].join(" "),
   };
 }
 
@@ -551,8 +558,18 @@ export function searchGlobalRecords(queryValue: string, session: InstallationSes
     }
   }
 
+  const documentCandidates = recordCandidates.filter(({ item }) =>
+    item.id.startsWith("invoices.json:") || item.id.startsWith("quotations.json:")
+  );
+  const otherCandidates = recordCandidates.filter(({ item }) =>
+    !item.id.startsWith("invoices.json:") && !item.id.startsWith("quotations.json:")
+  );
+
   return {
     pages: rank(pageCandidates, query, 8),
-    records: rank(recordCandidates, query, 10),
+    records: [
+      ...rank(documentCandidates, query, documentCandidates.length),
+      ...rank(otherCandidates, query, 10),
+    ],
   };
 }

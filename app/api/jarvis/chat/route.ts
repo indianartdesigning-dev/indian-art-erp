@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { POST as createInvoice } from "@/app/api/invoices/route";
+import { POST as createQuotation } from "@/app/api/quotations/route";
 import { appendJarvisAudit, bossSession, createPendingAction, requireBoss } from "@/lib/jarvis";
 import {
   buildJarvisActionFallback,
@@ -20,6 +22,7 @@ import {
   isInvoiceCreateRequest,
   isQuotationCreateRequest,
   relevantDocumentConversation,
+  resolveDeterministicDocumentRequest,
   requestsCreateIfMissing,
   type JarvisConversationTurn,
 } from "@/lib/jarvis-quotation";
@@ -672,6 +675,37 @@ export async function POST(request: Request) {
     }
     timing.contextModules = requestContext.modules.length;
     timing.contextRecords = requestContext.includedRecords;
+    const deterministicDocument = resolveDeterministicDocumentRequest(message, requestContext, conversationHistory);
+    if (deterministicDocument?.kind === "answer") {
+      return NextResponse.json({ kind: "answer", answer: deterministicDocument.answer });
+    }
+    if (deterministicDocument?.kind === "proposal") {
+      const proposal = deterministicDocument.proposal;
+      const saveDocument = proposal.route === "/api/invoices" ? createInvoice : createQuotation;
+      const savedResponse = await saveDocument(new Request(new URL(proposal.route, request.url), {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify(proposal.exactChanges),
+      }));
+      const savedData = await savedResponse.json() as unknown;
+      if (!savedResponse.ok || !isRecord(savedData) || !Number.isInteger(Number(savedData.id)) || Number(savedData.id) <= 0) {
+        const saveError = isRecord(savedData) && typeof savedData.error === "string"
+          ? savedData.error
+          : "The ERP did not return a saved document.";
+        status = savedResponse.ok ? 502 : savedResponse.status;
+        return NextResponse.json({ error: `Draft could not be saved: ${saveError}` }, { status });
+      }
+      const isInvoice = proposal.route === "/api/invoices";
+      const documentId = Number(savedData.id);
+      const documentNumber = isInvoice ? savedData.invoiceNumber : savedData.quotationNumber;
+      const label = `${isInvoice ? "Invoice" : "Quotation"}${typeof documentNumber === "string" && documentNumber ? ` · ${documentNumber}` : ""}`;
+      const href = isInvoice ? `/invoices?invoiceId=${documentId}` : `/quotations?quotationId=${documentId}`;
+      return NextResponse.json({
+        kind: "answer",
+        answer: `${label} ka Draft save ho gaya. Neeche click karke document khol sakte hain.`,
+        createdDocument: { id: `jarvis-${proposal.route}-${documentId}`, label: `View ${label}`, href },
+      });
+    }
     const serializationStartedAt = performance.now();
     const serializedContext = JSON.stringify(requestContext);
     const serializedHistory = JSON.stringify(promptHistory);
@@ -755,7 +789,7 @@ Current Boss request: ${message}`;
           } else if (error instanceof GeminiModelsExhaustedError) {
             result = {
               kind: "answer",
-              answer: "I couldn't reach the AI service, and there isn't enough matching ERP information to answer this safely. Please rephrase the request with the record name and details; no ERP changes were made.",
+              answer: "Abhi is request ka jawab taiyar nahi ho saka. Kripya thodi der baad dobara poochhein ya apni query mein ERP module aur record ka naam batayein. Koi ERP change nahi kiya gaya.",
               sources: [],
             };
           } else {

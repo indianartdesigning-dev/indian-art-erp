@@ -6,7 +6,12 @@ import type { JarvisActionPreview, JarvisChatMessage } from "@/lib/types/jarvis"
 import type { BossMeetingAlert } from "@/lib/types/boss-meetings";
 
 type ChatResponse =
-  | { kind: "answer"; answer: string; sources?: string[] }
+  | {
+    kind: "answer";
+    answer: string;
+    sources?: string[];
+    createdDocument?: CreatedDocumentLink;
+  }
   | { kind: "proposal"; proposal: JarvisActionPreview }
   | { error: string };
 
@@ -443,6 +448,8 @@ export default function JarvisAssistant() {
         appendMessage("assistant", "Main work ka preview tayyar kar raha hoon. Admin approval ke baad hi change execute hoga.", data.proposal.id);
       } else if ("kind" in data && data.kind === "answer") {
         appendMessage("assistant", data.answer);
+        const createdDocument = data.createdDocument;
+        if (createdDocument) setCreatedDocuments((current) => [...current, createdDocument].slice(-5));
       } else {
         throw new Error("JARVIS returned an invalid response.");
       }

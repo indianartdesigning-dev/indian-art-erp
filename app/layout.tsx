@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { connection } from "next/server";
 import Script from "next/script";
 import DataBackupActions from "@/components/data-backup-actions";
+import ErpUiTranslator from "@/components/erp-ui-translator";
 import GlobalHistoryNavigation from "@/components/global-history-navigation";
 import "./globals.css";
 
@@ -139,9 +140,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           strategy="beforeInteractive"
           dangerouslySetInnerHTML={{ __html: browserRecoveryBootstrap }}
         />
-        <GlobalHistoryNavigation />
-        <DataBackupActions />
-        {children}
+        <ErpUiTranslator>
+          <GlobalHistoryNavigation />
+          <DataBackupActions />
+          {children}
+        </ErpUiTranslator>
       </body>
     </html>
   );

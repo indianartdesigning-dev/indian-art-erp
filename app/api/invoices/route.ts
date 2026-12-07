@@ -8,6 +8,7 @@ import { financialYearForDate } from "@/lib/accounting-math";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { normalizeCustomColumnValues } from "@/lib/document-columns";
+import { documentItemSearchText } from "@/lib/document-item-search";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 import { normalizeShipTo, type ShipToDetails } from "@/lib/ship-to";
@@ -385,6 +386,7 @@ export async function GET(request: Request) {
         companySnapshot: { ...invoice.companySnapshot, logo: "" },
         letterheadSettings: undefined,
         items: undefined,
+        itemSearchText: documentItemSearchText(invoice.items),
       })));
     }
     return NextResponse.json(filteredInvoices);

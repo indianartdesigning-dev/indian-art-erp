@@ -94,6 +94,7 @@ type QuotationForConversion = {
 };
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
+type InvoicePaymentFilter = "All" | "Unpaid" | "Partially Paid" | "Paid";
 type TaxMode = "local" | "interstate" | "without-gst";
 type PartyDetails = {
   name: string;
@@ -137,6 +138,7 @@ type InvoiceItem = {
 type Invoice = {
   id: number;
   invoiceNumber: string;
+  itemSearchText?: string;
   quotationId: number | null;
   quotationNumber: string;
   invoiceDate: string;
@@ -370,6 +372,13 @@ function statusFromPayment(status: InvoiceStatus, totals: Totals): InvoiceStatus
   return status;
 }
 
+function invoicePaymentCategory(invoice: Pick<Invoice, "status">): "Unpaid" | "Partially Paid" | "Paid" | "Cancelled" {
+  if (invoice.status === "Paid") return "Paid";
+  if (invoice.status === "Partially Paid") return "Partially Paid";
+  if (invoice.status === "Cancelled") return "Cancelled";
+  return "Unpaid";
+}
+
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [quotationBranchHistory, setQuotationBranchHistory] = useState<Array<{ clientId: number; shipTo: ShipToDetails }>>([]);
@@ -387,6 +396,7 @@ export default function InvoicesPage() {
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "All">("All");
+  const [paymentFilter, setPaymentFilter] = useState<InvoicePaymentFilter>("All");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -609,13 +619,43 @@ export default function InvoicesPage() {
     const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
     return invoices.filter((invoice) => {
       const matchesStatus = statusFilter === "All" || invoice.status === statusFilter;
-      const matchesQuery = !query || `${invoice.invoiceNumber} ${invoice.billTo.name} ${invoice.billTo.companyName} ${invoice.companySnapshot.companyName} ${shipToSearchText(invoice.shipTo)}`.toLowerCase().includes(query);
+      const paymentCategory = invoicePaymentCategory(invoice);
+      const matchesPayment = paymentFilter === "All"
+        || paymentCategory === paymentFilter
+        || (paymentFilter === "Unpaid" && paymentCategory === "Unpaid");
+      const company = invoice.companySnapshot;
+      const billTo = invoice.billTo;
+      const matchesQuery = !query || [
+        invoice.invoiceNumber,
+        company.companyName,
+        company.legalName,
+        company.code,
+        company.officeAddress,
+        company.city,
+        company.state,
+        company.gstin,
+        billTo.name,
+        billTo.companyName,
+        billTo.address,
+        billTo.city,
+        billTo.state,
+        billTo.pincode,
+        shipToSearchText(invoice.shipTo),
+        invoice.itemSearchText,
+      ].filter(Boolean).join(" ").toLowerCase().includes(query);
       const matchesDateRange = !invalidDateRange
         && (!fromDate || invoice.invoiceDate >= fromDate)
         && (!toDate || invoice.invoiceDate <= toDate);
-      return matchesStatus && matchesQuery && matchesDateRange;
+      return matchesStatus && matchesPayment && matchesQuery && matchesDateRange;
     });
-  }, [fromDate, invoices, search, statusFilter, toDate]);
+  }, [fromDate, invoices, paymentFilter, search, statusFilter, toDate]);
+  const invoicePaymentCounts = useMemo(() => ({
+    All: invoices.length,
+    Unpaid: invoices.filter((invoice) => invoicePaymentCategory(invoice) === "Unpaid").length,
+    "Partially Paid": invoices.filter((invoice) => invoicePaymentCategory(invoice) === "Partially Paid").length,
+    Paid: invoices.filter((invoice) => invoicePaymentCategory(invoice) === "Paid").length,
+  }), [invoices]);
+  const filteredInvoiceTotal = filteredInvoices.reduce((total, invoice) => total + invoice.grandTotal, 0);
   const invoicePageSize = 50;
   const invoicePageCount = Math.max(1, Math.ceil(filteredInvoices.length / invoicePageSize));
   const visibleInvoicePage = Math.min(listPage, invoicePageCount);
@@ -1259,8 +1299,19 @@ export default function InvoicesPage() {
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div><h2 className="font-semibold">Invoice register</h2><p className="mt-0.5 text-sm text-slate-500">{filteredInvoices.length} shown · {invoices.length} saved {invoices.length === 1 ? "invoice" : "invoices"}</p></div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(240px,1fr)_180px]">
-            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no., client, or ship-to site" className={inputClass} />
+            <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no., client, ship-to, or product..." className={inputClass} />
             <select aria-label="Filter invoice status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as InvoiceStatus | "All"); setListPage(1); }} className={inputClass}><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
+            <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+              {(["All", "Unpaid", "Partially Paid", "Paid"] as const).map((filter) => (
+                <button key={filter} type="button" aria-pressed={paymentFilter === filter} onClick={() => {
+                  setPaymentFilter(filter);
+                  setListPage(1);
+                }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${paymentFilter === filter ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                  {filter} ({invoicePaymentCounts[filter]})
+                </button>
+              ))}
+              <span className="text-xs font-semibold tabular-nums text-slate-600">Filtered Total Amount: {currency(filteredInvoiceTotal)}</span>
+            </div>
           </div>
         </div>
 
@@ -1277,7 +1328,7 @@ export default function InvoicesPage() {
           <div className="overflow-x-auto"><table className="w-full min-w-[1250px]">
             <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5">Date</th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5">Company</th><th className="px-4 py-3.5">Client</th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
             <tbody>
-              {loading ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
+              {loading ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || paymentFilter !== "All" || fromDate || toDate ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
                 const shipTo = shipToRegisterDetails(invoice.shipTo);
                 return (
                 <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
@@ -1292,7 +1343,7 @@ export default function InvoicesPage() {
                       {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
                     </> : <p className="text-sm font-semibold text-slate-400">-</p>}
                   </td>
-                  <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span></td>
+                  <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><div className="flex flex-wrap items-center gap-1.5"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span>{invoicePaymentCategory(invoice) === "Unpaid" && <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${invoice.status === "Overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>Unpaid</span>}</div></td>
                   <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
                 </tr>
                 );

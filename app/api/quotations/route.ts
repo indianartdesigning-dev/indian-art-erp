@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { financialYearForDate } from "@/lib/accounting-math";
 import { normalizeCustomColumnValues } from "@/lib/document-columns";
+import { documentItemSearchText } from "@/lib/document-item-search";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { synchronizeTrackingAfterQuotation } from "@/lib/tracking-sync";
@@ -17,6 +18,7 @@ import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/shi
 
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
+type PaymentStatus = "Unpaid" | "Paid";
 
 type QuotationItem = {
   id: number;
@@ -75,6 +77,8 @@ type Quotation = {
   notes: string;
   terms: string;
   status: QuotationStatus;
+  paymentStatus?: PaymentStatus;
+  paymentStatusFromInvoice?: boolean;
   convertedInvoiceId: number | null;
   convertedInvoiceNumber: string;
 };
@@ -89,6 +93,38 @@ type QuotationItemInput = Partial<QuotationItem>;
 
 const dataDir = path.join(process.cwd(), "data");
 const dataFile = path.join(dataDir, "quotations.json");
+const invoicesFile = path.join(dataDir, "invoices.json");
+
+function linkedInvoiceIsPaid(quotation: Quotation, invoices: unknown[]): boolean {
+  return invoices.some((entry) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const invoice = entry as { id?: unknown; quotationId?: unknown; invoiceNumber?: unknown; status?: unknown };
+    const isLinked = (quotation.convertedInvoiceId !== null && Number(invoice.id) === quotation.convertedInvoiceId)
+      || (quotation.convertedInvoiceNumber !== "" && invoice.invoiceNumber === quotation.convertedInvoiceNumber)
+      || Number(invoice.quotationId) === quotation.id;
+    return isLinked && invoice.status === "Paid";
+  });
+}
+
+function readInvoicesForPaymentStatus(): unknown[] {
+  if (!fs.existsSync(invoicesFile)) return [];
+  const contents = fs.readFileSync(invoicesFile, "utf-8");
+  if (!contents.trim()) return [];
+  const invoices: unknown = JSON.parse(contents);
+  if (!Array.isArray(invoices)) {
+    throw new Error("Invoice data must be an array.");
+  }
+  return invoices;
+}
+
+function withEffectivePaymentStatus(quotation: Quotation, invoices: unknown[]): Quotation {
+  const paymentStatusFromInvoice = linkedInvoiceIsPaid(quotation, invoices);
+  return {
+    ...quotation,
+    paymentStatus: paymentStatusFromInvoice ? "Paid" : quotation.paymentStatus ?? "Unpaid",
+    paymentStatusFromInvoice,
+  };
+}
 
 function ensureDataFile() {
   if (!fs.existsSync(dataDir)) {
@@ -256,6 +292,7 @@ function normalizeQuotation(
     notes: String(data.notes ?? "").trim(),
     terms: String(data.terms ?? "").trim(),
     status,
+    paymentStatus: data.paymentStatus === "Paid" ? "Paid" : "Unpaid",
     convertedInvoiceId: Number(data.convertedInvoiceId) || null,
     convertedInvoiceNumber: String(data.convertedInvoiceNumber ?? ""),
   };
@@ -303,23 +340,25 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const quotations = readQuotations();
+    const invoices = readInvoicesForPaymentStatus();
     const id = Number(url.searchParams.get("id"));
     if (Number.isInteger(id) && id > 0) {
       const quotation = quotations.find((entry) => entry.id === id);
       return quotation
-        ? NextResponse.json(quotation)
+        ? NextResponse.json(withEffectivePaymentStatus(quotation, invoices))
         : NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
     }
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(quotations.map((quotation) => ({
-        ...quotation,
+        ...withEffectivePaymentStatus(quotation, invoices),
         companySnapshot: { ...quotation.companySnapshot, logo: "" },
         letterheadSettings: undefined,
         itemCount: quotation.items.length,
         items: undefined,
+        itemSearchText: documentItemSearchText(quotation.items),
       })));
     }
-    return NextResponse.json(quotations);
+    return NextResponse.json(quotations.map((quotation) => withEffectivePaymentStatus(quotation, invoices)));
   } catch (error) {
     console.error("Quotations GET error:", error);
     return NextResponse.json({ error: "Quotations could not be loaded." }, { status: 500 });
@@ -418,7 +457,7 @@ export async function PUT(request: Request) {
     quotations[index] = updated;
     writeQuotations(quotations);
     synchronizeTrackingAfterQuotation(updated, existing);
-    return NextResponse.json(updated);
+    return NextResponse.json(withEffectivePaymentStatus(updated, readInvoicesForPaymentStatus()));
   } catch (error) {
     console.error("Quotations PUT error:", error);
     return NextResponse.json({ error: "Quotation could not be updated." }, { status: 500 });

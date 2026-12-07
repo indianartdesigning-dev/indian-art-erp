@@ -103,6 +103,57 @@ const intentAliases: Record<string, string> = {
   compny: "company",
   comapny: "company",
   wrok: "work",
+  क्रिएट: "create",
+  बनाओ: "create",
+  बना: "create",
+  बनादो: "create",
+  बनाइए: "create",
+  बनाए: "create",
+  कोटेशन: "quotation",
+  क्वोटेशन: "quotation",
+  इनवॉइस: "invoice",
+  चालान: "invoice",
+  केनरा: "canara",
+  बैंक: "bank",
+  ऑफ: "of",
+  इंडिया: "india",
+  स्टेट: "state",
+  एसबीआई: "state bank of india",
+  पंजाब: "punjab",
+  नेशनल: "national",
+  यूनियन: "union",
+  एचडीएफसी: "hdfc",
+  आईसीआईसीआई: "icici",
+  जोनल: "zonal",
+  रीजनल: "regional",
+  ऑफिस: "office",
+  बिफोर: "before",
+  ब्रांच: "branch",
+  साइट: "site",
+  भोपाल: "bhopal",
+  इंदौर: "indore",
+  एलईडी: "led",
+  स्क्रीन: "screen",
+  ग्लो: "glow",
+  साइन: "sign",
+  बोर्ड: "board",
+  ऐक्रेलिक: "acrylic signage",
+  विनाइल: "vinyl",
+  फ्लेक्स: "flex",
+  रूपीस: "rupees",
+  रूपए: "rupees",
+  रुपए: "rupees",
+  रुपये: "rupees",
+  रुपया: "rupees",
+  रेट: "rate",
+  रेड: "rate",
+  स्क्वायर: "square",
+  फीट: "feet",
+  फुट: "feet",
+  वर्ग: "square",
+  नग: "nos",
+  पीस: "pieces",
+  रनिंग: "running",
 };
 
 const ignoredSearchTerms = new Set([
@@ -122,7 +173,7 @@ const ignoredModuleTerms = new Set(sources
   .filter((term) => !statusSearchTerms.has(term)));
 
 const sensitiveKeyPattern = /aadhaar|aadhar|(?:^|[_-])(?:pin|password|token|secret)(?:hash|salt)?(?:$|[_-])|receipt.?data|attachment.?data|document.?data|image.?data|base64|letterhead|logo|storage.?key|idempotency.?key|account.?number|ifsc|upi|bank.?name/i;
-const writeIntentPattern = /\b(create|add|new|naya|nayi|make|prepare|generate|update|edit|delete|cancel|record|assign|move|mark|change|bana|banao|banaye|jod|jodo|hatao|badlo|daalo)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|बनाओ|बनाइए|तैयार|जोड़ो|जोडो|अपडेट|बदल|हटाओ|रद्द|दर्ज|सौंप|नियुक्त/iu;
+const writeIntentPattern = /\b(create|add|new|naya|nayi|make|prepare|generate|update|edit|delete|cancel|record|assign|move|mark|change|bana|banao|banaye|jod|jodo|hatao|badlo|daalo)\b|(?:^|\s)ad\s+(?:kare|karo|kar)\b|क्रिएट|बन(?:ाओ|ाइए|ा|ाएं)|तैयार|जोड़ो|जोडो|अपडेट|बदल|हटाओ|रद्द|दर्ज|सौंप|नियुक्त/iu;
 const meetingWriteIntentPattern = /\b(?:schedule|reschedule|postpone|book|arrange|complete|finish|fix|set|rakh)\b/iu;
 const maxRowsPerModule = 8;
 const maxArrayItems = 6;

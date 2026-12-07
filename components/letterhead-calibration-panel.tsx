@@ -208,7 +208,7 @@ export default function LetterheadCalibrationPanel({
           />
         </div>
 
-        <div className="mx-auto w-full max-w-[190px]">
+        <div data-no-translate className="mx-auto w-full max-w-[190px]">
           <p className="mb-1 text-center text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live A4 calibration</p>
           <div className="relative aspect-[210/297] overflow-hidden border border-slate-300 bg-slate-50 shadow-sm">
             {settings.letterheadImage && <img src={settings.letterheadImage} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-fill" />}
