@@ -44,10 +44,19 @@ export type DocumentColumnSettings = {
 
 export type DocumentTaxMode = "local" | "interstate" | "without-gst";
 
+export function normalizeDocumentItemFontSize(value: unknown, fallback: number, min: number, max: number) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const size = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(size)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(size * 2) / 2));
+}
+
 export type DocumentItemValues = {
   productName: string;
   productDescription?: string;
   productDescriptionEdited?: boolean;
+  headingFontSize?: number;
+  descriptionFontSize?: number;
   hsn?: string;
   size?: string;
   width?: string;
@@ -102,7 +111,7 @@ export function defaultDocumentColumnSettings(companyId: number, documentType: D
     systemColumn("description", "Item Description", "Text"),
     systemColumn("size", "Size", "Text"),
     systemColumn("unit", "Unit", "Unit"),
-    systemColumn("quantity", "Total Sq.ft / Qty", "Quantity"),
+    systemColumn("quantity", "SQ.FT / QTY", "Quantity"),
     systemColumn("rate", "Rate / Sq.ft or Unit", "Rate per Unit"),
     systemColumn("gst", "GST", "GST (%)"),
     systemColumn("amount", "Amount", "Calculated Amount", true),
@@ -146,9 +155,7 @@ export function activeDocumentColumnLayout(settings: DocumentColumnSettings | nu
 
 export function documentColumnLabel(column: DocumentColumn, items: DocumentItemValues[]) {
   if (column.id === "quantity") {
-    if (items.length > 0 && items.every((item) => isSqFt(item.unit))) return "Total Sq.ft";
-    if (items.length > 0 && items.every((item) => isSqInch(item.unit))) return "Total Sq.inch";
-    return "Qty / Total Sq.ft";
+    return "SQ.FT / QTY";
   }
   if (column.id === "rate") {
     if (items.length > 0 && items.every((item) => isSqFt(item.unit))) return "Rate / Sq.ft";
@@ -263,7 +270,7 @@ export function normalizeCustomColumnValues(value: unknown) {
 }
 
 function isSqFt(unit: string) {
-  return ["sq.ft", "sqft", "sq ft"].includes((unit ?? "").trim().toLowerCase());
+  return ["sq.ft", "sqft", "sq ft", "per sq.ft", "per sqft", "per sq ft"].includes((unit ?? "").trim().toLowerCase());
 }
 
 function isSqInch(unit: string) {

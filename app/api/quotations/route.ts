@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { financialYearForDate } from "@/lib/accounting-math";
-import { normalizeCustomColumnValues } from "@/lib/document-columns";
+import { normalizeCustomColumnValues, normalizeDocumentItemFontSize } from "@/lib/document-columns";
 import { documentItemSearchText } from "@/lib/document-item-search";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
@@ -12,7 +12,7 @@ import {
   readCompanies,
   readQuotationSettings,
 } from "@/lib/company-data";
-import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { isQuotationTemplateId, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/ship-to";
 
@@ -26,6 +26,8 @@ type QuotationItem = {
   productName: string;
   productDescription?: string;
   productDescriptionEdited?: boolean;
+  headingFontSize?: number;
+  descriptionFontSize?: number;
   hsn?: string;
   size?: string;
   width?: string;
@@ -41,7 +43,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = {
+type Quotation = DocumentPartyRepeatSettings & {
   id: number;
   quotationNumber: string;
   companyId: number;
@@ -65,6 +67,7 @@ type Quotation = {
   shipTo: ShipToDetails;
   items: QuotationItem[];
   discountPercent: number;
+  showGstInPrint?: boolean;
   taxMode: TaxMode;
   subtotal: number;
   discountAmount: number;
@@ -211,6 +214,8 @@ function normalizeQuotation(
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
       productDescriptionEdited: item.productDescriptionEdited === true,
+      headingFontSize: normalizeDocumentItemFontSize(item.headingFontSize, 9.5, 8, 12),
+      descriptionFontSize: normalizeDocumentItemFontSize(item.descriptionFontSize, 8, 6.5, 14),
       hsn: String(item.hsn ?? "").trim(),
       size: String(item.size ?? ""),
       width: item.width === undefined ? undefined : String(item.width ?? ""),
@@ -280,6 +285,9 @@ function normalizeQuotation(
     shipTo: normalizeShipTo(data.shipTo, billTo, shipToSameAsBillTo),
     items,
     discountPercent,
+    showGstInPrint: data.showGstInPrint !== false,
+    repeatPartyOnAllPages: data.repeatPartyOnAllPages === true,
+    showPageNumbers: data.showPageNumbers !== false,
     taxMode,
     subtotal,
     discountAmount,
@@ -413,6 +421,36 @@ export async function PUT(request: Request) {
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid quotation ID is required." }, { status: 400 });
     }
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "showGstInPrint")
+      && typeof data.showGstInPrint === "boolean") {
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      quotations[index] = { ...quotations[index], showGstInPrint: data.showGstInPrint };
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
+    }
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "repeatPartyOnAllPages")
+      && typeof data.repeatPartyOnAllPages === "boolean") {
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      quotations[index] = { ...quotations[index], repeatPartyOnAllPages: data.repeatPartyOnAllPages };
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
+    }
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "showPageNumbers")
+      && typeof data.showPageNumbers === "boolean") {
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      quotations[index] = { ...quotations[index], showPageNumbers: data.showPageNumbers };
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
+    }
     const validationError = validateQuotation(data);
     if (validationError) {
       return NextResponse.json({ error: validationError }, { status: 400 });
@@ -440,12 +478,15 @@ export async function PUT(request: Request) {
       && quotation.quotationNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
       return NextResponse.json({ error: "That quotation number is already in use for this company." }, { status: 409 });
     }
-    const updateData: QuotationInput = hasInvoiceLink ? {
+    const updateData: QuotationInput = {
       ...data,
-      status: "Converted",
-      convertedInvoiceId: existing.convertedInvoiceId ?? null,
-      convertedInvoiceNumber: existing.convertedInvoiceNumber ?? "",
-    } : data;
+      showPageNumbers: data.showPageNumbers ?? existing.showPageNumbers,
+      ...(hasInvoiceLink ? {
+        status: "Converted",
+        convertedInvoiceId: existing.convertedInvoiceId ?? null,
+        convertedInvoiceNumber: existing.convertedInvoiceNumber ?? "",
+      } : {}),
+    };
     const updated = normalizeQuotation(
       updateData,
       id,

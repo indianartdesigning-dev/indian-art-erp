@@ -7,6 +7,8 @@ import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard
 export type TallyGSTStandardCompany = Pick<
   CompanySnapshot,
   | "companyName"
+  | "logo"
+  | "logoUrl"
   | "officeAddress"
   | "city"
   | "state"
@@ -41,15 +43,35 @@ type TallyGSTStandardHeaderProps = {
   isInvoice: boolean;
 };
 
+type TallyGSTStandardContinuationProps = {
+  pageNumber: number;
+  pageCount: number;
+  showPageNumbers: boolean;
+};
+
+export function TallyGSTStandardContinuation({
+  pageNumber,
+  pageCount,
+  showPageNumbers,
+}: TallyGSTStandardContinuationProps) {
+  if (!showPageNumbers) return null;
+
+  return (
+    <div className="mt-auto shrink-0 border-t border-slate-300 py-1 text-center text-[8px] leading-3 text-slate-500" style={{ fontSize: "calc(8px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+      Page {pageNumber} of {pageCount} | Continued on next page...
+    </div>
+  );
+}
+
 export function TallyGSTStandardHeader({
   title,
   isInvoice,
 }: TallyGSTStandardHeaderProps) {
   return (
-    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900" style={densityPadding(8)}>
+    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900" style={{ ...densityPadding(8), fontSize: "calc(14px * var(--doc-scale, 1))" }}>
       {title}
       {isInvoice && (
-        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={densityPadding(4)}>
+        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={{ ...densityPadding(4), fontSize: "calc(8px * var(--doc-scale, 1))" }}>
           ORIGINAL FOR RECIPIENT
         </span>
       )}
@@ -68,6 +90,24 @@ function stripGstinPrefix(gstin: string | undefined) {
   return gstin?.replace(/^(?:gstin|gst\s*no\.?)\s*:?\s*/i, "").trim() || "";
 }
 
+function formatCompanyAddress(company: TallyGSTStandardCompany | null) {
+  const seen = new Set<string>();
+  return [
+    ...(company?.officeAddress ?? "").split(/[,\n]/),
+    company?.city,
+    company?.state,
+    company?.pincode,
+  ]
+    .map((part) => part?.trim() ?? "")
+    .filter((part) => {
+      const key = part.toLowerCase();
+      if (!part || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join(", ");
+}
+
 function densityPadding(basePixels: number): CSSProperties {
   return {
     paddingTop: `calc(${basePixels}px * var(--doc-density, 1))`,
@@ -84,6 +124,15 @@ function densityRowGap(basePixels: number): CSSProperties {
   return { rowGap: `calc(${basePixels}px * var(--doc-density, 1))` };
 }
 
+function documentPreviewCellStyle(): CSSProperties {
+  return {
+    paddingTop: "var(--doc-cell-padding-top, max(3.5px, calc(6px * var(--doc-density, 1) * var(--doc-scale, 1))))",
+    paddingBottom: "var(--doc-cell-padding-bottom, max(4.5px, calc(6.5px * var(--doc-density, 1) * var(--doc-scale, 1))))",
+    fontSize: "calc(8.5pt * var(--doc-scale, 1))",
+    lineHeight: "calc(1.22 * var(--doc-scale, 1))",
+  };
+}
+
 type TallyGSTStandardPartyBlockProps = {
   company: TallyGSTStandardCompany | null;
   billTo: TallyGSTStandardParty;
@@ -95,6 +144,7 @@ type TallyGSTStandardPartyBlockProps = {
   documentDate: string;
   paymentTerms?: string;
   reference?: string;
+  repeatPartyOnAllPages?: boolean;
   "data-document-page-one-only"?: boolean;
 };
 
@@ -109,30 +159,33 @@ export function TallyGSTStandardPartyBlock({
   documentDate,
   paymentTerms,
   reference,
-  "data-document-page-one-only": pageOneOnly,
+  repeatPartyOnAllPages = false,
 }: TallyGSTStandardPartyBlockProps) {
-  const companyAddress = [
-    company?.officeAddress,
-    [company?.city, company?.state, company?.pincode].filter(Boolean).join(", "),
-  ].filter(Boolean).join("\n");
+  const companyAddress = formatCompanyAddress(company);
   const companyGstin = stripGstinPrefix(company?.gstin);
+  const companyLogo = company?.logoUrl || company?.logo;
   const billToGstin = stripGstinPrefix(billTo.gstin);
   const shipToGstin = stripGstinPrefix(shipTo.gstin);
 
   return (
-    <section data-document-page-one-only={pageOneOnly || undefined} className="grid grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
+    <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border grid w-full max-w-full grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
       <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
-        <div className="min-h-24" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
-          <h2 className="text-[13px] font-bold tracking-wide text-slate-950">{company?.companyName || "Indian Art"}</h2>
-          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{companyAddress || "-"}</p>
-          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5" style={{ ...densityMargin(4), ...densityRowGap(2) }}>
-            <p><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
-            <p><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
-            <p className="min-w-0 break-words"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
-            <p><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+        <div className="min-h-24 border-b border-slate-400 pb-1" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
+          <div className="flex min-w-0 items-center gap-3.5">
+            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company Logo"} width={192} height={112} unoptimized className="h-14 w-auto max-w-[96px] shrink-0 object-contain" />}
+            <div className="min-w-0 flex-1 leading-snug">
+              <h2 className="mb-0.5 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
+              <p className="break-words text-[9.5px] leading-[1.3] text-slate-700" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
+              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9.5px] text-slate-800" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
+                <p className="min-w-0 break-words"><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
+                <p className="min-w-0 break-words"><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
+                <p className="min-w-0 break-words"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
+                <p className="min-w-0 break-words"><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+              </div>
+            </div>
           </div>
         </div>
-        <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
+        <div className="mt-1 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
           <h3 className="font-bold uppercase tracking-wider text-slate-950">Bill To</h3>
           <p className="mt-1 font-bold text-slate-950" style={densityMargin(4)}>{billTo.name || "-"}</p>
           {billTo.companyName && <p className="font-medium">{billTo.companyName}</p>}
@@ -184,6 +237,7 @@ type TallyGSTStandardSummaryProps = {
   grandTotal: number;
   paymentReceived?: number;
   balanceDue?: number;
+  showGstInPrint?: boolean;
 };
 
 type TallyGSTStandardFooterProps = {
@@ -222,9 +276,12 @@ export function TallyGSTStandardSummary({
   grandTotal,
   paymentReceived,
   balanceDue,
+  showGstInPrint = true,
 }: TallyGSTStandardSummaryProps) {
+  if (!showGstInPrint) return null;
+
   const summaryRows: Array<[string, number, boolean]> = [
-    ["Total", subtotal, false],
+    ["Subtotal", subtotal, false],
     ...(discountAmount > 0 ? [["Discount", -discountAmount, false] as [string, number, boolean]] : []),
     ...(taxMode === "local" ? [
       [`CGST${taxRateLabel(items, true)}`, cgst, false] as [string, number, boolean],
@@ -238,8 +295,8 @@ export function TallyGSTStandardSummary({
   ];
 
   return (
-    <section className="text-[10px] leading-[1.28] text-slate-900" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
-      <table className="w-full table-fixed border-collapse">
+    <section className="w-full max-w-full text-[10px] leading-[1.28] text-slate-900" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+      <table className="w-full max-w-full table-fixed border-collapse">
         <colgroup>
           <col style={{ width: "6%" }} />
           <col style={{ width: "52%" }} />
@@ -251,15 +308,15 @@ export function TallyGSTStandardSummary({
           {summaryRows.map(([label, amount, isGrandTotal]) => (
             <tr key={label} className={isGrandTotal ? "font-bold" : ""}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={4} className="border border-black px-2 py-0.5 text-right text-[11px] uppercase tracking-wide" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{label}</th>
+                <th colSpan={4} className="border border-black px-2 py-0.5 text-right uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
-                  <th className="border-x border-b border-slate-300 px-2 py-0.5 text-right" style={densityPadding(2)}>{label}</th>
-                  <td className="border-b border-slate-300 px-2 py-0.5 text-right" style={densityPadding(2)}>-</td>
+                  <th className="border-x border-b border-slate-300 px-2 py-0.5 text-right" style={documentPreviewCellStyle()}>{label}</th>
+                  <td className="border-b border-slate-300 px-2 py-0.5 text-right" style={documentPreviewCellStyle()}>-</td>
                 </>
               )}
-              <td className={`border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "text-[11px]" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...densityPadding(2), backgroundColor: "#dce8d3" } : densityPadding(2)}>
+              <td className={`whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "font-bold" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" } : documentPreviewCellStyle()}>
                 {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
               </td>
             </tr>
@@ -287,10 +344,10 @@ export function TallyGSTStandardTaxSummary({
   return (
     <section
       data-document-repeated-summary={repeatedSummary || undefined}
-      className="bg-white text-slate-900"
-      style={{ lineHeight: "var(--doc-line-height, 1.22)" }}
+      className="w-full max-w-full bg-white text-slate-900"
+      style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}
     >
-      <table className="w-full table-fixed border-collapse text-[8px] leading-tight" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
+      <table className="w-full max-w-full table-fixed border-collapse text-[8px] leading-tight" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
         <colgroup>
           <col style={{ width: "14%" }} />
           <col style={{ width: "18%" }} />
@@ -302,54 +359,54 @@ export function TallyGSTStandardTaxSummary({
         </colgroup>
         <thead>
           <tr>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold uppercase tracking-wide" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>HSN/SAC</th>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>Taxable Value</th>
-            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
-            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>SGST</th>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>HSN/SAC</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>Taxable Value</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>SGST</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
           </tr>
           <tr>
             {["Rate", "Amount", "Rate", "Amount"].map((label, index) => (
-              <th key={`${label}-${index}`} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...densityPadding(2), backgroundColor: "#dce8d3" }}>{label}</th>
+              <th key={`${label}-${index}`} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {breakdown.map((row, index) => (
             <tr key={`${row.hsn}-${row.gstRate}-${index}`}>
-              <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{row.hsn}</td>
-              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.taxableValue)}</td>
-              <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{taxMode === "interstate" ? `${row.gstRate}%` : `${row.cgstRate}%`}</td>
-              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxMode === "interstate" ? row.igstAmount : row.cgstAmount)}</td>
+              <td className="border border-black px-2 py-0.5 text-center" style={documentPreviewCellStyle()}>{row.hsn}</td>
+              <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(row.taxableValue)}</td>
+              <td className="whitespace-nowrap border border-black px-2 py-0.5 text-center" style={documentPreviewCellStyle()}>{taxMode === "interstate" ? `${row.gstRate}%` : `${row.cgstRate}%`}</td>
+              <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(taxMode === "interstate" ? row.igstAmount : row.cgstAmount)}</td>
               {taxMode === "interstate" ? (
-                <td colSpan={2} className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>-</td>
+                <td colSpan={2} className="border border-black px-2 py-0.5 text-center" style={documentPreviewCellStyle()}>-</td>
               ) : (
                 <>
-                  <td className="border border-black px-2 py-0.5 text-center" style={densityPadding(2)}>{row.sgstRate}%</td>
-                  <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.sgstAmount)}</td>
+                  <td className="whitespace-nowrap border border-black px-2 py-0.5 text-center" style={documentPreviewCellStyle()}>{row.sgstRate}%</td>
+                  <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(row.sgstAmount)}</td>
                 </>
               )}
-              <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(row.totalTax)}</td>
+              <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(row.totalTax)}</td>
             </tr>
           ))}
           <tr className="font-bold">
-            <th className="border border-black px-2 py-0.5 text-left" style={densityPadding(2)}>Total</th>
-            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxableAmount)}</td>
-            <td className="border border-black px-2 py-0.5" style={densityPadding(2)} />
-            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(taxMode === "interstate" ? igst : cgst)}</td>
+            <th className="border border-black px-2 py-0.5 text-left" style={documentPreviewCellStyle()}>Total</th>
+            <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(taxableAmount)}</td>
+            <td className="border border-black px-2 py-0.5" style={documentPreviewCellStyle()} />
+            <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(taxMode === "interstate" ? igst : cgst)}</td>
             {taxMode === "interstate" ? (
-              <td colSpan={2} className="border border-black px-2 py-0.5" style={densityPadding(2)} />
+              <td colSpan={2} className="border border-black px-2 py-0.5" style={documentPreviewCellStyle()} />
             ) : (
               <>
-                <td className="border border-black px-2 py-0.5" style={densityPadding(2)} />
-                <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(sgst)}</td>
+                <td className="border border-black px-2 py-0.5" style={documentPreviewCellStyle()} />
+                <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(sgst)}</td>
               </>
             )}
-            <td className="border border-black px-2 py-0.5 text-right tabular-nums" style={densityPadding(2)}>{currency(totalTax)}</td>
+            <td className="whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums" style={documentPreviewCellStyle()}>{currency(totalTax)}</td>
           </tr>
         </tbody>
       </table>
-      <div className="border-x border-b border-black px-2 py-0.5 text-[10px] leading-[1.28]" style={densityPadding(2)}>
+      <div className="border-x border-b border-black px-2 py-0.5 text-[10px] leading-[1.28]" style={{ ...densityPadding(2), fontSize: "calc(10px * var(--doc-scale, 1))" }}>
         <p className="font-bold uppercase tracking-wide">Total Amount (in words)</p>
         <p className="font-bold">{amountInIndianWords(grandTotal)}</p>
       </div>
@@ -369,8 +426,8 @@ export function TallyGSTStandardFooter({
   return (
     <section
       data-document-repeated-footer={repeatedFooter || undefined}
-      className={`grid ${terms.length > 0 ? "grid-cols-[1fr_1.35fr_1fr]" : "grid-cols-2"} border border-black bg-white text-[9px] leading-4 text-slate-900`}
-      style={{ lineHeight: "var(--doc-line-height, 1.22)" }}
+      className={`grid w-full max-w-full ${terms.length > 0 ? "grid-cols-[1fr_1.35fr_1fr]" : "grid-cols-2"} border border-black bg-white text-[9px] leading-4 text-slate-900`}
+      style={{ fontSize: "calc(9px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}
     >
       <div className="px-2 py-0.5" style={densityPadding(2)}>
         <h3 className="font-bold uppercase tracking-wider text-slate-950">Bank Details</h3>

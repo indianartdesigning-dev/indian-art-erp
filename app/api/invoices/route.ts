@@ -6,8 +6,8 @@ import { readRecords } from "@/lib/accounting-store";
 import type { Payment } from "@/lib/accounting-types";
 import { financialYearForDate } from "@/lib/accounting-math";
 import { nextDocumentNumber } from "@/lib/document-numbering";
-import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
-import { normalizeCustomColumnValues } from "@/lib/document-columns";
+import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { normalizeCustomColumnValues, normalizeDocumentItemFontSize } from "@/lib/document-columns";
 import { documentItemSearchText } from "@/lib/document-item-search";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
@@ -36,6 +36,8 @@ type InvoiceItem = {
   productName: string;
   productDescription?: string;
   productDescriptionEdited?: boolean;
+  headingFontSize?: number;
+  descriptionFontSize?: number;
   hsn?: string;
   size?: string;
   width?: string;
@@ -57,7 +59,7 @@ type InvoiceItem = {
   customValues?: Record<string, string>;
 };
 
-type Invoice = {
+type Invoice = DocumentPartyRepeatSettings & {
   id: number;
   invoiceNumber: string;
   quotationId: number | null;
@@ -86,6 +88,7 @@ type Invoice = {
   notes: string;
   terms: string;
   status: InvoiceStatus;
+  showGstInPrint?: boolean;
   templateId: string;
   letterheadSettings?: DocumentLetterheadSettings;
 };
@@ -124,6 +127,7 @@ type QuoteConversionRecord = {
   description?: string;
   templateId?: string;
   letterheadSettings?: DocumentLetterheadSettings;
+  showPageNumbers?: boolean;
 };
 type InvoiceItemInput = Partial<InvoiceItem>;
 
@@ -263,6 +267,8 @@ function normalizeInvoice(
       productName: String(item.productName ?? "").trim(),
       productDescription: String(item.productDescription ?? ""),
       productDescriptionEdited: item.productDescriptionEdited === true,
+      headingFontSize: normalizeDocumentItemFontSize(item.headingFontSize, 9.5, 8, 12),
+      descriptionFontSize: normalizeDocumentItemFontSize(item.descriptionFontSize, 8, 6.5, 14),
       hsn: String(item.hsn ?? "").trim(),
       size: String(item.size ?? ""),
       width: item.width === undefined ? undefined : String(item.width ?? ""),
@@ -332,6 +338,9 @@ function normalizeInvoice(
     notes: String(data.notes ?? "").trim(),
     terms: String(data.terms ?? "").trim(),
     status,
+    showGstInPrint: data.showGstInPrint !== false,
+    repeatPartyOnAllPages: data.repeatPartyOnAllPages === true,
+    showPageNumbers: data.showPageNumbers !== false,
     templateId: String(data.templateId ?? "classic"),
     letterheadSettings: data.letterheadSettings,
   };
@@ -443,6 +452,7 @@ export async function POST(request: Request) {
       shipTo: { ...quotation.shipTo, email: "" },
       items: quotationInvoiceItems(quotation),
       taxMode: quotation.taxMode,
+      showPageNumbers: data.showPageNumbers ?? quotation.showPageNumbers,
       paymentReceived: 0,
       notes: String(quotation.notes ?? ""),
       terms: String(quotation.terms ?? ""),
@@ -477,6 +487,36 @@ export async function PUT(request: Request) {
     const data = await request.json() as InvoiceInput;
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid invoice ID is required." }, { status: 400 });
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "showGstInPrint")
+      && typeof data.showGstInPrint === "boolean") {
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      invoices[index] = { ...invoices[index], showGstInPrint: data.showGstInPrint };
+      writeInvoices(invoices);
+      return NextResponse.json(invoices[index]);
+    }
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "repeatPartyOnAllPages")
+      && typeof data.repeatPartyOnAllPages === "boolean") {
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      invoices[index] = { ...invoices[index], repeatPartyOnAllPages: data.repeatPartyOnAllPages };
+      writeInvoices(invoices);
+      return NextResponse.json(invoices[index]);
+    }
+    if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "showPageNumbers")
+      && typeof data.showPageNumbers === "boolean") {
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      invoices[index] = { ...invoices[index], showPageNumbers: data.showPageNumbers };
+      writeInvoices(invoices);
+      return NextResponse.json(invoices[index]);
+    }
     const validationError = validateInvoice(data);
     if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
     const invoices = readInvoices();
@@ -498,7 +538,11 @@ export async function PUT(request: Request) {
     const linkedPaymentTotal = invoicePayments.reduce((sum, payment) => sum + payment.amount, 0);
     const unlinkedPaymentTotal = Math.max(0, existing.paymentReceived - linkedPaymentTotal);
     const updated = normalizeInvoice(
-      { ...data, paymentReceived: unlinkedPaymentTotal + linkedPaymentTotal },
+      {
+        ...data,
+        paymentReceived: unlinkedPaymentTotal + linkedPaymentTotal,
+        showPageNumbers: data.showPageNumbers ?? existing.showPageNumbers,
+      },
       id,
       requestedNumber,
       existing.companyId,

@@ -165,13 +165,19 @@ export async function POST(request: Request) {
     }
 
     const clients = readClients();
+    const storedClients: unknown = JSON.parse(fs.readFileSync(dataFile, "utf-8"));
+    if (!Array.isArray(storedClients)) {
+      throw new Error("Client data must be an array.");
+    }
 
     const id = clients.reduce((highest, client) => Math.max(highest, client.id), 0) + 1;
     const newClient = normalizeClient({ ...data, id });
 
-    clients.unshift(newClient);
-
-    writeClients(clients);
+    fs.writeFileSync(
+      dataFile,
+      JSON.stringify([...storedClients, newClient], null, 2),
+      "utf-8"
+    );
 
     return NextResponse.json(newClient, { status: 201 });
   } catch (error) {

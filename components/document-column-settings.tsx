@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, type Dispatch, type SetStateAction, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import {
   activeDocumentColumnLayout,
   defaultDocumentColumnSettings,
@@ -59,7 +59,9 @@ type DocumentColumnSettingsState = {
 
 const inputClass = "w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100";
 const buttonClass = "rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
-const productDescriptionClass = "whitespace-pre-line text-xs text-slate-500 [&_p]:my-[calc(2px*var(--doc-density,1))] [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4";
+const headingFontSizes = [8, 8.5, 9, 9.5, 10, 10.5, 11, 11.5, 12];
+const descriptionFontSizes = Array.from({ length: 16 }, (_, index) => 6.5 + index * 0.5);
+const productDescriptionPreviewClass = "pb-[1px] whitespace-pre-line leading-[1.24] text-slate-600 [&_p]:my-[calc(2px*var(--doc-density,1))] [&_p]:leading-[1.24] [&_ul]:leading-[1.24] [&_ol]:leading-[1.24] [&_li]:leading-[1.24] [&_div]:leading-[1.24] [&_span]:leading-[1.24] [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_i]:italic [&_em]:italic [&_u]:underline [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4";
 
 function documentDensityCellStyle(basePaddingPx: number): CSSProperties {
   return {
@@ -69,7 +71,71 @@ function documentDensityCellStyle(basePaddingPx: number): CSSProperties {
   };
 }
 
+function documentPreviewCellStyle(): CSSProperties {
+  return {
+    paddingTop: "var(--doc-cell-padding-top, max(3.5px, calc(6px * var(--doc-density, 1) * var(--doc-scale, 1))))",
+    paddingBottom: "var(--doc-cell-padding-bottom, max(4.5px, calc(6.5px * var(--doc-density, 1) * var(--doc-scale, 1))))",
+    fontSize: "calc(8.5pt * var(--doc-scale, 1))",
+    lineHeight: "calc(1.22 * var(--doc-scale, 1))",
+  };
+}
+
+function itemHeadingFontStyle(item: DocumentItemValues): CSSProperties & { "--item-heading-pt": string } {
+  return {
+    "--item-heading-pt": `${item.headingFontSize ?? 9.5}pt`,
+    fontSize: "calc(var(--item-heading-pt, 9.5pt) * var(--doc-scale, 1))",
+    lineHeight: "1.25",
+  };
+}
+
+function itemDescriptionFontStyle(item: DocumentItemValues): CSSProperties & { "--item-desc-pt": string } {
+  return {
+    "--item-desc-pt": `${item.descriptionFontSize ?? 8.5}pt`,
+    fontSize: "calc(var(--item-desc-pt, 8.5pt) * var(--doc-scale, 1))",
+    lineHeight: "1.24",
+  };
+}
+
 const documentDensitySectionGap = "calc(1px * var(--doc-density, 1))";
+type ItemFontField = "headingFontSize" | "descriptionFontSize";
+
+export function AllItemsFontControls({
+  items,
+  onApplyFontSize,
+}: {
+  items: Array<Pick<DocumentItemValues, ItemFontField>>;
+  onApplyFontSize: (field: ItemFontField, value: number) => void;
+}) {
+  const controls: Array<{ field: ItemFontField; label: string; sizes: number[]; defaultSize: number }> = [
+    { field: "headingFontSize", label: "Heading", sizes: headingFontSizes, defaultSize: 9.5 },
+    { field: "descriptionFontSize", label: "Desc", sizes: descriptionFontSizes, defaultSize: 8.5 },
+  ];
+
+  return (
+    <div aria-label="All Items Font" className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
+      <span className="text-[10px] font-semibold text-slate-600">All Items Font</span>
+      {controls.map(({ field, label, sizes, defaultSize }) => {
+        const values = items.map((item) => item[field] ?? defaultSize);
+        const currentSize = values[0] ?? defaultSize;
+        const isUniform = values.every((size) => size === currentSize);
+        const selectedIndex = sizes.indexOf(isUniform ? currentSize : defaultSize);
+        const controlIndex = selectedIndex >= 0 ? selectedIndex : sizes.findIndex((size) => size >= (isUniform ? currentSize : defaultSize));
+        const safeIndex = controlIndex >= 0 ? controlIndex : sizes.length - 1;
+        return (
+          <label key={field} className="flex items-center gap-1">
+            <span className="text-[10px] font-medium text-slate-600">{label}:</span>
+            <button type="button" aria-label={`Decrease all item ${label.toLowerCase()} font size`} title={`Decrease all item ${label.toLowerCase()} font size`} onClick={() => onApplyFontSize(field, sizes[Math.max(0, safeIndex - 1)])} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">A-</button>
+            <select aria-label={`All items ${label.toLowerCase()} font size`} title={`Set all item ${label.toLowerCase()} font size`} value={isUniform ? String(currentSize) : "mixed"} onChange={(event) => onApplyFontSize(field, Number(event.target.value))} className="h-7 rounded border border-slate-300 bg-white px-1 text-[10px] text-slate-700">
+              {!isUniform && <option value="mixed" disabled>Mixed</option>}
+              {sizes.map((size) => <option key={size} value={size}>{size}pt</option>)}
+            </select>
+            <button type="button" aria-label={`Increase all item ${label.toLowerCase()} font size`} title={`Increase all item ${label.toLowerCase()} font size`} onClick={() => onApplyFontSize(field, sizes[Math.min(sizes.length - 1, safeIndex + 1)])} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">A+</button>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 
 function newId() {
   return `col-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -377,7 +443,11 @@ type DocumentItemTableProps = {
   globalDiscountPercent?: number;
   preserveLineValues?: boolean;
   onProductChange: (itemId: number, productId: string) => void;
+  onAddProduct?: (itemId: number) => void;
+  onInsertAfter: (itemId: number, newItemId: number) => void;
   onProductDescriptionChange: (itemId: number, value: string) => void;
+  onItemFontSizeChange: (itemId: number, field: "headingFontSize" | "descriptionFontSize", value: number) => void;
+  onApplyItemFontSizesToAll: (itemId: number) => void;
   onUnitChange: (itemId: number, value: string) => void;
   onSizeFieldChange: (itemId: number, field: ItemSizeField, value: string) => void;
   onRemoveSize: (itemId: number) => void;
@@ -396,7 +466,11 @@ export function DocumentItemTable({
   globalDiscountPercent = 0,
   preserveLineValues = false,
   onProductChange,
+  onAddProduct,
+  onInsertAfter,
   onProductDescriptionChange,
+  onItemFontSizeChange,
+  onApplyItemFontSizesToAll,
   onUnitChange,
   onSizeFieldChange,
   onRemoveSize,
@@ -406,12 +480,31 @@ export function DocumentItemTable({
   taxMode,
 }: DocumentItemTableProps) {
   const [descriptionFocusRequests, setDescriptionFocusRequests] = useState<Record<number, number>>({});
+  const [productFocusItemId, setProductFocusItemId] = useState<number | null>(null);
   const [customUnitSelected, setCustomUnitSelected] = useState<Record<number, boolean>>({});
   const [expandedSizeRows, setExpandedSizeRows] = useState<Record<number, boolean>>({});
   const [expandedQuantityRows, setExpandedQuantityRows] = useState<Record<number, boolean>>({});
+  const productSelectRefs = useRef<Record<number, HTMLSelectElement | null>>({});
+  const nextItemId = useRef(0);
   const columns = layout.columns.filter((column) => column.visibleInForm
     && !isDiscountDocumentColumn(column)
     && (taxMode !== "without-gst" || (column.id !== "gst" && column.type !== "GST (%)")));
+  const hasAmountColumn = columns.some((column) => column.id === "amount");
+  useEffect(() => {
+    if (productFocusItemId === null || !items.some((item) => item.id === productFocusItemId)) return;
+    const productSelect = productSelectRefs.current[productFocusItemId];
+    if (!productSelect) return;
+    productSelect.focus();
+    setProductFocusItemId(null);
+  }, [items, productFocusItemId]);
+
+  const insertItemAfter = (itemId: number) => {
+    const largestItemId = items.reduce((largest, item) => Math.max(largest, item.id), 0);
+    const newItemId = Math.max(largestItemId + 1, nextItemId.current + 1);
+    nextItemId.current = newItemId;
+    onInsertAfter(itemId, newItemId);
+    setProductFocusItemId(newItemId);
+  };
   const discounts = allocateDiscountAmounts(items.map((item) => grossItemAmount(item.quantity, item.rate)), globalDiscountPercent);
   const calculated = (item: EditableDocumentItem, index: number) => {
     const gross = grossItemAmount(item.quantity, item.rate);
@@ -429,7 +522,23 @@ export function DocumentItemTable({
     return { discount, taxable, tax, total: roundItemAmount(taxable + tax) };
   };
 
-  return <div className="overflow-x-auto rounded-lg border border-slate-200"><table className="w-full min-w-[900px]"><thead className="bg-slate-50"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className="whitespace-nowrap px-3 py-3">{documentColumnLabel(column, items)}</th>)}<th className="px-3 py-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{items.map((item, index) => {
+  const sortedProducts = [...products].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+  const formColumnWidths: Record<string, string> = {
+    size: "120px",
+    unit: "76px",
+    quantity: "60px",
+    rate: "74px",
+    gst: "48px",
+    amount: "auto",
+  };
+  const fixedFormWidth = columns
+    .filter((column) => column.id !== "description" && column.id !== "amount")
+    .reduce((width, column) => width + Number.parseInt(formColumnWidths[column.id] ?? "110px", 10), 24);
+  const formColumnWidth = (column: DocumentColumn) => column.id === "description"
+    ? `calc(100% - ${fixedFormWidth}px)`
+    : formColumnWidths[column.id] ?? (column.custom ? "110px" : undefined);
+
+  return <div className="overflow-x-auto rounded-lg border border-slate-200"><table className="w-full min-w-[980px] table-auto"><colgroup>{columns.map((column) => <col key={column.id} style={{ width: formColumnWidth(column) }} />)}<col style={{ width: "24px" }} /></colgroup><thead className="bg-slate-50"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className={`${column.id === "quantity" || column.id === "rate" ? "leading-tight text-center" : "whitespace-nowrap"} px-1.5 py-2`}>{column.id === "quantity" ? <span className="block leading-tight text-center">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-tight text-center">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}<th className="w-6 px-1 py-2"><span className="sr-only">Actions</span></th></tr></thead><tbody>{items.map((item, index) => {
     const amounts = calculated(item, index);
     const sizeValues = itemSizeValues(item);
     const showSizeEditor = Boolean(item.width || item.height || item.size || expandedSizeRows[item.id]);
@@ -455,28 +564,45 @@ export function DocumentItemTable({
             item.productDescriptionEdited
           );
           const productDescription = renderProductDescriptionHtml(productDescriptionSource);
-          return <td key={column.id} className="min-w-56 px-3 py-2">
-            <select aria-label={column.label} value={item.productId ?? ""} onChange={(event) => {
+          return <td key={column.id} className="min-w-0 px-2 py-2">
+            <select ref={(element) => { productSelectRefs.current[item.id] = element; }} aria-label={column.label} value={item.productId ?? ""} onChange={(event) => {
               const productId = event.target.value;
-              const product = products.find((entry) => String(entry.id) === productId);
+              if (productId === "__add_new_product__") {
+                onAddProduct?.(item.id);
+                return;
+              }
+              const product = sortedProducts.find((entry) => String(entry.id) === productId);
               setCustomUnitSelected((current) => ({ ...current, [item.id]: false }));
               if (!product?.description?.trim()) {
                 setDescriptionFocusRequests((current) => ({ ...current, [item.id]: (current[item.id] ?? 0) + 1 }));
               }
               onProductChange(item.id, productId);
-            }} className={inputClass}>
+            }} style={{ fontSize: `${item.headingFontSize ?? 9.5}pt` }} className={`${inputClass} min-w-0`}>
               <option value="">Choose product or service</option>
+              {onAddProduct && <option value="__add_new_product__">+ Add New Product</option>}
               {item.productId && !products.some((product) => product.id === item.productId) && <option value={item.productId}>{item.productName} (saved snapshot)</option>}
-              {products.filter((product) => product.active !== false).map((product) => <option key={product.id} value={product.id}>{product.name}{product.category ? ` · ${product.category}` : ""}</option>)}
+              {sortedProducts.filter((product) => product.active !== false).map((product) => <option key={product.id} value={product.id}>{product.name}{product.category ? ` · ${product.category}` : ""}</option>)}
             </select>
+            {onAddProduct && <button type="button" onClick={() => onAddProduct(item.id)} className="mt-1 text-xs font-semibold text-amber-700 hover:text-amber-900">+ New Item</button>}
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <span className="mr-0.5 text-[10px] font-medium text-slate-500">Heading</span>
+              <button type="button" aria-label="Decrease heading font size" title="Decrease heading font size" onClick={() => onItemFontSizeChange(item.id, "headingFontSize", Math.max(8, (item.headingFontSize ?? 9.5) - 0.5))} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">A-</button>
+              <select aria-label="Heading font size" title="Heading font size" value={item.headingFontSize ?? 9.5} onChange={(event) => onItemFontSizeChange(item.id, "headingFontSize", Number(event.target.value))} className="h-7 rounded border border-slate-300 bg-white px-1 text-[10px] text-slate-700">
+                {headingFontSizes.map((size) => <option key={size} value={size}>{size}pt</option>)}
+              </select>
+              <button type="button" aria-label="Increase heading font size" title="Increase heading font size" onClick={() => onItemFontSizeChange(item.id, "headingFontSize", Math.min(12, (item.headingFontSize ?? 9.5) + 0.5))} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">A+</button>
+              <button type="button" title="Apply this Heading & Description font size to all items in this document" onClick={() => onApplyItemFontSizesToAll(item.id)} className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 hover:bg-amber-100">Apply to All</button>
+            </div>
             <ItemDescriptionEditor
               value={productDescription}
               focusRequest={descriptionFocusRequests[item.id] ?? 0}
+              descriptionFontSize={item.descriptionFontSize ?? 8.5}
+              onDescriptionFontSizeChange={(fontSize) => onItemFontSizeChange(item.id, "descriptionFontSize", fontSize)}
               onChange={(value) => onProductDescriptionChange(item.id, value)}
             />
           </td>;
         }
-        case "size": return <td key={column.id} className="w-[11rem] min-w-[11rem] px-2 py-2">
+        case "size": return <td key={column.id} className="min-w-0 px-1.5 py-2">
           <div className="flex flex-wrap gap-2">
             {!showSizeEditor && <button
               type="button"
@@ -501,7 +627,7 @@ export function DocumentItemTable({
                 step="0.01"
                 value={sizeValues.width}
                 onChange={(event) => onSizeFieldChange(item.id, "width", event.target.value)}
-                className="w-16 min-w-[64px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
                 placeholder="W"
               />
               <span aria-hidden="true" className="text-slate-500">×</span>
@@ -512,7 +638,7 @@ export function DocumentItemTable({
                 step="0.01"
                 value={sizeValues.height}
                 onChange={(event) => onSizeFieldChange(item.id, "height", event.target.value)}
-                className="w-16 min-w-[64px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
                 placeholder="H"
               />
             </div>
@@ -562,7 +688,7 @@ export function DocumentItemTable({
             >×</button>
           </div>}
         </td>;
-        case "unit": return <td key={column.id} className="min-w-40 px-3 py-2">
+        case "unit": return <td key={column.id} className="w-[76px] min-w-0 px-1 py-2">
           <select
             aria-label="Unit"
             className={inputClass}
@@ -589,13 +715,21 @@ export function DocumentItemTable({
             />
           )}
         </td>;
-        case "quantity": return <td key={column.id} className="min-w-28 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={inputClass} /></td>;
-        case "rate": return <td key={column.id} className="min-w-32 px-3 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={inputClass} /></td>;
-        case "gst": return <td key={column.id} className="min-w-24 px-3 py-2"><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={inputClass} /></td>;
-        case "amount": return <td key={column.id} className="whitespace-nowrap px-3 py-2 text-right text-sm font-semibold tabular-nums">{currency(amounts.total)}</td>;
+        case "quantity": return <td key={column.id} className="w-[60px] min-w-0 px-1 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={inputClass} /></td>;
+        case "rate": return <td key={column.id} className="w-[74px] min-w-0 px-1 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={inputClass} /></td>;
+        case "gst": return <td key={column.id} className="w-12 min-w-0 px-1 py-2"><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={inputClass} /></td>;
+        case "amount": return <td key={column.id} className="whitespace-nowrap px-1 py-2 text-right text-sm font-semibold tabular-nums">
+          <div className="flex flex-col items-end gap-1">
+            <span>{currency(amounts.total)}</span>
+            <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>
+          </div>
+        </td>;
         default: return <td key={column.id} className="px-3 py-2">{item.customValues?.[column.id] ?? ""}</td>;
       }
-    })}<td className="px-3 py-2"><button type="button" aria-label={`Remove ${item.productName || "item"}`} disabled={items.length === 1} onClick={() => onRemove(item.id)} className="px-2 py-1 text-lg text-slate-400 hover:text-red-600 disabled:opacity-30">×</button></td></tr>;
+    })}<td className="w-6 px-0.5 py-2">
+      <button type="button" aria-label={`Remove ${item.productName || "item"}`} disabled={items.length === 1} onClick={() => onRemove(item.id)} className="w-6 text-lg leading-none text-slate-400 hover:text-red-600 disabled:opacity-30">×</button>
+      {!hasAmountColumn && <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="mt-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>}
+    </td></tr>;
   })}</tbody></table>{columns.length === 0 && <p className="p-3 text-sm text-slate-600">No columns are shown in this form. Use Customize Columns to select columns.</p>}</div>;
 }
 
@@ -623,54 +757,47 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   if (layoutVariant === "tally-gst-standard") {
     return (
       <div
-        className="overflow-x-auto"
+        className="w-full max-w-full box-border"
         style={{
-          paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined,
-          paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined,
+          paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined,
+          paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined,
           marginTop: documentDensitySectionGap,
         }}
       >
-        <table data-tally-gst-standard-items className="w-full table-fixed border-collapse border border-slate-500 text-[10.5px] leading-[1.28]" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>
-          <colgroup>
-            <col style={{ width: "6%" }} />
-            <col style={{ width: "52%" }} />
-            <col style={{ width: "12%" }} />
-            <col style={{ width: "15%" }} />
-            <col style={{ width: "15%" }} />
-          </colgroup>
+        <table data-tally-gst-standard-items className="w-full max-w-full table-auto border-collapse border border-slate-500 text-[10.5px] leading-[1.28]" style={{ lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
           <thead className="bg-slate-100 text-slate-900">
             <tr>
-              <th className="border border-slate-800 bg-slate-100 px-2 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>S.NO.</th>
-              <th className="border border-slate-800 bg-slate-100 px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>ITEMS</th>
-              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>QTY.</th>
-              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>RATE</th>
-              <th className="whitespace-nowrap tabular-nums border border-slate-800 bg-slate-100 px-2 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-900" style={documentDensityCellStyle(6)}>AMOUNT</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-center align-top font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}><span className="block leading-[1.1]">S.<br />NO.</span></th>
+              <th className="w-auto border border-slate-800 bg-slate-100 px-2.5 py-1.5 text-center font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>ITEMS</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}><span className="block leading-[1.1]">SQ.FT<br />/ QTY</span></th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>RATE</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>AMOUNT</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item, index) => {
-              const productDescription = renderProductDescriptionHtml(item.productDescription);
+              const productDescription = renderProductDescriptionHtml(item.productDescription, true);
               const amount = Number(item.taxableAmount ?? item.amount ?? 0);
               const sizeLabel = formatItemSizeValue(item);
               const sizeValues = itemSizeValues(item);
               return (
                 <tr key={index} className="text-slate-900">
-                  <td className="border border-slate-500 px-2 py-1 text-center align-top tabular-nums" style={documentDensityCellStyle(4)}>{itemIndexOffset + index + 1}</td>
-                  <td className="border border-slate-500 px-2 py-1 align-top" style={documentDensityCellStyle(4)}>
-                    <p className="text-[10.5px] leading-[1.28] font-bold text-slate-950" style={{ lineHeight: "var(--doc-line-height, 1.22)" }}>{item.productName || "-"}</p>
-                    {sizeLabel && <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-600" style={{ marginTop: "calc(2px * var(--doc-density, 1))" }}>{sizeLabel}</p>}
-                    {(sizeValues.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-[10px] text-slate-600">({sizeValues.pieces} Pcs)</span>}
-                    <div data-product-description className={`mt-0.5 ${productDescriptionClass} text-[10.5px] leading-[1.28] text-slate-600`} style={{ fontSize: "10.5px", marginTop: "calc(2px * var(--doc-density, 1))", lineHeight: "var(--doc-line-height, 1.22)" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
+                  <td className="w-[1%] whitespace-nowrap border border-slate-500 px-1.5 py-1 text-center align-top tabular-nums" style={documentPreviewCellStyle()}>{itemIndexOffset + index + 1}</td>
+                  <td className="border border-slate-500 px-2.5 py-1 align-top break-words" style={documentPreviewCellStyle()}>
+                    <p className="mb-0.5 font-semibold leading-snug text-slate-900" style={itemHeadingFontStyle(item)}>{item.productName || "-"}</p>
+                    {sizeLabel && <p className="mt-0.5 whitespace-nowrap text-slate-600" style={{ marginTop: "calc(2px * var(--doc-density, 1))", fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>{sizeLabel}</p>}
+                    {(sizeValues.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-slate-600" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>({sizeValues.pieces} Pcs)</span>}
+                    <div data-product-description className={`mt-0.5 ${productDescriptionPreviewClass}`} style={{ ...itemDescriptionFontStyle(item), marginTop: "calc(2px * var(--doc-density, 1))" }} dangerouslySetInnerHTML={{ __html: productDescription }} />
                   </td>
-                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top" style={documentDensityCellStyle(4)}>
+                  <td className="w-[1%] whitespace-nowrap tabular-nums border border-slate-500 px-1.5 py-1 text-right align-top" style={documentPreviewCellStyle()}>
                     <span className="block">{Number(item.quantity || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 })}</span>
                     <span className="block text-slate-600">{item.unit || "-"}</span>
                   </td>
-                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top" style={documentDensityCellStyle(4)}>
+                  <td className="w-[1%] whitespace-nowrap tabular-nums border border-slate-500 px-1.5 py-1 text-right align-top" style={documentPreviewCellStyle()}>
                     <span className="block">{currency(Number(item.rate) || 0)}</span>
                     <span className="block text-slate-600">per {item.unit || "unit"}</span>
                   </td>
-                  <td className="whitespace-nowrap tabular-nums border border-slate-500 px-2 py-1 text-right align-top font-semibold" style={documentDensityCellStyle(4)}>{currency(amount)}</td>
+                  <td className="w-[1%] whitespace-nowrap tabular-nums border border-slate-500 px-1.5 py-1 text-right align-top font-semibold" style={documentPreviewCellStyle()}>{currency(amount)}</td>
                 </tr>
               );
             })}
@@ -681,85 +808,59 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   }
 
   const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface)
-    .filter((column) => column.id !== "size" || hasAnySize);
+    .filter((column) => column.id !== "unit" && (column.id !== "size" || hasAnySize));
   const layout = template.layout;
-  const standardWidths: Record<string, number> = hasAnySize
-    ? {
-      description: 38,
-      size: 12,
-      unit: 8,
-      quantity: 10,
-      rate: 11,
-      gst: 8,
-      amount: 13,
-    }
-    : {
-      description: 50,
-      unit: 8,
-      quantity: 10,
-      rate: 11,
-      gst: 8,
-      amount: 13,
-    };
-  const hasStandardLayout = visibleColumns.length === Object.keys(standardWidths).length
-    && Object.keys(standardWidths).every((id) => visibleColumns.some((column) => column.id === id));
-  const descriptionWidth = visibleColumns.some((column) => column.id === "description")
-    ? hasAnySize ? 40 : 50
-    : visibleColumns.length ? 100 / visibleColumns.length : 100;
-  const otherWidth = visibleColumns.length > 1
-    ? (100 - descriptionWidth) / (visibleColumns.length - 1)
-    : 100;
-  const columnWidth = (column: DocumentColumn) => hasStandardLayout
-    ? standardWidths[column.id]
-    : column.id === "description" ? descriptionWidth : otherWidth;
-  const alignmentClass = (column: DocumentColumn, header = false) => {
+  const alignmentClass = (column: DocumentColumn) => {
     if (column.id === "description") {
-      return `${hasStandardLayout ? hasAnySize ? "w-[38%] " : "w-[50%] " : ""}text-left align-top pr-3`;
+      return "min-w-0 text-left align-top pr-3";
     }
     if (column.id === "size") {
-      return `${hasStandardLayout ? "w-[12%] " : ""}text-center align-top`;
-    }
-    if (column.id === "unit") {
-      return `${hasStandardLayout ? "w-[8%] " : ""}text-center align-top`;
+      return "text-center align-top";
     }
     if (column.id === "quantity") {
-      return `${hasStandardLayout ? "w-[10%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+      return `w-[1%] whitespace-nowrap text-right align-top`;
     }
     if (column.id === "rate") {
-      return `${hasStandardLayout ? "w-[11%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+      return `w-[1%] whitespace-nowrap text-right align-top`;
     }
     if (column.id === "gst") {
-      return `${hasStandardLayout ? "w-[8%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"}`;
+      return `w-[1%] whitespace-nowrap text-right align-top`;
     }
     if (column.id === "amount") {
-      return `${hasStandardLayout ? "w-[13%] " : ""}text-right text-[10px] align-top${header ? "" : " whitespace-nowrap"} font-semibold`;
+      return `w-[1%] whitespace-nowrap text-right align-top font-semibold`;
     }
     const numericCustomColumn = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
     const tallyNumericColumn = ["tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id);
     const numericColumn = numericCustomColumn || tallyNumericColumn;
-    return `align-top ${numericColumn ? "text-right text-[10px]" : "text-left"}${numericColumn && !header ? " whitespace-nowrap" : ""}`;
+    return `align-top ${numericColumn ? "w-[1%] whitespace-nowrap text-right" : "w-auto text-left"}`;
   };
   const isNowrapColumn = (column: DocumentColumn) => ["quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
     || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
-  const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1 py-1.5";
-  return <div className="overflow-x-auto py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `${leftPaddingMm}mm` : undefined, paddingRight: rightPaddingMm ? `${rightPaddingMm}mm` : undefined }}>
-    <table className={`w-full table-fixed border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "var(--doc-line-height, 1.22)" }}>
-      <colgroup>{visibleColumns.map((column) => <col key={column.id} style={{ width: `${columnWidth(column)}%` }} />)}</colgroup>
-      <thead className={`border-b border-slate-300 text-left font-semibold uppercase ${layout === "tally-classic" ? "text-white" : ""}`} style={{ color: layout === "tally-classic" ? template.accentText : template.accent, backgroundColor: layout === "tally-classic" ? template.accent : undefined }}>
-        <tr>{visibleColumns.map((column) => <th key={column.id} className={`${isNowrapColumn(column) ? "whitespace-normal break-words text-[10px] leading-tight" : "whitespace-normal break-words"} ${spacingClass(column)} ${alignmentClass(column, true)}`} style={documentDensityCellStyle(6)}>{documentColumnLabel(column, items)}</th>)}</tr>
+  const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1.5 py-1.5";
+  return <div className="w-full max-w-full box-border py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
+    <table className={`w-full max-w-full table-auto border border-slate-400 border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+      <thead className="bg-[#1e293b] text-white" style={{ backgroundColor: "#1e293b", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+        <tr className="text-[10.5px] font-bold uppercase tracking-wide text-white">
+          <th className="w-[1%] whitespace-nowrap border-r border-b border-slate-600 px-1.5 py-2 text-center align-top leading-[1.1] font-bold text-white" style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>S.<br />NO.</th>
+          {visibleColumns.map((column) => <th key={column.id} className={`border-r border-b border-slate-600 ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 last:border-r-0 ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
+        </tr>
       </thead>
-      <tbody>{items.map((item, index) => <tr key={index} className={`border-b border-slate-100 text-slate-700 ${layout === "tally-classic" && index % 2 === 1 ? "bg-slate-50" : ""}`}>
+      <tbody>{items.map((item, index) => <tr key={index} className="border-b border-slate-300 text-slate-700 odd:bg-white even:bg-slate-50/70" style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+        <td className="w-[1%] whitespace-nowrap border-r border-b border-slate-300 px-1.5 py-2 text-center align-top font-medium text-slate-700" style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>{itemIndexOffset + index + 1}</td>
         {visibleColumns.map((column) => {
           const productDescription = column.id === "description" ? renderProductDescriptionHtml(item.productDescription) : "";
           const itemSize = itemSizeValues(item);
           const sizeValue = formatItemSizeValue(item);
-          return <td key={column.id} className={`${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums ${alignmentClass(column)}`} style={documentDensityCellStyle(6)}>
+          return <td key={column.id} className={`border-r border-b border-slate-300 last:border-r-0 ${column.id === "description" ? "w-auto min-w-0 text-left align-top" : alignmentClass(column)} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
             {column.id === "description" ? <>
-              <div>{item.productName}</div>
-              <div data-product-description className={productDescriptionClass} dangerouslySetInnerHTML={{ __html: productDescription }} />
+              <div className="mb-0.5 break-words font-semibold leading-snug text-slate-900" style={itemHeadingFontStyle(item)}>{item.productName}</div>
+              <div data-product-description className={productDescriptionPreviewClass} style={itemDescriptionFontStyle(item)} dangerouslySetInnerHTML={{ __html: productDescription }} />
             </> : column.id === "size" ? <>
               {sizeValue && <span className="block whitespace-nowrap">{sizeValue}</span>}
-              {(itemSize.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-[10px] text-slate-600">({itemSize.pieces} Pcs)</span>}
+              {(itemSize.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-slate-600" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>({itemSize.pieces} Pcs)</span>}
+            </> : column.id === "quantity" ? <>
+              <span className="block">{documentColumnValue(column, item, currency)}</span>
+              <span className="block font-normal text-slate-500" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>{item.unit || "-"}</span>
             </> : documentColumnValue(column, item, currency)}
           </td>;
         })}

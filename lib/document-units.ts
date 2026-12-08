@@ -1,9 +1,11 @@
 export const documentUnitOptions = [
   "Sq.ft",
+  "Per Sq.ft",
   "Nos",
   "Running Ft",
   "Sq.mtr",
   "Inch",
+  "Per Inch",
   "Sq.inch",
   "mm",
   "Kg",

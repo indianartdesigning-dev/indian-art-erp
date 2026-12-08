@@ -13,7 +13,7 @@ export default function DocumentTemplateThumbnail({ template, title }: { templat
         <div className="border-r border-slate-300 p-1.5"><div className="h-1.5 w-3/4 bg-slate-600" /><div className="mt-1 h-1 w-full bg-slate-200" /><div className="mt-1 h-1 w-4/5 bg-slate-200" /><div className="mt-2 h-1.5 w-1/2 bg-slate-500" /><div className="mt-1 h-1 w-full bg-slate-200" /><div className="mt-1 h-1 w-4/5 bg-slate-200" /></div>
         <div className="p-1.5"><div className="h-1 w-4/5 bg-slate-300" /><div className="mt-1 h-1 w-2/3 bg-slate-300" /><div className="mt-2 h-1.5 w-1/2 bg-slate-500" /><div className="mt-1 h-1 w-full bg-slate-200" /><div className="mt-1 h-1 w-3/4 bg-slate-200" /></div>
       </div>
-      <div className="mt-2 grid grid-cols-5 border border-slate-400 bg-slate-100 p-1 font-bold"><span>S.NO.</span><span className="col-span-2">ITEMS</span><span>QTY.</span><span className="text-right">AMOUNT</span></div>
+      <div className="mt-2 grid grid-cols-5 border border-slate-400 bg-slate-100 p-1 font-bold"><span>S.NO.</span><span className="col-span-2">ITEMS</span><span>SQ.FT / QTY</span><span className="text-right">AMOUNT</span></div>
       <div className="space-y-1 px-1 pt-1"><div className={line} /><div className={line} /><div className={line} /></div>
       <div className="ml-auto mt-2 w-3/5 space-y-1 border-y border-slate-300 py-1"><div className={line} /><div className="h-1.5 rounded bg-slate-500" /></div>
       <div className="mt-2 space-y-1 border border-slate-300 p-1"><div className="h-1 w-1/3 bg-slate-500" /><div className="grid grid-cols-2 gap-1"><span className={line} /><span className={line} /><span className={line} /><span className={line} /></div></div>

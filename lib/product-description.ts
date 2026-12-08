@@ -73,7 +73,11 @@ function findTagEnd(value: string, start: number) {
   return -1;
 }
 
-export function sanitizeProductDescriptionHtml(value: string | null | undefined) {
+export function sanitizeProductDescriptionHtml(
+  value: string | null | undefined,
+  scaleFontSizes = false,
+  preserveInlineFontSizes = true,
+) {
   let html = value ?? "";
   for (let pass = 0; pass < 3; pass += 1) {
     const decoded = decodeHtmlEntities(html);
@@ -110,7 +114,19 @@ export function sanitizeProductDescriptionHtml(value: string | null | undefined)
         if (tagName === "br") {
           if (!closing) sanitized += "<br>";
         } else {
-          sanitized += `<${closing ? "/" : ""}${tagName}>`;
+          const styleAttribute = tagName === "span" && !closing
+            ? token.match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+            : null;
+          const styleValue = styleAttribute?.[1] ?? styleAttribute?.[2] ?? styleAttribute?.[3] ?? "";
+          const fontSizeMatch = styleValue.match(/(?:^|;)\s*font-size\s*:\s*(\d+(?:\.\d+)?)pt\s*(?:;|$)/i);
+          const fontSize = Number(fontSizeMatch?.[1]);
+          const safeFontSize = preserveInlineFontSizes && fontSizeMatch && Number.isFinite(fontSize)
+            && fontSize >= 6.5 && fontSize <= 14 && Number.isInteger(fontSize * 2)
+            ? scaleFontSizes
+              ? ` style="--item-inline-font-size: ${fontSize}pt; font-size: calc(var(--item-inline-font-size) * var(--doc-scale, 1))"`
+              : ` style="font-size: ${fontSize}pt"`
+            : "";
+          sanitized += `<${closing ? "/" : ""}${tagName}${safeFontSize}>`;
         }
       }
     } else {
@@ -122,6 +138,10 @@ export function sanitizeProductDescriptionHtml(value: string | null | undefined)
   return sanitized;
 }
 
+export function normalizeProductDescriptionFontSizes(value: string | null | undefined) {
+  return sanitizeProductDescriptionHtml(value, false, false);
+}
+
 export function itemDescriptionForDocument(
   itemDescription: string | undefined,
   productDescription: string | undefined,
@@ -131,14 +151,14 @@ export function itemDescriptionForDocument(
   return itemDescription?.trim() || productDescription || "";
 }
 
-export function renderProductDescriptionHtml(value: string | null | undefined) {
+export function renderProductDescriptionHtml(value: string | null | undefined, scaleFontSizes = false) {
   const source = value ?? "";
-  const sanitized = sanitizeProductDescriptionHtml(source);
+  const sanitized = sanitizeProductDescriptionHtml(source, scaleFontSizes);
   if (/<\s*\/?\s*[a-z][^>]*>/i.test(source)) {
     return sanitized.replace(/<p>\s*•\s*([\s\S]*?)<\/p>/gi, "<ul><li>$1</li></ul>");
   }
 
-  const formatPlainLine = (line: string) => sanitizeProductDescriptionHtml(line)
+  const formatPlainLine = (line: string) => sanitizeProductDescriptionHtml(line, scaleFontSizes)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   const lines = source.split(/\r\n?|\n/);
   const output: string[] = [];
@@ -159,7 +179,7 @@ export function renderProductDescriptionHtml(value: string | null | undefined) {
     if (index < lines.length - 1) output.push("<br>");
   });
   flushBullets();
-  return sanitizeProductDescriptionHtml(output.join(""));
+  return sanitizeProductDescriptionHtml(output.join(""), scaleFontSizes);
 }
 
 export function cleanProductDescription(value: string | null | undefined) {

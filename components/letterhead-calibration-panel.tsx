@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { calibratedContentScale, type CompanyProfile } from "@/lib/company-types";
 
-type LetterheadSettings = Pick<
+type LetterheadSettings = Required<Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
@@ -11,7 +11,8 @@ type LetterheadSettings = Pick<
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
->;
+  | "contentScalePercent"
+>>;
 
 const defaultSettings: LetterheadSettings = {
   letterheadImage: "",
@@ -20,6 +21,7 @@ const defaultSettings: LetterheadSettings = {
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
+  contentScalePercent: 100,
 };
 
 const controlClass = "w-full accent-amber-500";
@@ -34,55 +36,156 @@ function settingsForCompany(company: CompanyProfile | null, customLetterheadActi
   const letterheadImage = company.letterheadImage ?? "";
   const settings = {
     letterheadImage,
-    letterheadTopMarginMm: company.letterheadTopMarginMm ?? 0,
+    letterheadTopMarginMm: customLetterheadActive
+      ? company.letterheadTopMarginMm ?? 38
+      : company.letterheadTopMarginMm ?? 0,
     letterheadBottomMarginMm: customLetterheadActive
-      ? company.letterheadBottomMarginMm ?? 0
+      ? company.letterheadBottomMarginMm ?? 15
       : company.letterheadBottomMarginMm ?? (letterheadImage ? 45 : 0),
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm ?? 15,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm ?? 15,
     letterheadContentScalePercent: company.letterheadContentScalePercent ?? 100,
+    contentScalePercent: company.contentScalePercent ?? 100,
   };
-  return customLetterheadActive
-    ? {
-      ...settings,
-      letterheadTopMarginMm: settings.letterheadTopMarginMm || 38,
-      letterheadBottomMarginMm: settings.letterheadBottomMarginMm || 15,
-    }
-    : settings;
+  return settings;
 }
 
 export default function LetterheadCalibrationPanel({
   company,
   onSaved,
   onChange,
+  pageCount,
+  pageCountScalePercent,
+  pageCountDensityPercent,
+  pageCountMeasurementVersion,
+  onFittingChange,
+  onLivePreviewChange,
+  onCalculateFitScale,
+  onRequestPaginationMeasurement,
+  isDraggingCalibrationRef,
   customLetterheadActive,
 }: {
   company: CompanyProfile | null;
   onSaved: (company: CompanyProfile) => void;
   onChange: (settings: LetterheadSettings) => void;
+  pageCount: number | null;
+  pageCountScalePercent: number | null;
+  pageCountDensityPercent: number | null;
+  pageCountMeasurementVersion: number;
+  onFittingChange: (fitting: boolean) => void;
+  onLivePreviewChange: (settings: LetterheadSettings) => void;
+  onCalculateFitScale: (settings: LetterheadSettings) => number | null;
+  onRequestPaginationMeasurement: () => void;
+  isDraggingCalibrationRef: { current: boolean };
   customLetterheadActive: boolean;
 }) {
   const [settings, setSettings] = useState<LetterheadSettings>(() => settingsForCompany(company, customLetterheadActive));
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const changeTimer = useRef<number | null>(null);
+  const fitStartingMeasurementVersion = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [fitting, setFitting] = useState(false);
 
   useEffect(() => () => {
     if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
-  }, []);
+    isDraggingCalibrationRef.current = false;
+    onFittingChange(false);
+  }, [isDraggingCalibrationRef, onFittingChange]);
 
-  const applySettings = (nextSettings: LetterheadSettings) => {
+  const applySettings = useCallback((nextSettings: LetterheadSettings, immediate = false) => {
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
+    onLivePreviewChange(nextSettings);
     if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
-    changeTimer.current = window.setTimeout(() => {
+    if (isDraggingCalibrationRef.current) return;
+    if (immediate) {
       changeTimer.current = null;
       onChange(nextSettings);
+      return;
+    }
+    changeTimer.current = window.setTimeout(() => {
+      changeTimer.current = null;
+      onChange(settingsRef.current);
     }, 180);
+  }, [isDraggingCalibrationRef, onChange, onLivePreviewChange]);
+
+  const beginCalibrationDrag = () => {
+    if (isDraggingCalibrationRef.current) return;
+    isDraggingCalibrationRef.current = true;
+    if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
+    changeTimer.current = null;
   };
 
+  const finishCalibrationDrag = useCallback(() => {
+    if (!isDraggingCalibrationRef.current) return;
+    isDraggingCalibrationRef.current = false;
+    if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
+    changeTimer.current = null;
+    const currentSettings = settingsRef.current;
+    onLivePreviewChange(currentSettings);
+    onChange(currentSettings);
+    onRequestPaginationMeasurement();
+  }, [isDraggingCalibrationRef, onChange, onLivePreviewChange, onRequestPaginationMeasurement]);
+
+  useEffect(() => {
+    window.addEventListener("pointerup", finishCalibrationDrag);
+    window.addEventListener("pointercancel", finishCalibrationDrag);
+    window.addEventListener("mouseup", finishCalibrationDrag);
+    window.addEventListener("touchend", finishCalibrationDrag);
+    return () => {
+      window.removeEventListener("pointerup", finishCalibrationDrag);
+      window.removeEventListener("pointercancel", finishCalibrationDrag);
+      window.removeEventListener("mouseup", finishCalibrationDrag);
+      window.removeEventListener("touchend", finishCalibrationDrag);
+    };
+  }, [finishCalibrationDrag]);
+
   const update = <K extends keyof LetterheadSettings>(key: K, value: LetterheadSettings[K]) => {
-    applySettings({ ...settings, [key]: value });
+    applySettings({ ...settingsRef.current, [key]: value });
+    setNotice("");
+  };
+
+  useEffect(() => {
+    if (!fitting || pageCount === null
+      || pageCountMeasurementVersion <= fitStartingMeasurementVersion.current
+      || pageCountScalePercent !== settings.contentScalePercent
+      || pageCountDensityPercent !== settings.letterheadContentScalePercent) return;
+    if (pageCount === 1) {
+      setFitting(false);
+      onFittingChange(false);
+      setNotice(`Content fits on one page at ${settings.contentScalePercent}% table scale and ${settings.letterheadContentScalePercent}% vertical spacing.`);
+      return;
+    }
+    setFitting(false);
+    onFittingChange(false);
+    setError(`Content still spans ${pageCount} pages at the calculated ${settings.contentScalePercent}% table scale; configured margins were preserved.`);
+  }, [fitting, onFittingChange, pageCount, pageCountDensityPercent, pageCountMeasurementVersion, pageCountScalePercent, settings]);
+
+  const startFitToOnePage = () => {
+    if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
+    changeTimer.current = null;
+    const currentSettings = settingsRef.current;
+    const targetScale = onCalculateFitScale(currentSettings);
+    if (targetScale === null) {
+      setError("The preview could not be measured. Try again after the document preview finishes loading.");
+      return;
+    }
+    fitStartingMeasurementVersion.current = pageCountMeasurementVersion;
+    const nextSettings = { ...currentSettings, contentScalePercent: targetScale };
+    setError("");
+    setNotice("");
+    setFitting(true);
+    onFittingChange(true);
+    applySettings(nextSettings, true);
+    onRequestPaginationMeasurement();
+  };
+
+  const resetTableScale = () => {
+    applySettings({ ...settingsRef.current, contentScalePercent: 100 });
+    setError("");
     setNotice("");
   };
 
@@ -107,10 +210,10 @@ export default function LetterheadCalibrationPanel({
       }
       const image = reader.result;
       applySettings({
-        ...settings,
+        ...settingsRef.current,
         letterheadImage: image,
-        letterheadTopMarginMm: settings.letterheadTopMarginMm || (customLetterheadActive ? 38 : 45),
-        letterheadBottomMarginMm: settings.letterheadBottomMarginMm || (customLetterheadActive ? 15 : 45),
+        letterheadTopMarginMm: settingsRef.current.letterheadTopMarginMm || (customLetterheadActive ? 38 : 45),
+        letterheadBottomMarginMm: settingsRef.current.letterheadBottomMarginMm || (customLetterheadActive ? 15 : 45),
       });
       setError("");
     };
@@ -127,7 +230,7 @@ export default function LetterheadCalibrationPanel({
     if (changeTimer.current !== null) {
       window.clearTimeout(changeTimer.current);
       changeTimer.current = null;
-      onChange(settings);
+      onChange(settingsRef.current);
     }
     try {
       setSaving(true);
@@ -136,7 +239,7 @@ export default function LetterheadCalibrationPanel({
       const response = await fetch("/api/companies", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...company, ...settings }),
+        body: JSON.stringify({ ...company, ...settingsRef.current }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Letterhead settings could not be saved.");
@@ -174,7 +277,7 @@ export default function LetterheadCalibrationPanel({
           <h3 id="letterhead-title" className="text-sm font-bold text-slate-900">Configure Letterhead &amp; Margins</h3>
           <p className="mt-1 text-xs text-slate-500">Saved to {company?.companyName || "the selected company"} and applied to PDF downloads and prints.</p>
         </div>
-        <button type="button" onClick={() => void save()} disabled={!company || saving} className="rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" onClick={() => void save()} disabled={!company || saving || fitting} className="rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
           {saving ? "Saving..." : "Save Calibration"}
         </button>
       </div>
@@ -186,15 +289,15 @@ export default function LetterheadCalibrationPanel({
         <div className="space-y-4">
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold text-slate-700">Full-page A4 letterhead background (PNG or JPEG, up to 2.8 MB)</span>
-            <input type="file" accept="image/png,image/jpeg" onChange={uploadLetterhead} className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />
+            <input type="file" accept="image/png,image/jpeg" onChange={uploadLetterhead} disabled={fitting} className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />
           </label>
-          {settings.letterheadImage && <button type="button" onClick={() => applySettings({ ...settings, letterheadImage: "", letterheadTopMarginMm: 0, letterheadBottomMarginMm: 0 })} className="text-xs font-semibold text-red-700 hover:underline">Remove letterhead image</button>}
+          {settings.letterheadImage && <button type="button" disabled={fitting} onClick={() => applySettings({ ...settingsRef.current, letterheadImage: "", letterheadTopMarginMm: 0, letterheadBottomMarginMm: 0 })} className="text-xs font-semibold text-red-700 hover:underline disabled:opacity-50">Remove letterhead image</button>}
 
-          <Control label="Top margin" value={settings.letterheadTopMarginMm} min={0} max={90} suffix="mm" onChange={(value) => update("letterheadTopMarginMm", value)} />
-          <Control label="Bottom margin" value={settings.letterheadBottomMarginMm} min={0} max={90} suffix="mm" onChange={(value) => update("letterheadBottomMarginMm", value)} />
+          <Control label="Top margin" value={settings.letterheadTopMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadTopMarginMm", value)} />
+          <Control label="Bottom margin" value={settings.letterheadBottomMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadBottomMarginMm", value)} />
           <div className="grid gap-4 sm:grid-cols-2">
-            <Control label="Left padding" value={settings.letterheadLeftPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadLeftPaddingMm", value)} />
-            <Control label="Right padding" value={settings.letterheadRightPaddingMm} min={5} max={35} suffix="mm" onChange={(value) => update("letterheadRightPaddingMm", value)} />
+            <Control label="Left padding" value={settings.letterheadLeftPaddingMm} min={5} max={35} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadLeftPaddingMm", value)} />
+            <Control label="Right padding" value={settings.letterheadRightPaddingMm} min={5} max={35} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadRightPaddingMm", value)} />
           </div>
           <Control
             label="Content vertical spacing"
@@ -204,8 +307,55 @@ export default function LetterheadCalibrationPanel({
             step={5}
             suffix="%"
             helperText="< 100% fits more matter on 1 page • > 100% spreads short matter across the page"
+            disabled={fitting}
+            onDragStart={beginCalibrationDrag}
             onChange={(value) => update("letterheadContentScalePercent", value)}
           />
+          <div className="space-y-1.5">
+            <label className="block">
+              <span className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                Table &amp; Font Scale
+                <span className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={65}
+                    max={115}
+                    step={1}
+                    value={settings.contentScalePercent}
+                    disabled={fitting}
+                    onChange={(event) => update("contentScalePercent", Math.max(65, Math.min(115, Number(event.target.value) || 65)))}
+                    className={numberClass}
+                  />
+                  <span className="text-[10px] font-normal text-slate-500">%</span>
+                  <button type="button" onClick={startFitToOnePage} disabled={fitting} className="whitespace-nowrap rounded-md bg-amber-400 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50">
+                    {fitting ? "Fitting..." : "Fit to 1 Page"}
+                  </button>
+                </span>
+              </span>
+              <input
+                type="range"
+                min={65}
+                max={115}
+                step={1}
+                value={settings.contentScalePercent}
+                disabled={fitting}
+                onPointerDown={beginCalibrationDrag}
+                onTouchStart={beginCalibrationDrag}
+                onChange={(event) => update("contentScalePercent", Number(event.target.value))}
+                className={controlClass}
+              />
+            </label>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] text-slate-500">
+                {pageCount !== null
+                  && pageCountScalePercent === settings.contentScalePercent
+                  && pageCountDensityPercent === settings.letterheadContentScalePercent
+                  ? `Preview: ${pageCount} page${pageCount === 1 ? "" : "s"}`
+                  : "Scales table and text without narrowing the page"}
+              </span>
+              <button type="button" onClick={resetTableScale} disabled={fitting || settings.contentScalePercent === 100} className="text-xs font-semibold text-slate-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50">Reset 100%</button>
+            </div>
+          </div>
         </div>
 
         <div data-no-translate className="mx-auto w-full max-w-[190px]">
@@ -241,6 +391,8 @@ function Control({
   step,
   suffix,
   helperText,
+  disabled = false,
+  onDragStart,
   onChange,
 }: {
   label: string;
@@ -250,6 +402,8 @@ function Control({
   step?: number;
   suffix: string;
   helperText?: string;
+  disabled?: boolean;
+  onDragStart: () => void;
   onChange: (value: number) => void;
 }) {
   return (
@@ -257,11 +411,11 @@ function Control({
       <span className="mb-1.5 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">
         {label}
         <span className="flex items-center gap-1.5">
-          <input type="number" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Math.max(min, Math.min(max, Number(event.target.value) || min)))} className={numberClass} />
+          <input type="number" min={min} max={max} step={step} value={value} disabled={disabled} onChange={(event) => onChange(Math.max(min, Math.min(max, Number(event.target.value) || min)))} className={numberClass} />
           <span className="w-5 text-[10px] font-normal text-slate-500">{suffix}</span>
         </span>
       </span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} className={controlClass} />
+      <input type="range" min={min} max={max} step={step} value={value} disabled={disabled} onPointerDown={onDragStart} onTouchStart={onDragStart} onChange={(event) => onChange(Number(event.target.value))} className={controlClass} />
       {helperText && <p className="mt-1 text-[10px] text-slate-500">{helperText}</p>}
     </label>
   );

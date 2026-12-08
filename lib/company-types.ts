@@ -4,6 +4,7 @@ export type CompanyProfile = {
   companyName: string;
   legalName: string;
   logo: string;
+  logoUrl?: string;
   companySealSignature?: string;
   letterheadImage: string;
   letterheadTopMarginMm: number;
@@ -11,6 +12,7 @@ export type CompanyProfile = {
   letterheadLeftPaddingMm: number;
   letterheadRightPaddingMm: number;
   letterheadContentScalePercent: number;
+  contentScalePercent?: number;
   businessType: string;
   taglineBusinessType: string;
   officeAddress: string;
@@ -46,8 +48,13 @@ export type CompanyDocumentSettings = Pick<
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
+  | "contentScalePercent"
 >;
 export type DocumentLetterheadSettings = CompanyDocumentSettings;
+export type DocumentPartyRepeatSettings = {
+  repeatPartyOnAllPages?: boolean;
+  showPageNumbers?: boolean;
+};
 export type CompanySnapshot = Omit<CompanyProfile, "active" | keyof CompanyDocumentSettings | "companySealSignature">;
 
 export type QuotationSettings = {
@@ -60,6 +67,11 @@ export function calibratedContentScale(scalePercent: number) {
   return requestedScale;
 }
 
+export function calibratedTableScale(scalePercent: number | undefined) {
+  const requestedScale = Math.max(65, Math.min(115, Number(scalePercent) || 100)) / 100;
+  return requestedScale;
+}
+
 export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
   return {
     letterheadImage: "",
@@ -68,6 +80,7 @@ export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
     letterheadLeftPaddingMm: 15,
     letterheadRightPaddingMm: 15,
     letterheadContentScalePercent: 100,
+    contentScalePercent: 100,
   };
 }
 
@@ -90,8 +103,10 @@ export function customLetterheadDocumentSettings(
   const bottomMargin = Number(settings.letterheadBottomMarginMm);
   return {
     ...defaults,
-    letterheadTopMarginMm: Number.isFinite(topMargin) && topMargin > 0 ? topMargin : 38,
-    letterheadBottomMarginMm: Number.isFinite(bottomMargin) && bottomMargin > 0 ? bottomMargin : 15,
+    letterheadTopMarginMm: settings.letterheadTopMarginMm !== undefined
+      && Number.isFinite(topMargin) && topMargin >= 0 ? topMargin : 38,
+    letterheadBottomMarginMm: settings.letterheadBottomMarginMm !== undefined
+      && Number.isFinite(bottomMargin) && bottomMargin >= 0 ? bottomMargin : 15,
   };
 }
 
@@ -130,6 +145,10 @@ export function validateDocumentLetterheadSettings(value: unknown, required = fa
       return "Letterhead margins and content vertical spacing are outside the allowed range.";
     }
   }
+  const contentScalePercent = Number(settings.contentScalePercent ?? 100);
+  if (!Number.isFinite(contentScalePercent) || contentScalePercent < 65 || contentScalePercent > 115) {
+    return "Table and font scale must be between 65% and 115%.";
+  }
   return null;
 }
 
@@ -140,6 +159,7 @@ export function snapshotCompany(company: CompanyProfile): CompanySnapshot {
     companyName: company.companyName,
     legalName: company.legalName,
     logo: company.logo,
+    logoUrl: company.logoUrl,
     businessType: company.businessType,
     taglineBusinessType: company.taglineBusinessType,
     officeAddress: company.officeAddress,

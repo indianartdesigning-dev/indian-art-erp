@@ -55,6 +55,11 @@ export function calculateSquareFeetFromSize(item: ItemSizeSource) {
   if (itemUnit === "running ft") {
     const linearFeet = sizeUnit === "Ft" ? width : sizeUnit === "Inch" ? width / 12 : width / 304.8;
     quantity = linearFeet * pieces;
+  } else if (itemUnit === "per inch") {
+    const inchesPerUnit = sizeUnit === "Ft" ? 12 : sizeUnit === "mm" ? 1 / 25.4 : 1;
+    const widthInches = width * inchesPerUnit;
+    const heightInches = height > 0 ? height * inchesPerUnit : 0;
+    quantity = (heightInches > 0 ? widthInches * heightInches : widthInches) * pieces;
   } else if (itemUnit === "mm" || itemUnit === "sq.mm") {
     quantity = (height > 0 ? width * height : width) * pieces;
   } else if (sizeUnit === "Inch") {

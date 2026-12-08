@@ -5,6 +5,7 @@ import {
   cloneElement,
   isValidElement,
   useLayoutEffect,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -16,7 +17,8 @@ import {
   hasAnyDocumentItemSize,
   type DocumentItemPreviewTableProps,
 } from "@/components/document-column-settings";
-import { calibratedContentScale, type DocumentLetterheadSettings } from "@/lib/company-types";
+import { TallyGSTStandardContinuation } from "@/components/tally-gst-standard-document";
+import { calibratedContentScale, calibratedTableScale, type DocumentLetterheadSettings } from "@/lib/company-types";
 
 type DocumentPreviewPaperProps = {
   kind: "invoice" | "quotation";
@@ -25,8 +27,52 @@ type DocumentPreviewPaperProps = {
   className?: string;
   style?: React.CSSProperties;
   tallyGSTStandard?: boolean;
+  hideTaxSummary?: boolean;
+  repeatPartyOnAllPages?: boolean;
+  showPageNumbers?: boolean;
+  forcePaginationMeasurement?: boolean;
+  calibrationApiRef?: { current: DocumentPreviewCalibrationApi | null };
+  isDraggingCalibrationRef?: { current: boolean };
+  onPageCountChange?: (pageCount: number, contentScalePercent: number, contentDensityPercent: number, measurementVersion: number) => void;
   children: ReactNode;
 };
+
+export type DocumentPreviewCalibrationApi = {
+  updateSettings: (settings: DocumentLetterheadSettings) => void;
+  measureFitScale: (settings: DocumentLetterheadSettings) => number | null;
+  requestMeasurement: () => void;
+};
+
+export function DocumentDescriptionBlock({
+  description,
+  leftPaddingMm,
+  rightPaddingMm,
+  "data-document-page-one-only": pageOneOnly,
+}: {
+  description?: string;
+  leftPaddingMm?: number;
+  rightPaddingMm?: number;
+  "data-document-page-one-only"?: boolean;
+}) {
+  const text = description?.trim() ?? "";
+  if (!text) return null;
+
+  const subjectPrefix = /^Subject:/i.exec(text)?.[0];
+  return (
+    <p
+      data-document-page-one-only={pageOneOnly || undefined}
+      className="mt-2 mb-2.5 whitespace-pre-line text-[10.5pt] font-semibold leading-snug text-slate-900"
+      style={{
+        paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined,
+        paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined,
+        fontSize: "calc(10.5pt * var(--doc-scale, 1))",
+        lineHeight: "calc(1.22 * var(--doc-scale, 1))",
+      }}
+    >
+      {subjectPrefix ? <><strong>{subjectPrefix}</strong>{text.slice(subjectPrefix.length)}</> : text}
+    </p>
+  );
+}
 
 const pageFooterHeightMm = 5;
 const paginationHeightTolerancePx = 2;
@@ -45,6 +91,13 @@ export default function DocumentPreviewPaper({
   className,
   style,
   tallyGSTStandard = false,
+  hideTaxSummary = false,
+  repeatPartyOnAllPages = false,
+  showPageNumbers = true,
+  forcePaginationMeasurement = false,
+  calibrationApiRef,
+  isDraggingCalibrationRef,
+  onPageCountChange,
   children,
 }: DocumentPreviewPaperProps) {
   const {
@@ -53,17 +106,37 @@ export default function DocumentPreviewPaper({
     letterheadBottomMarginMm: bottomMarginMm,
     letterheadContentScalePercent,
   } = letterheadSettings;
-  const contentScale = calibratedContentScale(letterheadContentScalePercent);
+  const contentDensity = calibratedContentScale(letterheadContentScalePercent);
+  const tableScale = calibratedTableScale(letterheadSettings.contentScalePercent);
   const contentDensityStyle: React.CSSProperties & {
     "--doc-density": string;
+    "--doc-scale": string;
     "--doc-line-height": string;
+    "--doc-cell-padding-top": string;
+    "--doc-cell-padding-bottom": string;
+    "--doc-left-padding-mm": string;
+    "--doc-right-padding-mm": string;
+    "--doc-top-margin-mm": string;
+    "--doc-bottom-margin-mm": string;
+    width: string;
   } = {
-    "--doc-density": String(contentScale),
-    "--doc-line-height": "calc(1.22 + (var(--doc-density) - 1) * 0.35)",
+    "--doc-density": String(contentDensity),
+    "--doc-scale": String(tableScale),
+    "--doc-line-height": "calc((1.22 + (var(--doc-density) - 1) * 0.35) * var(--doc-scale, 1))",
+    "--doc-cell-padding-top": "max(3.5px, calc(6px * var(--doc-density, 1) * var(--doc-scale, 1)))",
+    "--doc-cell-padding-bottom": "max(4.5px, calc(6.5px * var(--doc-density, 1) * var(--doc-scale, 1)))",
+    "--doc-left-padding-mm": `${letterheadSettings.letterheadLeftPaddingMm}mm`,
+    "--doc-right-padding-mm": `${letterheadSettings.letterheadRightPaddingMm}mm`,
+    "--doc-top-margin-mm": `${topMarginMm}mm`,
+    "--doc-bottom-margin-mm": `${bottomMarginMm}mm`,
+    width: "100%",
     lineHeight: "var(--doc-line-height)",
+    fontSize: "calc(8.5pt * var(--doc-scale, 1))",
   };
   const densitySectionGap = "calc(1px * var(--doc-density, 1))";
-  const childElements = Children.toArray(children);
+  const childElements = Children.toArray(children).filter((child) =>
+    !hideTaxSummary || !hasDataAttribute(child, "data-document-repeated-summary")
+  );
   const tableIndex = childElements.findIndex((child) =>
     isValidElement(child) && child.type === DocumentItemPreviewTable
   );
@@ -72,12 +145,21 @@ export default function DocumentPreviewPaper({
     : null;
   const pageHeaderChild = childElements.find((child) => hasDataAttribute(child, "data-document-page-header"));
   const pageHeader = pageHeaderChild as ReactElement<{ children?: ReactNode }> | undefined;
-  const repeatedHeader = pageHeader
-    ? cloneElement(pageHeader, {}, Children.toArray(pageHeader.props.children).filter(
+  const repeatedHeaderChildren = pageHeader
+    ? Children.toArray(pageHeader.props.children).filter(
       (child) => !hasDataAttribute(child, "data-document-page-one-only"),
-    ))
+    )
+    : [];
+  const repeatedHeader = pageHeader && repeatedHeaderChildren.length > 0
+    ? cloneElement(pageHeader, {}, repeatedHeaderChildren)
     : null;
   const items = itemTable?.props.items ?? [];
+  const itemLayoutSignature = JSON.stringify(items.map((item) => [
+    item.productName,
+    item.productDescription,
+    item.headingFontSize ?? 9.5,
+    item.descriptionFontSize ?? 8.5,
+  ]));
   const hasAnySize = hasAnyDocumentItemSize(items);
   const itemCount = items.length;
   const allAfterTable = tableIndex >= 0 ? childElements.slice(tableIndex + 1) : [];
@@ -101,22 +183,38 @@ export default function DocumentPreviewPaper({
     : null;
   const trailingSections = [summarySection, taxSummarySection, footerSection]
     .filter((section): section is ReactElement => section !== null);
-  const pageLayoutKey = `${documentNumber}:${itemCount}:${tallyGSTStandard}:${topMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${letterheadContentScalePercent}`;
+  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${showPageNumbers}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${letterheadContentScalePercent}`;
+  const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${showPageNumbers}`;
   const [pagination, setPagination] = useState({
-    key: pageLayoutKey,
+    identityKey: paginationIdentityKey,
     pageSizes: [itemCount],
     separateSummaryPage: false,
     sectionPageIndexes: [] as number[],
   });
   const [previewScale, setPreviewScale] = useState(1);
   const [measurementEnabled, setMeasurementEnabled] = useState(false);
-  const pageSizes = pagination.key === pageLayoutKey ? pagination.pageSizes : [itemCount];
-  const separateSummaryPage = pagination.key === pageLayoutKey && pagination.separateSummaryPage;
+  const onPageCountChangeRef = useRef(onPageCountChange);
+  onPageCountChangeRef.current = onPageCountChange;
+  const pageSizes = [...pagination.pageSizes];
+  if (pageSizes.length === 0) pageSizes.push(0);
+  const renderedItemCount = pageSizes.reduce((total, size) => total + size, 0);
+  if (renderedItemCount < itemCount) {
+    pageSizes[pageSizes.length - 1] += itemCount - renderedItemCount;
+  } else if (renderedItemCount > itemCount) {
+    let excessItems = renderedItemCount - itemCount;
+    for (let index = pageSizes.length - 1; index >= 0 && excessItems > 0; index -= 1) {
+      const removedItems = Math.min(pageSizes[index], excessItems);
+      pageSizes[index] -= removedItems;
+      excessItems -= removedItems;
+    }
+    while (pageSizes.length > 1 && pageSizes[pageSizes.length - 1] === 0) pageSizes.pop();
+  }
+  if (itemCount === 0) pageSizes.splice(0, pageSizes.length, 0);
+  const separateSummaryPage = pagination.separateSummaryPage;
   const trailingSectionCount = (afterTable.length > 0 ? 1 : 0)
     + (repeatedSummaryChild ? 1 : 0)
     + (repeatedFooterChild ? 1 : 0);
-  const sectionPageIndexes = pagination.key === pageLayoutKey
-    && pagination.sectionPageIndexes.length === trailingSectionCount
+  const sectionPageIndexes = pagination.sectionPageIndexes.length === trailingSectionCount
     ? pagination.sectionPageIndexes
     : Array.from({ length: trailingSectionCount }, () => pageSizes.length - 1);
   const pageCount = Math.max(
@@ -134,13 +232,84 @@ export default function DocumentPreviewPaper({
   const measurementFooterRef = useRef<HTMLDivElement>(null);
   const measurementRepeatedFooterRef = useRef<HTMLDivElement>(null);
   const measurementRepeatedSummaryRef = useRef<HTMLDivElement>(null);
+  const measurementRootRef = useRef<HTMLDivElement>(null);
   const contentAreaRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const pageFrameRefs = useRef<Array<HTMLDivElement | null>>([]);
   const previewRootRef = useRef<HTMLDivElement>(null);
+  const scheduleMeasurementRef = useRef<(() => void) | null>(null);
+  const measurementVersionRef = useRef(0);
+  const lastReportedPaginationRef = useRef("");
+  const forcedMeasurementReportedRef = useRef(false);
   const pendingPrintPreparationRef = useRef<(() => void) | null>(null);
   const paperStyle: React.CSSProperties & { "--document-letterhead-image"?: string } = {
     ...style,
     "--document-letterhead-image": letterheadImage ? `url("${letterheadImage}")` : undefined,
   };
+
+  const applyCalibrationStyles = useCallback((settings: DocumentLetterheadSettings) => {
+    const root = previewRootRef.current;
+    if (!root) return;
+    const scale = calibratedTableScale(settings.contentScalePercent);
+    const density = calibratedContentScale(settings.letterheadContentScalePercent);
+    const backgroundImage = settings.letterheadImage ? `url("${settings.letterheadImage}")` : "none";
+    if (root.style.getPropertyValue("--document-letterhead-image") !== backgroundImage) {
+      root.style.setProperty("--document-letterhead-image", backgroundImage);
+    }
+    root.querySelectorAll<HTMLElement>("[data-doc-density-root]").forEach((element) => {
+      element.style.setProperty("--doc-scale", String(scale));
+      element.style.setProperty("--doc-density", String(density));
+      element.style.setProperty("--doc-left-padding-mm", `${settings.letterheadLeftPaddingMm}mm`);
+      element.style.setProperty("--doc-right-padding-mm", `${settings.letterheadRightPaddingMm}mm`);
+      element.style.setProperty("--doc-top-margin-mm", `${settings.letterheadTopMarginMm}mm`);
+      element.style.setProperty("--doc-bottom-margin-mm", `${settings.letterheadBottomMarginMm}mm`);
+    });
+    contentAreaRefs.current.forEach((element, index) => {
+      if (!element) return;
+      const lastPage = index === pageCount - 1;
+      const hasIndicator = showPageNumbers && (!tallyGSTStandard || lastPage);
+      element.style.top = `${settings.letterheadTopMarginMm + (tallyGSTStandard ? 10 : 0)}mm`;
+      element.style.bottom = `${settings.letterheadBottomMarginMm + (hasIndicator ? pageFooterHeightMm : 0)}mm`;
+    });
+    pageFrameRefs.current.forEach((element) => {
+      if (!element) return;
+      element.style.top = `${settings.letterheadTopMarginMm}mm`;
+      element.style.bottom = `${settings.letterheadBottomMarginMm}mm`;
+    });
+  }, [pageCount, showPageNumbers, tallyGSTStandard]);
+
+  useEffect(() => {
+    if (!calibrationApiRef) return;
+    const api: DocumentPreviewCalibrationApi = {
+      updateSettings: applyCalibrationStyles,
+      measureFitScale: (settings) => {
+        applyCalibrationStyles(settings);
+        const measurementRoot = measurementRootRef.current;
+        const availableHeight = contentAreaRefs.current[0]?.getBoundingClientRect().height ?? 0;
+        if (!measurementRoot || availableHeight <= 0) return null;
+        const density = calibratedContentScale(settings.letterheadContentScalePercent);
+        measurementRoot.style.setProperty("--doc-density", String(density));
+        measurementRoot.style.setProperty("--doc-scale", "1");
+        const contentHeight = measurementRoot.getBoundingClientRect().height;
+        measurementRoot.style.setProperty("--doc-scale", String(calibratedTableScale(settings.contentScalePercent)));
+        if (contentHeight <= 0) return null;
+        const ratio = availableHeight / contentHeight;
+        return Math.max(65, Math.min(100, Math.floor(ratio * 100)));
+      },
+      requestMeasurement: () => {
+        if (typeof window === "undefined") return;
+        forcedMeasurementReportedRef.current = false;
+        if (!measurementEnabled) {
+          setMeasurementEnabled(true);
+          return;
+        }
+        scheduleMeasurementRef.current?.();
+      },
+    };
+    calibrationApiRef.current = api;
+    return () => {
+      if (calibrationApiRef.current === api) calibrationApiRef.current = null;
+    };
+  }, [applyCalibrationStyles, calibrationApiRef, measurementEnabled]);
 
   useEffect(() => {
     const updateScale = () => {
@@ -148,12 +317,12 @@ export default function DocumentPreviewPaper({
       const availableWidthPx = Math.max(1, window.innerWidth - 24);
       const mobile = window.innerWidth < 768;
       setPreviewScale(mobile ? Math.min(1, availableWidthPx / pageWidthPx) : 1);
-      setMeasurementEnabled(!mobile || pendingPrintPreparationRef.current !== null);
+      setMeasurementEnabled(!mobile || pendingPrintPreparationRef.current !== null || forcePaginationMeasurement);
     };
     updateScale();
     window.addEventListener("resize", updateScale);
     return () => window.removeEventListener("resize", updateScale);
-  }, []);
+  }, [forcePaginationMeasurement]);
 
   useEffect(() => {
     const previewRoot = previewRootRef.current;
@@ -166,7 +335,7 @@ export default function DocumentPreviewPaper({
     };
     const releasePrintMeasurement = () => {
       pendingPrintPreparationRef.current = null;
-      if (window.innerWidth < 768) setMeasurementEnabled(false);
+      if (window.innerWidth < 768) setMeasurementEnabled(forcePaginationMeasurement);
     };
     previewRoot.addEventListener("document-preview-prepare-print", prepareForPrint);
     previewRoot.addEventListener("document-preview-print-copy-created", releasePrintMeasurement);
@@ -174,7 +343,7 @@ export default function DocumentPreviewPaper({
       previewRoot.removeEventListener("document-preview-prepare-print", prepareForPrint);
       previewRoot.removeEventListener("document-preview-print-copy-created", releasePrintMeasurement);
     };
-  }, []);
+  }, [forcePaginationMeasurement]);
 
   useLayoutEffect(() => {
     if (!measurementEnabled) return;
@@ -182,9 +351,11 @@ export default function DocumentPreviewPaper({
     let measurementTimer: number | undefined;
     let measurementFrame: number | undefined;
     const measure = () => {
-      if (!active || !itemTable) return;
+      if (!active || !itemTable || isDraggingCalibrationRef?.current) return;
       const currentLastPageHeight = contentAreaRefs.current[pageCount - 1]?.getBoundingClientRect().height ?? 0;
-      const intermediatePageExtraHeight = tallyGSTStandard ? pageFooterHeightMm * 96 / 25.4 : 0;
+      const intermediatePageExtraHeight = tallyGSTStandard && showPageNumbers
+        ? pageFooterHeightMm * 96 / 25.4
+        : 0;
       const firstPageAvailableHeight = pageCount > 1
         ? contentAreaRefs.current[0]?.getBoundingClientRect().height ?? currentLastPageHeight
         : currentLastPageHeight + intermediatePageExtraHeight;
@@ -279,7 +450,7 @@ export default function DocumentPreviewPaper({
 
       let nextPageSizes: number[];
       let nextSeparateSummaryPage = false;
-      let nextSectionPageIndexes: number[] = [];
+      const nextSectionPageIndexes: number[] = [];
       if (tallyGSTStandard) {
         nextPageSizes = packRows(rowHeights.length);
         if (nextPageSizes.length === 0) nextPageSizes = [0];
@@ -367,16 +538,33 @@ export default function DocumentPreviewPaper({
           && current.pageSizes.every((size, index) => size === nextPageSizes[index]);
         const sameSectionPageIndexes = current.sectionPageIndexes.length === nextSectionPageIndexes.length
           && current.sectionPageIndexes.every((pageIndex, index) => pageIndex === nextSectionPageIndexes[index]);
-        if (current.key === pageLayoutKey && samePageSizes
+        if (current.identityKey === paginationIdentityKey && samePageSizes
           && current.separateSummaryPage === nextSeparateSummaryPage
           && sameSectionPageIndexes) return current;
         return {
-          key: pageLayoutKey,
+          identityKey: paginationIdentityKey,
           pageSizes: nextPageSizes,
           separateSummaryPage: nextSeparateSummaryPage,
           sectionPageIndexes: nextSectionPageIndexes,
         };
       });
+      const measuredPageCount = Math.max(
+        nextPageSizes.length + (nextSeparateSummaryPage ? 1 : 0),
+        nextSectionPageIndexes.reduce((count, pageIndex) => Math.max(count, pageIndex + 1), 0),
+      );
+      const reportSignature = `${pageLayoutKey}:${measuredPageCount}`;
+      if (lastReportedPaginationRef.current !== reportSignature
+        || (forcePaginationMeasurement && !forcedMeasurementReportedRef.current)) {
+        lastReportedPaginationRef.current = reportSignature;
+        forcedMeasurementReportedRef.current = forcePaginationMeasurement;
+        measurementVersionRef.current += 1;
+        onPageCountChangeRef.current?.(
+          measuredPageCount,
+          letterheadSettings.contentScalePercent ?? 100,
+          letterheadContentScalePercent ?? 100,
+          measurementVersionRef.current,
+        );
+      }
       const resolvePrintPreparation = pendingPrintPreparationRef.current;
       if (resolvePrintPreparation) {
         window.requestAnimationFrame(() => {
@@ -391,7 +579,7 @@ export default function DocumentPreviewPaper({
 
     if (typeof window === "undefined") return;
     const scheduleMeasure = () => {
-      if (!active) return;
+      if (!active || isDraggingCalibrationRef?.current) return;
       if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
       if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
       measurementTimer = window.setTimeout(() => {
@@ -399,12 +587,14 @@ export default function DocumentPreviewPaper({
           measurementFrame = undefined;
           measure();
         });
-      }, 150);
+      }, 220);
     };
+    scheduleMeasurementRef.current = scheduleMeasure;
     if (typeof ResizeObserver === "undefined") {
       scheduleMeasure();
       return () => {
         active = false;
+        if (scheduleMeasurementRef.current === scheduleMeasure) scheduleMeasurementRef.current = null;
         if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
         if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
       };
@@ -422,12 +612,13 @@ export default function DocumentPreviewPaper({
 
     return () => {
       active = false;
+      if (scheduleMeasurementRef.current === scheduleMeasure) scheduleMeasurementRef.current = null;
       if (measurementTimer !== undefined) window.clearTimeout(measurementTimer);
       if (measurementFrame !== undefined) window.cancelAnimationFrame(measurementFrame);
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [afterTable.length, itemCount, itemTable, measurementEnabled, pageCount, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild, tallyGSTStandard]);
+  }, [afterTable.length, itemCount, itemTable, letterheadContentScalePercent, letterheadSettings.contentScalePercent, measurementEnabled, pageCount, paginationIdentityKey, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild, showPageNumbers, tableScale, tallyGSTStandard, isDraggingCalibrationRef]);
 
   return (
     <div
@@ -450,13 +641,13 @@ export default function DocumentPreviewPaper({
         transformOrigin: "top left",
       }}
     >
-      {measurementEnabled && <div
+      <div
         aria-hidden="true"
         data-print-exclude
         className={`pointer-events-none invisible fixed left-[-10000px] top-0 ${tallyGSTStandard ? "w-[190mm]" : "w-[210mm]"} ${className ?? ""}`}
         style={{ ...style, width: tallyGSTStandard ? "190mm" : "210mm" }}
       >
-        <div data-doc-density-root className="w-full" style={contentDensityStyle}>
+        <div ref={measurementRootRef} data-doc-density-root className="box-border w-full max-w-full" style={contentDensityStyle}>
           <div ref={measurementIntroRef} className="flow-root">
             {pageHeader}
             {beforeTable}
@@ -482,7 +673,7 @@ export default function DocumentPreviewPaper({
             </div>
           )}
         </div>
-      </div>}
+      </div>
       {Array.from({ length: pageCount }, (_, pageIndex) => {
         const pageItemCount = pageSizes[pageIndex] ?? 0;
         const hasItemTable = Boolean(itemTable)
@@ -492,7 +683,8 @@ export default function DocumentPreviewPaper({
         const pageItems = hasItemTable ? items.slice(pageItemStart, pageItemStart + pageItemCount) : [];
         const isFirstPage = pageIndex === 0;
         const isLastPage = pageIndex === pageCount - 1;
-        const contentBottomMm = bottomMarginMm + (tallyGSTStandard && !isLastPage ? 0 : pageFooterHeightMm);
+        const hasPageIndicator = showPageNumbers && (!tallyGSTStandard || isLastPage);
+        const contentBottomMm = bottomMarginMm + (hasPageIndicator ? pageFooterHeightMm : 0);
         const contentAreaStyle: React.CSSProperties & { "--document-content-area-bottom"?: string } = {
           top: `${topMarginMm + (tallyGSTStandard ? 10 : 0)}mm`,
           bottom: `${contentBottomMm}mm`,
@@ -509,7 +701,7 @@ export default function DocumentPreviewPaper({
               ...style,
               width: "210mm",
               height: "297mm",
-              backgroundImage: letterheadImage ? "var(--document-letterhead-image)" : undefined,
+              backgroundImage: "var(--document-letterhead-image)",
               backgroundSize: "100% 297mm",
               backgroundRepeat: "no-repeat",
             }}
@@ -518,6 +710,7 @@ export default function DocumentPreviewPaper({
               <div
                 aria-hidden="true"
                 data-document-page-frame
+                ref={(element) => { pageFrameRefs.current[pageIndex] = element; }}
                 className="absolute inset-x-[5mm] border border-slate-800"
                 style={{
                   top: `${topMarginMm}mm`,
@@ -534,7 +727,7 @@ export default function DocumentPreviewPaper({
               <div
                 data-doc-density-root
                 data-document-preview-content
-                className={tallyGSTStandard ? "flex h-full w-full flex-col justify-start" : "w-full"}
+                className={tallyGSTStandard ? "box-border flex h-full w-full max-w-full flex-col justify-start" : "box-border w-full max-w-full"}
                 style={contentDensityStyle}
               >
                 {isFirstPage && (
@@ -559,9 +752,11 @@ export default function DocumentPreviewPaper({
                   sectionPageIndexes[sectionIndex] === pageIndex ? [section] : []
                 )}
                 {tallyGSTStandard && !isLastPage && (
-                  <div className="mt-auto shrink-0 border-t border-slate-300 py-1 text-center text-[8px] leading-3 text-slate-500">
-                    Page {pageIndex + 1} of {pageCount} | Continued on next page...
-                  </div>
+                  <TallyGSTStandardContinuation
+                    pageNumber={pageIndex + 1}
+                    pageCount={pageCount}
+                    showPageNumbers={showPageNumbers}
+                  />
                 )}
                 {!tallyGSTStandard && isLastPage && (
                   <>
@@ -572,7 +767,7 @@ export default function DocumentPreviewPaper({
                 )}
               </div>
             </div>
-            {(!tallyGSTStandard || isLastPage) && (
+            {showPageNumbers && (!tallyGSTStandard || isLastPage) && (
               <div
                 data-document-page-indicator
                 className="absolute inset-x-0 mx-auto text-center text-[9px] leading-none text-slate-500"

@@ -22,6 +22,7 @@ function normalizeCompany(data: CompanyInput, id: number, code: string): Company
     companyName: String(data.companyName ?? "").trim(),
     legalName: String(data.legalName ?? "").trim(),
     logo: String(data.logo ?? ""),
+    logoUrl: String(data.logoUrl ?? ""),
     companySealSignature: String(data.companySealSignature ?? ""),
     letterheadImage,
     letterheadTopMarginMm: Number(data.letterheadTopMarginMm ?? 0),
@@ -29,6 +30,7 @@ function normalizeCompany(data: CompanyInput, id: number, code: string): Company
     letterheadLeftPaddingMm: Number(data.letterheadLeftPaddingMm ?? 15),
     letterheadRightPaddingMm: Number(data.letterheadRightPaddingMm ?? 15),
     letterheadContentScalePercent: Number(data.letterheadContentScalePercent ?? 100),
+    contentScalePercent: Number(data.contentScalePercent ?? 100),
     businessType: String(data.businessType ?? data.taglineBusinessType ?? "").trim(),
     taglineBusinessType: String(data.taglineBusinessType ?? data.businessType ?? "").trim(),
     officeAddress: String(data.officeAddress ?? "").trim(),
@@ -70,9 +72,13 @@ function validateCompany(data: CompanyInput) {
   if (!String(data.companyName ?? "").trim()) return "Company Name is required.";
   if (data.invoicePrefix !== undefined && !/^[A-Z0-9-]{1,16}$/i.test(String(data.invoicePrefix))) return "Invoice Prefix may contain letters, numbers, and hyphens only.";
   if (data.quotationPrefix !== undefined && !/^[A-Z0-9-]{1,16}$/i.test(String(data.quotationPrefix))) return "Quotation Prefix may contain letters, numbers, and hyphens only.";
-  if (data.logo && String(data.logo).length > 2_500_000) return "Logo file must be smaller than 1.8 MB.";
-  if (data.logo && !/^data:image\/(png|jpeg);base64,/.test(String(data.logo))) {
-    return "Logo must be a PNG or JPEG image.";
+  for (const logo of [data.logo, data.logoUrl]) {
+    if (!logo) continue;
+    const value = String(logo);
+    if (value.length > 2_500_000) return "Logo file must be smaller than 1.8 MB.";
+    if (!/^data:image\/(png|jpeg);base64,/i.test(value) && !/^\/(?:api\/)?uploads\/[^?#]+(?:[?#].*)?$/i.test(value)) {
+      return "Logo must be a PNG or JPEG image or an uploaded image URL.";
+    }
   }
   const companySealSignature = String(data.companySealSignature ?? "");
   if (companySealSignature.length > 4_000_000) {
@@ -98,11 +104,13 @@ function validateCompany(data: CompanyInput) {
   const leftPadding = Number(data.letterheadLeftPaddingMm ?? 15);
   const rightPadding = Number(data.letterheadRightPaddingMm ?? 15);
   const contentScale = Number(data.letterheadContentScalePercent ?? 100);
+  const tableScale = Number(data.contentScalePercent ?? 100);
   if (!Number.isFinite(topMargin) || topMargin < 0 || topMargin > 90) return "Letterhead top margin must be between 0 and 90 mm.";
   if (!Number.isFinite(bottomMargin) || bottomMargin < 0 || bottomMargin > 90) return "Letterhead bottom margin must be between 0 and 90 mm.";
   if (!Number.isFinite(leftPadding) || leftPadding < 5 || leftPadding > 35) return "Left padding must be between 5 and 35 mm.";
   if (!Number.isFinite(rightPadding) || rightPadding < 5 || rightPadding > 35) return "Right padding must be between 5 and 35 mm.";
   if (!Number.isFinite(contentScale) || contentScale < 60 || contentScale > 150) return "Content vertical spacing must be between 60% and 150%.";
+  if (!Number.isFinite(tableScale) || tableScale < 65 || tableScale > 115) return "Table and font scale must be between 65% and 115%.";
   return null;
 }
 
@@ -121,6 +129,7 @@ export async function GET(request: Request) {
       return NextResponse.json(companies.map((company) => ({
         ...company,
         logo: "",
+        logoUrl: "",
         companySealSignature: "",
         letterheadImage: "",
       })));
@@ -170,7 +179,11 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "At least one active company must remain available." }, { status: 400 });
     }
     const settings = readQuotationSettings();
-    const updated = normalizeCompany(data, id, companies[index].code || uniqueCode(String(data.companyName), companies, id));
+    const updated = normalizeCompany({
+      ...data,
+      logoUrl: data.logoUrl ?? companies[index].logoUrl,
+      contentScalePercent: data.contentScalePercent ?? companies[index].contentScalePercent,
+    }, id, companies[index].code || uniqueCode(String(data.companyName), companies, id));
     companies[index] = updated;
     writeCompanies(companies);
     if (!updated.active && settings.defaultCompanyId === id) {

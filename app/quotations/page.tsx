@@ -6,7 +6,7 @@ import WorkflowNavigation from "@/components/workflow-navigation";
 import DocumentTemplateThumbnail from "@/components/document-template-thumbnail";
 import DocumentLetterheadTemplateControls from "@/components/document-letterhead-template-controls";
 import LetterheadCalibrationPanel from "@/components/letterhead-calibration-panel";
-import DocumentPreviewPaper from "@/components/document-preview-paper";
+import DocumentPreviewPaper, { DocumentDescriptionBlock, type DocumentPreviewCalibrationApi } from "@/components/document-preview-paper";
 import {
   TallyGSTStandardFooter,
   TallyGSTStandardHeader,
@@ -14,13 +14,15 @@ import {
   TallyGSTStandardSummary,
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
-import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, snapshotCompany, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
-import { DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
+import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, snapshotCompany, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
+import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
-import { itemDescriptionForDocument, renderProductDescriptionHtml } from "@/lib/product-description";
+import { documentUnitOptions } from "@/lib/document-units";
+import { itemDescriptionForDocument, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import {
   normalizeShipToDetails,
@@ -49,6 +51,8 @@ type Client = {
   savedBranches?: ShipToDetails[];
 };
 
+type ClientDraft = Pick<Client, "name" | "companyName" | "contactPerson" | "mobile" | "email" | "billingAddress" | "city" | "state" | "pincode" | "gstin">;
+
 type Product = {
   id: number;
   name: string;
@@ -61,6 +65,16 @@ type Product = {
   active: boolean;
 };
 
+type ProductDraft = {
+  name: string;
+  category: string;
+  unit: string;
+  salesRate: number;
+  gst: number;
+  hsn: string;
+  description: string;
+};
+
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
 type PaymentStatus = "Unpaid" | "Paid";
@@ -71,6 +85,8 @@ type QuotationItem = {
   productName: string;
   productDescription?: string;
   productDescriptionEdited?: boolean;
+  headingFontSize?: number;
+  descriptionFontSize?: number;
   hsn?: string;
   size?: string;
   width?: string;
@@ -86,8 +102,10 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = {
+type Quotation = DocumentPartyRepeatSettings & {
   id: number;
+  createdAt?: string;
+  updatedAt?: string;
   itemCount?: number;
   quotationNumber: string;
   quoteNumber?: string;
@@ -113,6 +131,7 @@ type Quotation = {
   shipTo: ShipToDetails;
   items: QuotationItem[];
   discountPercent: number;
+  showGstInPrint?: boolean;
   taxMode: TaxMode;
   subtotal: number;
   discountAmount: number;
@@ -154,6 +173,8 @@ type QuotationForm = Omit<Quotation,
   templateId: QuotationTemplateId;
   letterheadSettings: DocumentLetterheadSettings;
   discountPercent: string;
+  repeatPartyOnAllPages: boolean;
+  showPageNumbers: boolean;
 };
 
 type Totals = {
@@ -220,6 +241,8 @@ function createEmptyItem(id = 1): QuotationItem {
     id,
     productId: null,
     productName: "",
+    headingFontSize: 9.5,
+    descriptionFontSize: 8.5,
     hsn: "",
     size: "",
     width: "",
@@ -258,6 +281,9 @@ function createEmptyForm(): QuotationForm {
     shipTo: { ...emptyShipTo },
     items: [createEmptyItem()],
     discountPercent: "0",
+    showGstInPrint: true,
+    repeatPartyOnAllPages: false,
+    showPageNumbers: true,
     taxMode: "local",
     description: "",
     notes: "",
@@ -276,6 +302,7 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm,
     letterheadContentScalePercent: company.letterheadContentScalePercent,
+    contentScalePercent: company.contentScalePercent ?? 100,
   } : {};
   return customLetterheadActive
     ? customLetterheadDocumentSettings({
@@ -340,10 +367,25 @@ export default function QuotationsPage() {
   const [settings, setSettings] = useState<QuotationSettings>({ defaultCompanyId: 0, defaultTemplateId: "classic" });
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
+  const [dateSortOrder, setDateSortOrder] = useState<"latest" | "oldest">("latest");
+  const [selectedClientFilter, setSelectedClientFilter] = useState("");
   const [workflowFilter, setWorkflowFilter] = useState<"All" | "Draft" | "Sent" | "Accepted">("All");
   const [paymentFilter, setPaymentFilter] = useState<"All" | PaymentStatus>("All");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [clientCreateOpen, setClientCreateOpen] = useState(false);
+  const [clientDraft, setClientDraft] = useState<ClientDraft>({
+    name: "", companyName: "", contactPerson: "", mobile: "", email: "", billingAddress: "", city: "", state: "", pincode: "", gstin: "",
+  });
+  const [savingClient, setSavingClient] = useState(false);
+  const [productCreateItemId, setProductCreateItemId] = useState<number | null>(null);
+  const [productDraft, setProductDraft] = useState<ProductDraft>({
+    name: "", category: "", unit: "Sq.ft", salesRate: 0, gst: 0, hsn: "", description: "",
+  });
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [savingGstVisibility, setSavingGstVisibility] = useState(false);
+  const [savingPartyRepeatSetting, setSavingPartyRepeatSetting] = useState(false);
+  const [savingPageNumberSetting, setSavingPageNumberSetting] = useState(false);
   const [convertingQuotationId, setConvertingQuotationId] = useState<number | null>(null);
   const [revertingQuotationId, setRevertingQuotationId] = useState<number | null>(null);
   const [acceptingQuotationId, setAcceptingQuotationId] = useState<number | null>(null);
@@ -355,14 +397,18 @@ export default function QuotationsPage() {
   const [selectedQuotation, setSelectedQuotation] = useState<Quotation | null>(null);
   const [liveQuotationCalibration, setLiveQuotationCalibration] = useState<{
     documentNumber: string;
-    settings: Pick<DocumentLetterheadSettings,
-      | "letterheadTopMarginMm"
-      | "letterheadBottomMarginMm"
-      | "letterheadLeftPaddingMm"
-      | "letterheadRightPaddingMm"
-      | "letterheadContentScalePercent"
-    >;
+    settings: DocumentLetterheadSettings;
   } | null>(null);
+  const [quotationPreviewPagination, setQuotationPreviewPagination] = useState<{
+    documentId: number;
+    pageCount: number;
+    contentScalePercent: number;
+    contentDensityPercent: number;
+    measurementVersion: number;
+  } | null>(null);
+  const quotationCalibrationApiRef = useRef<DocumentPreviewCalibrationApi | null>(null);
+  const isDraggingQuotationCalibrationRef = useRef(false);
+  const [fittingQuotationToOnePage, setFittingQuotationToOnePage] = useState(false);
   const [showCompanyWizard, setShowCompanyWizard] = useState(false);
   const [wizardStep, setWizardStep] = useState<1 | 2>(1);
   const [wizardCompanyId, setWizardCompanyId] = useState("");
@@ -373,6 +419,11 @@ export default function QuotationsPage() {
   const [shipToSuggestionQuery, setShipToSuggestionQuery] = useState("");
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "quotation");
   const selectedColumnSettings = useDocumentColumnSettings(selectedQuotation?.companyId ?? (Number(form.companyId) || 0), "quotation");
+
+  useEffect(() => {
+    setQuotationPreviewPagination(null);
+    setFittingQuotationToOnePage(false);
+  }, [selectedQuotation?.id]);
 
   const loadCompanyAssets = (companyId: number) => {
     const company = companies.find((entry) => entry.id === companyId);
@@ -447,6 +498,43 @@ export default function QuotationsPage() {
     } catch (branchError) {
       console.error(branchError);
       return `The document was saved, but its branch hint could not be saved: ${branchError instanceof Error ? branchError.message : "Client update failed."}`;
+    }
+  };
+
+  const updateQuotationPageNumberSetting = async (showPageNumbers: boolean) => {
+    if (!selectedQuotation || savingPageNumberSetting) return;
+    const previous = selectedQuotation;
+    setSelectedQuotation({ ...previous, showPageNumbers });
+    setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+      ? { ...quotation, showPageNumbers }
+      : quotation));
+    try {
+      setSavingPageNumberSetting(true);
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: previous.id, showPageNumbers }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Page number preference could not be saved.";
+        throw new Error(message);
+      }
+      setSelectedQuotation(data as Quotation);
+      setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+        ? { ...quotation, showPageNumbers }
+        : quotation));
+    } catch (preferenceError) {
+      console.error(preferenceError);
+      setSelectedQuotation(previous);
+      setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+        ? { ...quotation, showPageNumbers: previous.showPageNumbers }
+        : quotation));
+      setError(preferenceError instanceof Error ? preferenceError.message : "Page number preference could not be saved.");
+    } finally {
+      setSavingPageNumberSetting(false);
     }
   };
 
@@ -560,6 +648,10 @@ export default function QuotationsPage() {
     ...quotations.filter((quotation) => quotation.clientId === Number(form.clientId)).map((quotation) => quotation.shipTo),
     ...invoiceBranchHistory.filter((invoice) => invoice.clientId === Number(form.clientId)).map((invoice) => invoice.shipTo),
   ]), [selectedClientForForm, quotations, invoiceBranchHistory, form.clientId]);
+  const sortedShipToBranchHints = useMemo(
+    () => [...shipToBranchHints].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })),
+    [shipToBranchHints]
+  );
   const matchingShipToBranchHints = useMemo(() => {
     const query = shipToSuggestionQuery.trim().toLocaleLowerCase();
     if (!query) return [];
@@ -604,6 +696,7 @@ export default function QuotationsPage() {
   const selectedQuotationCompanyDetails = selectedQuotationCompany
     ?? selectedQuotation?.companySnapshot
     ?? null;
+  const selectedQuotationCompanyLogo = selectedQuotationCompanyDetails?.logoUrl || selectedQuotationCompanyDetails?.logo;
   const selectedQuotationBankDetails = selectedQuotationCompanyDetails
     ? [
       selectedQuotationCompanyDetails.bankName,
@@ -622,6 +715,7 @@ export default function QuotationsPage() {
         letterheadLeftPaddingMm: selectedQuotationCompany.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: selectedQuotationCompany.letterheadRightPaddingMm,
         letterheadContentScalePercent: selectedQuotationCompany.letterheadContentScalePercent,
+        contentScalePercent: selectedQuotationCompany.contentScalePercent ?? 100,
       } : {}),
     })
     : selectedQuotationCompany
@@ -632,6 +726,7 @@ export default function QuotationsPage() {
         letterheadLeftPaddingMm: selectedQuotationCompany.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: selectedQuotationCompany.letterheadRightPaddingMm,
         letterheadContentScalePercent: selectedQuotationCompany.letterheadContentScalePercent,
+        contentScalePercent: selectedQuotationCompany.contentScalePercent ?? 100,
       })
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
   const selectedQuotationLiveCalibration = liveQuotationCalibration?.documentNumber === selectedQuotation?.quotationNumber
@@ -641,6 +736,15 @@ export default function QuotationsPage() {
     ...selectedQuotationSavedLetterheadSettings,
     ...selectedQuotationLiveCalibration,
   };
+  const selectedQuotationPreviewPagination = quotationPreviewPagination?.documentId === selectedQuotation?.id
+    ? quotationPreviewPagination
+    : null;
+  const selectedQuotationMeasuredPageCount = selectedQuotationPreviewPagination?.contentScalePercent
+    === (selectedQuotationLetterheadSettings.contentScalePercent ?? 100)
+    && selectedQuotationPreviewPagination?.contentDensityPercent
+    === (selectedQuotationLetterheadSettings.letterheadContentScalePercent ?? 100)
+    ? selectedQuotationPreviewPagination.pageCount
+    : null;
   const selectedQuotationLetterheadMode = selectedQuotation?.templateId === "custom-letterhead";
   const selectedQuotationHorizontalMarginMm = selectedQuotationLetterheadSettings.letterheadLeftPaddingMm;
   const selectedQuotationRightMarginMm = selectedQuotationLetterheadSettings.letterheadRightPaddingMm;
@@ -657,6 +761,7 @@ export default function QuotationsPage() {
             letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
             letterheadRightPaddingMm: company.letterheadRightPaddingMm,
             letterheadContentScalePercent: company.letterheadContentScalePercent,
+            contentScalePercent: company.contentScalePercent ?? 100,
           } : {}),
         })
         : company ? {
@@ -666,14 +771,21 @@ export default function QuotationsPage() {
         letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: company.letterheadRightPaddingMm,
         letterheadContentScalePercent: company.letterheadContentScalePercent,
+        contentScalePercent: company.contentScalePercent ?? 100,
       } : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 }),
     };
   };
 
+  const clientFilterOptions = useMemo(
+    () => buildClientFilterOptions(quotations.map((quotation) => quotation.clientName)),
+    [quotations]
+  );
+  const selectedClientOption = clientFilterOptions.find((option) => option.key === selectedClientFilter);
   const filteredQuotationBase = useMemo(() => {
     const query = search.trim().toLowerCase();
     return quotations.filter((quotation) => {
       const matchesWorkflow = workflowFilter === "All" || quotation.status === workflowFilter;
+      const matchesClient = !selectedClientFilter || clientFilterKey(quotation.clientName) === selectedClientFilter;
       const company = quotation.companySnapshot;
       const matchesQuery = !query || [
         quotation.quotationNumber,
@@ -697,14 +809,27 @@ export default function QuotationsPage() {
         shipToSearchText(quotation.shipTo),
         quotation.itemSearchText,
       ].filter(Boolean).join(" ").toLowerCase().includes(query);
-      return matchesWorkflow && matchesQuery;
+      return matchesWorkflow && matchesClient && matchesQuery;
     });
-  }, [quotations, search, workflowFilter]);
+  }, [quotations, search, selectedClientFilter, workflowFilter]);
   const filteredQuotations = useMemo(
-    () => filteredQuotationBase.filter((quotation) =>
-      paymentFilter === "All" || (quotation.paymentStatus ?? "Unpaid") === paymentFilter
-    ),
-    [filteredQuotationBase, paymentFilter]
+    () => filteredQuotationBase
+      .filter((quotation) => paymentFilter === "All" || (quotation.paymentStatus ?? "Unpaid") === paymentFilter)
+      .sort((a, b) => {
+        const dateA = Date.parse(a.quotationDate);
+        const dateB = Date.parse(b.quotationDate);
+        const validDateA = Number.isFinite(dateA) ? dateA : 0;
+        const validDateB = Number.isFinite(dateB) ? dateB : 0;
+        const dateDifference = validDateB - validDateA;
+        if (dateDifference !== 0) return dateSortOrder === "latest" ? dateDifference : -dateDifference;
+
+        const timestampA = Date.parse(a.updatedAt ?? a.createdAt ?? "");
+        const timestampB = Date.parse(b.updatedAt ?? b.createdAt ?? "");
+        const validTimestampA = Number.isFinite(timestampA) ? timestampA : 0;
+        const validTimestampB = Number.isFinite(timestampB) ? timestampB : 0;
+        return validTimestampB - validTimestampA || b.id - a.id;
+      }),
+    [dateSortOrder, filteredQuotationBase, paymentFilter]
   );
   const quotationPaymentCounts = useMemo(() => ({
     All: filteredQuotationBase.length,
@@ -856,6 +981,8 @@ export default function QuotationsPage() {
             discountPercent: fullQuotation.discountPercent,
           })),
           taxMode: fullQuotation.taxMode,
+          repeatPartyOnAllPages: fullQuotation.repeatPartyOnAllPages === true,
+          showPageNumbers: fullQuotation.showPageNumbers !== false,
           paymentTerms: client?.paymentTerms || "Immediate",
           paymentReceived: 0,
           notes: fullQuotation.notes,
@@ -1026,6 +1153,9 @@ export default function QuotationsPage() {
           ),
         })),
         discountPercent: String(fullQuotation.discountPercent),
+        showGstInPrint: fullQuotation.showGstInPrint !== false,
+        repeatPartyOnAllPages: fullQuotation.repeatPartyOnAllPages === true,
+        showPageNumbers: fullQuotation.showPageNumbers !== false,
         taxMode: fullQuotation.taxMode,
         description: fullQuotation.description ?? "",
         notes: fullQuotation.notes,
@@ -1103,6 +1233,190 @@ export default function QuotationsPage() {
     }));
   };
 
+  const createClient = async () => {
+    const name = clientDraft.name.trim();
+    if (!name) {
+      setError("Client / Company Name is required.");
+      return;
+    }
+    try {
+      setSavingClient(true);
+      setError("");
+      const response = await fetch("/api/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...clientDraft,
+          name,
+          companyName: clientDraft.companyName.trim() || name,
+          contactPerson: clientDraft.contactPerson.trim(),
+          mobile: clientDraft.mobile.trim(),
+          email: clientDraft.email.trim(),
+          billingAddress: clientDraft.billingAddress.trim(),
+          city: clientDraft.city.trim(),
+          state: clientDraft.state.trim(),
+          pincode: clientDraft.pincode.trim(),
+          gstin: clientDraft.gstin.trim(),
+        }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Client could not be saved.";
+        throw new Error(message);
+      }
+      const client = data as Client;
+      setClients((current) => [...current, client]);
+      const billTo = {
+        clientId: String(client.id),
+        clientName: client.name,
+        companyName: client.companyName,
+        contactPerson: client.contactPerson,
+        mobile: client.mobile,
+        email: client.email,
+        billingAddress: client.billingAddress,
+        city: client.city,
+        state: client.state,
+        pincode: client.pincode,
+        gstin: client.gstin,
+      };
+      setForm((current) => ({
+        ...current,
+        ...billTo,
+        shipTo: current.shipToSameAsBillTo ? shipToFromBillTo(billTo) : current.shipTo,
+      }));
+      setClientDraft({ name: "", companyName: "", contactPerson: "", mobile: "", email: "", billingAddress: "", city: "", state: "", pincode: "", gstin: "" });
+      setClientCreateOpen(false);
+    } catch (clientError) {
+      console.error(clientError);
+      setError(clientError instanceof Error ? clientError.message : "Client could not be saved.");
+    } finally {
+      setSavingClient(false);
+    }
+  };
+
+  const createProductForItem = async () => {
+    const itemId = productCreateItemId;
+    const name = productDraft.name.trim();
+    if (!name || itemId === null) {
+      setError("Item Name is required.");
+      return;
+    }
+    try {
+      setSavingProduct(true);
+      setError("");
+      const response = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          category: productDraft.category.trim() || "General",
+          unit: productDraft.unit || "Sq.ft",
+          salesRate: Number(productDraft.salesRate) || 0,
+          gst: Number(productDraft.gst) || 0,
+          hsn: productDraft.hsn.trim(),
+          description: productDraft.description.trim(),
+        }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Product could not be saved.";
+        throw new Error(message);
+      }
+      const product = data as Product;
+      setProducts((current) => [...current, product].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })));
+      setForm((current) => ({
+        ...current,
+        items: current.items.map((item) => item.id === itemId ? {
+          ...item,
+          productId: product.id,
+          productName: product.name,
+          productDescription: product.description ?? "",
+          productDescriptionEdited: false,
+          hsn: product.hsn ?? "",
+          unit: product.unit,
+          rate: Number(product.salesRate) || 0,
+          gstRate: Number(product.gst) || 0,
+        } : item),
+      }));
+      setProductDraft({ name: "", category: "", unit: "Sq.ft", salesRate: 0, gst: 0, hsn: "", description: "" });
+      setProductCreateItemId(null);
+    } catch (productError) {
+      console.error(productError);
+      setError(productError instanceof Error ? productError.message : "Product could not be saved.");
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const updateQuotationGstVisibility = async (showGstInPrint: boolean) => {
+    if (!selectedQuotation || savingGstVisibility) return;
+    const previous = selectedQuotation;
+    setSelectedQuotation({ ...previous, showGstInPrint });
+    try {
+      setSavingGstVisibility(true);
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: previous.id, showGstInPrint }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "GST print preference could not be saved.";
+        throw new Error(message);
+      }
+      setSelectedQuotation(data as Quotation);
+    } catch (visibilityError) {
+      console.error(visibilityError);
+      setSelectedQuotation(previous);
+      setError(visibilityError instanceof Error ? visibilityError.message : "GST print preference could not be saved.");
+    } finally {
+      setSavingGstVisibility(false);
+    }
+  };
+
+  const updateQuotationPartyRepeatSetting = async (repeatPartyOnAllPages: boolean) => {
+    if (!selectedQuotation || savingPartyRepeatSetting) return;
+    const previous = selectedQuotation;
+    setSelectedQuotation({ ...previous, repeatPartyOnAllPages });
+    setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+      ? { ...quotation, repeatPartyOnAllPages }
+      : quotation));
+    try {
+      setSavingPartyRepeatSetting(true);
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: previous.id, repeatPartyOnAllPages }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Bill To / Ship To page preference could not be saved.";
+        throw new Error(message);
+      }
+      setSelectedQuotation(data as Quotation);
+      setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+        ? { ...quotation, repeatPartyOnAllPages }
+        : quotation));
+    } catch (preferenceError) {
+      console.error(preferenceError);
+      setSelectedQuotation(previous);
+      setQuotations((current) => current.map((quotation) => quotation.id === previous.id
+        ? { ...quotation, repeatPartyOnAllPages: previous.repeatPartyOnAllPages }
+        : quotation));
+      setError(preferenceError instanceof Error ? preferenceError.message : "Bill To / Ship To page preference could not be saved.");
+    } finally {
+      setSavingPartyRepeatSetting(false);
+    }
+  };
+
   const setSameAsBillTo = (sameAsBillTo: boolean) => {
     setShipToSuggestionQuery("");
     setForm((current) => ({
@@ -1156,6 +1470,53 @@ export default function QuotationsPage() {
       items: current.items.map((item) => item.id === itemId
         ? { ...item, productDescription: value, productDescriptionEdited: true }
         : item),
+    }));
+  };
+
+  const updateItemFontSize = (itemId: number, field: "headingFontSize" | "descriptionFontSize", value: number) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => item.id === itemId ? { ...item, [field]: value } : item),
+    }));
+  };
+
+  const normalizeItemDescription = (item: QuotationItem) => {
+    const productDescription = products.find((product) => product.id === item.productId)?.description;
+    return normalizeProductDescriptionFontSizes(itemDescriptionForDocument(
+      item.productDescription,
+      productDescription,
+      item.productDescriptionEdited,
+    ));
+  };
+
+  const applyItemFontSizesToAll = (itemId: number) => {
+    setForm((current) => {
+      const sourceItem = current.items.find((item) => item.id === itemId);
+      if (!sourceItem) return current;
+      const headingFontSize = sourceItem.headingFontSize ?? 9.5;
+      const descriptionFontSize = sourceItem.descriptionFontSize ?? 8.5;
+      return {
+        ...current,
+        items: current.items.map((item) => ({
+          ...item,
+          headingFontSize,
+          descriptionFontSize,
+          productDescription: normalizeItemDescription(item),
+        })),
+      };
+    });
+  };
+
+  const applyAllItemFontSize = (field: "headingFontSize" | "descriptionFontSize", value: number) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((item) => ({
+        ...item,
+        [field]: value,
+        ...(field === "descriptionFontSize"
+          ? { productDescription: normalizeItemDescription(item) }
+          : {}),
+      })),
     }));
   };
 
@@ -1304,9 +1665,9 @@ export default function QuotationsPage() {
     }
   };
 
-  const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string) => (
-    <div className={`flex items-center justify-between gap-6 ${emphasize ? `border-t pt-3 text-base font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`}>
-      <span>{label}</span><span className="tabular-nums">{formatCurrency(value)}</span>
+  const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string, scaled = false) => (
+    <div className={`flex items-center justify-between gap-6 ${emphasize ? `border-t pt-3 text-base font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}>
+      <span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{formatCurrency(value)}</span>
     </div>
   );
 
@@ -1358,6 +1719,16 @@ export default function QuotationsPage() {
                   {filter} ({quotationPaymentCounts[filter]})
                 </button>
               ))}
+              <label>
+                <span className="sr-only">Filter by Client / Bank</span>
+                <select aria-label="Filter by Client / Bank" value={selectedClientFilter} onChange={(event) => {
+                  setSelectedClientFilter(event.target.value);
+                  setListPage(1);
+                }} className="max-w-56 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  <option value="">All Clients ({quotations.length})</option>
+                  {clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}
+                </select>
+              </label>
               <span className="text-xs font-semibold tabular-nums text-slate-600">Filtered Total Amount: {formatCurrency(filteredQuotationTotal)}</span>
             </div>
           </div>
@@ -1369,11 +1740,29 @@ export default function QuotationsPage() {
               <thead className="bg-slate-50">
                 <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <th className="px-4 py-3.5">Quotation No.</th>
-                  <th className="px-4 py-3.5">Date</th>
+                  <th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th>
                   <th className="px-4 py-3.5">Company</th>
-                  <th className="px-4 py-3.5">Client</th>
+                  <th className="px-4 py-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="relative inline-flex">
+                        <span className="sr-only">Choose Client / Bank filter</span>
+                        <select aria-label="Choose Client / Bank filter" value={selectedClientFilter || "__header__"} onChange={(event) => {
+                          const value = event.target.value;
+                          setSelectedClientFilter(value.startsWith("client:") ? value : "");
+                          setListPage(1);
+                        }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none">
+                          <option value="__header__">CLIENT ▾</option>
+                          <option value="__all_clients__">All Clients ({quotations.length})</option>
+                          {clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}
+                        </select>
+                      </label>
+                      {selectedClientOption && <button type="button" title={`Clear Client filter: ${selectedClientOption.name}`} onClick={() => {
+                        setSelectedClientFilter("");
+                        setListPage(1);
+                      }} className="max-w-52 truncate rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-200">CLIENT: {selectedClientOption.name} ×</button>}
+                    </div>
+                  </th>
                   <th className="px-4 py-3.5">Ship To</th>
-                  <th className="px-4 py-3.5">Items</th>
                   <th className="px-4 py-3.5 text-right">Grand Total</th>
                   <th className="px-4 py-3.5">Status</th>
                   <th className="px-4 py-3.5">Actions</th>
@@ -1381,9 +1770,9 @@ export default function QuotationsPage() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
                 ) : filteredQuotations.length === 0 ? (
-                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">{search || workflowFilter !== "All" || paymentFilter !== "All" ? "No quotations match these filters." : "No quotations yet. Create a quotation to get started."}</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">{search || workflowFilter !== "All" || paymentFilter !== "All" || selectedClientFilter ? "No quotations match these filters." : "No quotations yet. Create a quotation to get started."}</td></tr>
                 ) : pagedQuotations.map((quotation) => {
                   const shipTo = shipToRegisterDetails(quotation.shipTo);
                   return (
@@ -1401,7 +1790,6 @@ export default function QuotationsPage() {
                         {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
                       </> : <p className="text-sm font-semibold text-slate-400">-</p>}
                     </td>
-                    <td className="px-4 py-4 text-sm text-slate-600">{quotation.itemCount ?? quotation.items?.length ?? 0}</td>
                     <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{formatCurrency(quotation.grandTotal)}</td>
                     <td className="px-4 py-4"><div className="flex flex-col items-start gap-1"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(quotation.status)}`}>{quotation.status}</span><button type="button" aria-label={quotation.paymentStatusFromInvoice ? `Quotation ${quotation.quotationNumber} is paid on its linked invoice` : `Mark quotation ${quotation.quotationNumber} ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "unpaid" : "paid"}`} title={quotation.paymentStatusFromInvoice ? "Payment status follows the linked paid invoice" : undefined} onClick={() => void toggleQuotationPaymentStatus(quotation)} disabled={updatingPaymentQuotationId === quotation.id || quotation.paymentStatusFromInvoice} className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200" : "bg-amber-100 text-amber-800 hover:bg-amber-200"}`}>{updatingPaymentQuotationId === quotation.id ? "Updating..." : quotation.paymentStatus ?? "Unpaid"}</button>{quotation.convertedInvoiceNumber && <span className="text-xs text-slate-500">{quotation.convertedInvoiceNumber}</span>}</div></td>
                     <td className="px-4 py-4">
@@ -1584,16 +1972,45 @@ export default function QuotationsPage() {
               <section className="border-t border-slate-200 pt-5">
                 <h3 className="mb-3 text-sm font-bold text-slate-800">Bill to</h3>
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(250px,0.8fr)_1.2fr]">
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-semibold text-slate-700">Select Client *</span>
-                    <select required value={form.clientId} onChange={(event) => selectClient(event.target.value)} className={inputClassName}>
+                  <div>
+                    <label className="block"><span className="mb-1 block text-xs font-semibold text-slate-700">Select Client *</span>
+                    <select required value={form.clientId} onChange={(event) => {
+                      if (event.target.value === "__add_new_client__") {
+                        setClientCreateOpen(true);
+                        return;
+                      }
+                      selectClient(event.target.value);
+                    }} className={inputClassName}>
                       <option value="">Choose a client</option>
+                      <option value="__add_new_client__">+ Add New Client</option>
                       {form.clientId && !clients.some((client) => String(client.id) === form.clientId) && <option value={form.clientId}>{form.clientName} (saved snapshot)</option>}
                       {clients.filter((client) => client.active !== false).map((client) => (
                         <option key={client.id} value={client.id}>{client.name}{client.companyName ? ` · ${client.companyName}` : ""}</option>
                       ))}
                     </select>
-                  </label>
+                    </label>
+                    <button type="button" onClick={() => setClientCreateOpen(true)} className="mt-1 text-xs font-semibold text-amber-700 hover:text-amber-900">+ New Client</button>
+                    {clientCreateOpen && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+                      <div className="mb-2 flex items-center justify-between"><p className="text-xs font-bold">Create Client</p><button type="button" aria-label="Close new client panel" onClick={() => setClientCreateOpen(false)} className="text-lg leading-none text-slate-500">×</button></div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {([
+                          ["Client / Company Name *", "name"],
+                          ["Company Name", "companyName"],
+                          ["Contact Person", "contactPerson"],
+                          ["Mobile", "mobile"],
+                          ["Email", "email"],
+                          ["GSTIN", "gstin"],
+                          ["Address", "billingAddress"],
+                          ["City", "city"],
+                          ["State", "state"],
+                          ["Pincode", "pincode"],
+                        ] as Array<[string, keyof ClientDraft]>).map(([label, field]) => <label key={field} className="text-[11px] font-semibold text-slate-600">
+                          {label}<input type={field === "email" ? "email" : "text"} value={clientDraft[field]} onChange={(event) => setClientDraft((current) => ({ ...current, [field]: event.target.value }))} className={`${inputClassName} mt-1 px-2 py-1.5 text-xs`} />
+                        </label>)}
+                      </div>
+                      <button type="button" onClick={() => void createClient()} disabled={savingClient || !clientDraft.name.trim()} className="mt-2 rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold disabled:opacity-50">{savingClient ? "Saving..." : "Save & Select Client"}</button>
+                    </div>}
+                  </div>
                   <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
                     <div>
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Client / Company</p>
@@ -1621,24 +2038,22 @@ export default function QuotationsPage() {
                     <h3 className="text-sm font-bold text-slate-800">Ship To</h3>
                     <p className="mt-0.5 text-xs text-slate-500">Delivery destination for this quotation.</p>
                   </div>
-                  <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700">
-                    <input type="checkbox" checked={form.shipToSameAsBillTo} onChange={(event) => setSameAsBillTo(event.target.checked)} className="h-4 w-4 accent-amber-500" />
-                    Same as Bill To
-                  </label>
                 </div>
-                <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                  {shipToBranchHints.length > 0 && (
-                    <div className="min-w-0 flex-1">
-                      <p className="mb-2 text-xs font-semibold text-slate-600">Saved Branches / Sites</p>
-                      <div className="flex flex-wrap gap-2">
-                        {shipToBranchHints.map((branch, index) => (
-                          <button key={`${branch.name}-${branch.address}-${index}`} type="button" onClick={() => applyShipToBranch(branch)} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100">
-                            📍 {[branch.name || branch.companyName || branch.address, [branch.city, branch.state].filter(Boolean).join(", ")].filter(Boolean).join(", ")}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
+                  <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 text-xs font-medium text-slate-600">
+                    <span className="whitespace-nowrap">Saved Branches / Sites</span>
+                    <select aria-label="Saved Branches / Sites" value="" onChange={(event) => {
+                      const branch = sortedShipToBranchHints[Number(event.target.value) - 1];
+                      if (branch) applyShipToBranch(branch);
+                    }} className={`${inputClassName} min-w-0 py-2 text-xs`}>
+                      <option value="">Select saved branch / site ({sortedShipToBranchHints.length})...</option>
+                      {sortedShipToBranchHints.map((branch, index) => (
+                        <option key={`${branch.name}-${branch.address}-${index}`} value={String(index + 1)}>
+                          {branch.name || branch.companyName || branch.address || "Unnamed branch"}{branch.city ? ` · ${branch.city}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => setSameAsBillTo(true)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Same as Bill To</button>
                     <button type="button" onClick={clearShipToBranch} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">+ New Branch / Clear</button>
@@ -1688,12 +2103,13 @@ export default function QuotationsPage() {
               </section>
 
               <section className="border-t border-slate-200 pt-5">
-                <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">Items &amp; services</h3>
                     <p className="mt-0.5 text-xs text-slate-500">Choose a product to load its description, unit, selling rate and GST.</p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <AllItemsFontControls items={form.items} onApplyFontSize={applyAllItemFontSize} />
                     <DocumentColumnSettingsButton {...columnSettings} companyId={Number(form.companyId) || 0} />
                     <button type="button" onClick={() => setForm((current) => ({ ...current, items: [...current.items, createEmptyItem(Date.now() + current.items.length)] }))} className="shrink-0 rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50">+ Add Item</button>
                   </div>
@@ -1705,9 +2121,27 @@ export default function QuotationsPage() {
                   currency={formatCurrency}
                   documentType="quotation"
                   taxMode={form.taxMode}
+                  onAddProduct={(itemId) => {
+                    setProductCreateItemId(itemId);
+                    setProductDraft({ name: "", category: "", unit: "Sq.ft", salesRate: 0, gst: 0, hsn: "", description: "" });
+                  }}
+                  onInsertAfter={(itemId, newItemId) => setForm((current) => {
+                    const itemIndex = current.items.findIndex((item) => item.id === itemId);
+                    if (itemIndex < 0) return current;
+                    return {
+                      ...current,
+                      items: [
+                        ...current.items.slice(0, itemIndex + 1),
+                        createEmptyItem(newItemId),
+                        ...current.items.slice(itemIndex + 1),
+                      ],
+                    };
+                  })}
                   globalDiscountPercent={Number(form.discountPercent) || 0}
                   onProductChange={selectProduct}
                   onProductDescriptionChange={updateProductDescription}
+                  onItemFontSizeChange={updateItemFontSize}
+                  onApplyItemFontSizesToAll={applyItemFontSizesToAll}
                   onUnitChange={(itemId, value) => setForm((current) => ({
                     ...current,
                     items: current.items.map((item) => item.id === itemId ? { ...item, unit: value } : item),
@@ -1718,6 +2152,22 @@ export default function QuotationsPage() {
                   onCustomValueChange={updateCustomValue}
                   onRemove={(itemId) => setForm((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) }))}
                 />
+                <div className="mt-2 flex justify-end">
+                  <button type="button" onClick={() => setForm((current) => ({ ...current, items: [...current.items, createEmptyItem(Date.now() + current.items.length)] }))} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50">+ Add Item</button>
+                </div>
+                {productCreateItemId !== null && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+                  <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold">Create Product / Item</h4><p className="text-xs text-slate-500">Saved to Product Master and selected in this row.</p></div><button type="button" aria-label="Close new item panel" onClick={() => setProductCreateItemId(null)} className="text-xl leading-none text-slate-500">×</button></div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="text-xs font-semibold">Item Name *<input value={productDraft.name} onChange={(event) => setProductDraft((current) => ({ ...current, name: event.target.value }))} className={`${inputClassName} mt-1`} /></label>
+                    <label className="text-xs font-semibold">Category / Group<input value={productDraft.category} onChange={(event) => setProductDraft((current) => ({ ...current, category: event.target.value }))} className={`${inputClassName} mt-1`} /></label>
+                    <label className="text-xs font-semibold">Unit<select value={productDraft.unit} onChange={(event) => setProductDraft((current) => ({ ...current, unit: event.target.value }))} className={`${inputClassName} mt-1`}>{documentUnitOptions.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+                    <label className="text-xs font-semibold">Selling Rate<input type="number" min="0" step="0.01" value={productDraft.salesRate} onChange={(event) => setProductDraft((current) => ({ ...current, salesRate: Number(event.target.value) || 0 }))} className={`${inputClassName} mt-1`} /></label>
+                    <label className="text-xs font-semibold">GST %<input type="number" min="0" max="100" step="0.01" value={productDraft.gst} onChange={(event) => setProductDraft((current) => ({ ...current, gst: Number(event.target.value) || 0 }))} className={`${inputClassName} mt-1`} /></label>
+                    <label className="text-xs font-semibold">HSN / SAC<input value={productDraft.hsn} onChange={(event) => setProductDraft((current) => ({ ...current, hsn: event.target.value }))} className={`${inputClassName} mt-1`} /></label>
+                    <label className="text-xs font-semibold sm:col-span-2">Description<textarea rows={2} value={productDraft.description} onChange={(event) => setProductDraft((current) => ({ ...current, description: event.target.value }))} className={`${inputClassName} mt-1`} /></label>
+                  </div>
+                  <button type="button" onClick={() => void createProductForItem()} disabled={savingProduct || !productDraft.name.trim()} className="mt-3 rounded-md bg-amber-400 px-3 py-2 text-xs font-semibold disabled:opacity-50">{savingProduct ? "Saving..." : "Save & Select Item"}</button>
+                </div>}
               </section>
 
               <section className="grid grid-cols-1 gap-5 border-t border-slate-200 pt-5 lg:grid-cols-[1fr_340px]">
@@ -1730,6 +2180,23 @@ export default function QuotationsPage() {
                     <span className="mb-1 block text-xs font-semibold text-slate-700">Notes</span>
                     <textarea rows={2} value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} className={inputClassName} />
                   </label>
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                      <input type="checkbox" checked={form.showGstInPrint !== false} onChange={(event) => setForm((current) => ({ ...current, showGstInPrint: event.target.checked }))} className="h-4 w-4 accent-amber-500" />
+                      Show Subtotal, GST &amp; Grand Total in Print / PDF
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                      <input type="checkbox" checked={form.showPageNumbers} onChange={(event) => setForm((current) => ({ ...current, showPageNumbers: event.target.checked }))} className="h-4 w-4 accent-amber-500" />
+                      Show Page Numbers (Page 1 of X) in Print / PDF
+                    </label>
+                    <label className="flex items-start gap-2 text-sm font-medium text-slate-700">
+                      <input type="checkbox" checked={form.repeatPartyOnAllPages} onChange={(event) => setForm((current) => ({ ...current, repeatPartyOnAllPages: event.target.checked }))} className="mt-0.5 h-4 w-4 accent-amber-500" />
+                      <span>
+                        <span className="block">Repeat Bill To &amp; Ship To on all pages</span>
+                        <span className="block text-xs font-normal text-slate-500">Unchecked = 1st page only</span>
+                      </span>
+                    </label>
+                  </div>
                   <label className="block">
                     <span className="mb-1 block text-xs font-semibold text-slate-700">Terms &amp; Conditions</span>
                     <textarea rows={3} value={form.terms} onChange={(event) => setForm((current) => ({ ...current, terms: event.target.value }))} className={inputClassName} />
@@ -1769,6 +2236,19 @@ export default function QuotationsPage() {
               kind="quotation"
               documentNumber={selectedQuotation.quotationNumber}
               tallyGSTStandard={isSelectedQuotationTallyGST}
+              hideTaxSummary={selectedQuotation.showGstInPrint === false}
+              repeatPartyOnAllPages={selectedQuotation.repeatPartyOnAllPages === true}
+              showPageNumbers={selectedQuotation.showPageNumbers !== false}
+              forcePaginationMeasurement={fittingQuotationToOnePage}
+              calibrationApiRef={quotationCalibrationApiRef}
+              isDraggingCalibrationRef={isDraggingQuotationCalibrationRef}
+              onPageCountChange={(pageCount, contentScalePercent, contentDensityPercent, measurementVersion) => setQuotationPreviewPagination({
+                documentId: selectedQuotation.id,
+                pageCount,
+                contentScalePercent,
+                contentDensityPercent,
+                measurementVersion,
+              })}
               letterheadSettings={selectedQuotationLetterheadMode ? selectedQuotationLetterheadSettings : {
                 ...selectedQuotationLetterheadSettings,
                 letterheadImage: "",
@@ -1799,8 +2279,8 @@ export default function QuotationsPage() {
                 "border-slate-200"
               }`}
               style={{
-                paddingLeft: `${selectedQuotationHorizontalMarginMm}mm`,
-                paddingRight: `${selectedQuotationRightMarginMm}mm`,
+                paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`,
+                paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)`,
                 backgroundColor: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accent : undefined,
                 borderTop: selectedQuotationTemplate.layout === "indian-business"
                   ? "5px solid transparent"
@@ -1809,19 +2289,20 @@ export default function QuotationsPage() {
                 borderLeft: selectedQuotationTemplate.layout === "modern" ? `5px solid ${selectedQuotationTemplate.accent}` : undefined,
               }}
             >
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accentText : selectedQuotationTemplate.accent }}>{selectedQuotationLetterheadMode ? `${selectedQuotationCompanyDetails?.companyName || "Company"} · Quotation` : `${selectedQuotationCompanyDetails?.companyName || "Company"} · ${selectedQuotationTemplate.name}`}</p>
-                <h2 className={`mt-1 text-xl font-bold ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-white" : "text-slate-900"}`}>{selectedQuotation.quotationNumber}</h2>
-                <p className={`mt-1 text-sm ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-slate-200" : "text-slate-500"}`}>Issued {formatDate(selectedQuotation.quotationDate)}{selectedQuotation.validUntil ? ` · Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}</p>
+              <div {...(selectedQuotationLetterheadMode && selectedQuotation.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={selectedQuotationLetterheadMode ? "mt-5" : ""}>
+                {!selectedQuotationLetterheadMode && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accentText : selectedQuotationTemplate.accent }}>{`${selectedQuotationCompanyDetails?.companyName || "Company"} · ${selectedQuotationTemplate.name}`}</p>}
+                <h2 className={selectedQuotationLetterheadMode ? "mt-1 text-[11px] font-bold tracking-tight text-slate-900" : `mt-1 text-xl font-bold ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-white" : "text-slate-900"}`}>{selectedQuotation.quotationNumber}</h2>
+                <p className={selectedQuotationLetterheadMode ? "mt-1 text-[10px] text-slate-600" : `mt-1 text-sm ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-slate-200" : "text-slate-500"}`}>{selectedQuotationLetterheadMode ? `Issued ${formatDate(selectedQuotation.quotationDate)}` : `Issued ${formatDate(selectedQuotation.quotationDate)}${selectedQuotation.validUntil ? ` · Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}`}</p>
               </div>
-              <div data-document-page-one-only className="flex items-center gap-3">
+              <div data-document-page-one-only data-print-exclude className="flex items-center gap-3 print:hidden">
                 <span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass(selectedQuotation.status)}`}>{selectedQuotation.status}</span>
                 <button type="button" data-print-exclude aria-label="Close quotation" onClick={() => { setSelectedQuotation(null); setLiveQuotationCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button>
               </div>
             </header>}
             {isSelectedQuotationTallyGST ? (
               <TallyGSTStandardPartyBlock
-                data-document-page-one-only
+                {...(selectedQuotation.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})}
+                repeatPartyOnAllPages={selectedQuotation.repeatPartyOnAllPages === true}
                 company={selectedQuotationCompanyDetails}
                 billTo={{
                   name: selectedQuotation.clientName,
@@ -1848,7 +2329,7 @@ export default function QuotationsPage() {
                 documentDate={formatDate(selectedQuotation.quotationDate)}
                 reference={selectedQuotation.validUntil ? `Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}
               />
-            ) : <div data-document-page-one-only className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedQuotationLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+            ) : <div {...(selectedQuotation.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedQuotationLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
               selectedQuotationTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
               selectedQuotationTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
               selectedQuotationTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
@@ -1856,10 +2337,10 @@ export default function QuotationsPage() {
               selectedQuotationTemplate.layout === "modern" ? "[&>div]:border-l-2 [&>div]:pl-3" :
               selectedQuotationTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
               ""
-            }`} style={{ paddingLeft: `${selectedQuotationHorizontalMarginMm}mm`, paddingRight: `${selectedQuotationRightMarginMm}mm` }}>
+            }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)` }}>
               {!selectedQuotationLetterheadMode && <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Issued by</p>
-              <div className="mt-1 flex items-center gap-3">{selectedQuotationCompanyDetails?.logo && <Image src={selectedQuotationCompanyDetails.logo} alt="" width={56} height={40} unoptimized className="h-10 w-14 object-contain" />}<p className="font-semibold">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p></div>
+              <div className="mt-1 flex items-start gap-3">{selectedQuotationCompanyLogo && <Image src={selectedQuotationCompanyLogo} alt={selectedQuotationCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<p className="font-semibold">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p></div>
               {selectedQuotationCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedQuotationCompanyDetails.legalName}</p>}
               {selectedQuotationCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedQuotationCompanyDetails.taglineBusinessType}</p>}
               <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotationCompanyDetails?.officeAddress, selectedQuotationCompanyDetails?.city, selectedQuotationCompanyDetails?.state, selectedQuotationCompanyDetails?.pincode].filter(Boolean).join(", ") || ""}</p>
@@ -1879,11 +2360,13 @@ export default function QuotationsPage() {
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.shipTo.contactPerson, selectedQuotation.shipTo.mobile, selectedQuotation.shipTo.address, selectedQuotation.shipTo.city, selectedQuotation.shipTo.state, selectedQuotation.shipTo.pincode].filter(Boolean).join(" · ") || "-"}</p>
                 {selectedQuotation.shipTo.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {selectedQuotation.shipTo.gstin}</p>}
               </div>
-              <div className="sm:col-span-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Tax treatment</p>
-                <p className="mt-1 text-sm font-medium">{selectedQuotation.taxMode === "without-gst" ? "Without GST" : selectedQuotation.taxMode === "local" ? "Local supply · CGST + SGST" : "Interstate supply · IGST"}</p>
-              </div>
             </div>}
+            <DocumentDescriptionBlock
+              data-document-page-one-only
+              description={selectedQuotation.description}
+              leftPaddingMm={isSelectedQuotationTallyGST ? undefined : selectedQuotationHorizontalMarginMm}
+              rightPaddingMm={isSelectedQuotationTallyGST ? undefined : selectedQuotationRightMarginMm}
+            />
             <DocumentItemPreviewTable columns={selectedQuotationLayout.columns} items={selectedQuotationDocumentItems} currency={formatCurrency} surface="pdf" templateId={selectedQuotation.templateId} taxMode={selectedQuotation.taxMode} layoutVariant={isSelectedQuotationTallyGST ? "tally-gst-standard" : "standard"} leftPaddingMm={isSelectedQuotationTallyGST ? undefined : selectedQuotationHorizontalMarginMm} rightPaddingMm={isSelectedQuotationTallyGST ? undefined : selectedQuotationRightMarginMm} />
             {isSelectedQuotationTallyGST && (
               <TallyGSTStandardSummary
@@ -1896,9 +2379,10 @@ export default function QuotationsPage() {
                 sgst={selectedQuotation.sgst}
                 igst={selectedQuotation.igst}
                 grandTotal={selectedQuotation.grandTotal}
+                showGstInPrint={selectedQuotation.showGstInPrint !== false}
               />
             )}
-            {isSelectedQuotationTallyGST && (
+            {isSelectedQuotationTallyGST && selectedQuotation.showGstInPrint !== false && (
               <TallyGSTStandardTaxSummary
                 data-document-repeated-summary
                 items={selectedQuotationDocumentItems}
@@ -1912,7 +2396,7 @@ export default function QuotationsPage() {
               />
             )}
             {isSelectedQuotationTallyGST && <TallyGSTStandardFooter data-document-repeated-footer company={selectedQuotationCompanyDetails} />}
-            {!isSelectedQuotationTallyGST && <div className="grid grid-cols-[minmax(0,1fr)_300px] gap-4 pb-2" style={{ paddingLeft: `${selectedQuotationHorizontalMarginMm}mm`, paddingRight: `${selectedQuotationRightMarginMm}mm` }}>
+            {!isSelectedQuotationTallyGST && <div className="box-border grid w-full max-w-full grid-cols-[minmax(0,1fr)_300px] gap-4 pb-2" style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)` }}>
               <div className="space-y-4 text-sm">
                 {selectedQuotation.notes && <p><span className="font-semibold">Notes:</span> {selectedQuotation.notes}</p>}
                 {selectedQuotation.terms && <p className="whitespace-pre-wrap"><span className="font-semibold">Terms &amp; Conditions:</span> {selectedQuotation.terms}</p>}
@@ -1920,7 +2404,7 @@ export default function QuotationsPage() {
                 {!selectedQuotationLetterheadMode && selectedQuotationCompanyDetails?.termsAndConditions && <p className="whitespace-pre-wrap"><span className="font-semibold">Company Terms &amp; Conditions:</span> {selectedQuotationCompanyDetails.termsAndConditions}</p>}
               </div>
               <div className="break-inside-avoid print:break-inside-avoid">
-                <div className={`space-y-1.5 p-2 ${
+                {selectedQuotation.showGstInPrint !== false && <div className={`flex w-full max-w-full box-border flex-col ${
                   selectedQuotationTemplate.layout === "tally-classic" ? "rounded-none border-t border-slate-200 bg-white text-xs" :
                   selectedQuotationTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
                   selectedQuotationTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
@@ -1929,12 +2413,13 @@ export default function QuotationsPage() {
                   selectedQuotationTemplate.layout === "bold-header" ? "rounded-none border-2 bg-slate-50" :
                   selectedQuotationTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                   "rounded-lg bg-slate-50"
-                }`} style={{ borderColor: selectedQuotationTemplate.accent }}>
-                  {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout)}
-                  {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout)}
-                  {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout))}
-                  {renderSummaryRow("Grand Total", selectedQuotation.grandTotal, true, selectedQuotationTemplate.layout)}
-                </div>
+                }`} style={{ borderColor: selectedQuotationTemplate.accent, gap: 6, padding: 8 }}>
+                  <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide text-white" style={{ backgroundColor: "#1e293b", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                  {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout, true)}
+                  {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout, true)}
+                  {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout, true)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout, true)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout, true))}
+                  {renderSummaryRow("Grand Total", selectedQuotation.grandTotal, true, selectedQuotationTemplate.layout, true)}
+                </div>}
                 <div className="mt-2 flex min-h-20 justify-end">
                   {selectedQuotationCompany?.companySealSignature && <Image src={selectedQuotationCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />}
                 </div>
@@ -1946,15 +2431,28 @@ export default function QuotationsPage() {
                 key={`${selectedQuotationCompany?.id ?? "no-company"}:${selectedQuotation.templateId}`}
                 company={selectedQuotationCompany}
                 customLetterheadActive={selectedQuotationLetterheadMode}
-                onChange={({ letterheadTopMarginMm, letterheadBottomMarginMm, letterheadLeftPaddingMm, letterheadRightPaddingMm, letterheadContentScalePercent }) => setLiveQuotationCalibration({
+                pageCount={selectedQuotationMeasuredPageCount}
+                pageCountScalePercent={selectedQuotationPreviewPagination?.contentScalePercent ?? null}
+                pageCountDensityPercent={selectedQuotationPreviewPagination?.contentDensityPercent ?? null}
+                pageCountMeasurementVersion={selectedQuotationPreviewPagination?.measurementVersion ?? 0}
+                onFittingChange={setFittingQuotationToOnePage}
+                isDraggingCalibrationRef={isDraggingQuotationCalibrationRef}
+                onLivePreviewChange={(settings) => quotationCalibrationApiRef.current?.updateSettings(selectedQuotationLetterheadMode ? settings : {
+                  ...settings,
+                  letterheadImage: "",
+                  letterheadTopMarginMm: 0,
+                  letterheadBottomMarginMm: 0,
+                })}
+                onCalculateFitScale={(settings) => quotationCalibrationApiRef.current?.measureFitScale(selectedQuotationLetterheadMode ? settings : {
+                  ...settings,
+                  letterheadImage: "",
+                  letterheadTopMarginMm: 0,
+                  letterheadBottomMarginMm: 0,
+                }) ?? null}
+                onRequestPaginationMeasurement={() => quotationCalibrationApiRef.current?.requestMeasurement()}
+                onChange={(settings) => setLiveQuotationCalibration({
                   documentNumber: selectedQuotation.quotationNumber,
-                  settings: {
-                    letterheadTopMarginMm,
-                    letterheadBottomMarginMm,
-                    letterheadLeftPaddingMm,
-                    letterheadRightPaddingMm,
-                    letterheadContentScalePercent,
-                  },
+                  settings,
                 })}
                 onSaved={(updatedCompany) => {
                   setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company));
@@ -1962,7 +2460,12 @@ export default function QuotationsPage() {
                 }}
               />
             </div>
-            <footer data-print-exclude className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
+            <footer data-print-exclude className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
+              <div className="mr-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.showGstInPrint !== false} disabled={savingGstVisibility} onChange={(event) => void updateQuotationGstVisibility(event.target.checked)} className="h-4 w-4 accent-amber-500" />Show Subtotal, GST &amp; Grand Total in Print / PDF</label>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.repeatPartyOnAllPages === true} disabled={savingPartyRepeatSetting} onChange={(event) => void updateQuotationPartyRepeatSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Bill/Ship To: {selectedQuotation.repeatPartyOnAllPages === true ? "All Pages" : "1st Page Only"}</span></label>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.showPageNumbers !== false} disabled={savingPageNumberSetting} onChange={(event) => void updateQuotationPageNumberSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Page Numbers</span></label>
+              </div>
               {!isConvertedOrLinked(selectedQuotation) && selectedQuotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
               {selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
               {(selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
