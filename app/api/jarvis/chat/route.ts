@@ -490,7 +490,6 @@ function validatePrerequisites(
         || !["/api/quotations", "/api/invoices", "/api/work-management", "/api/tracking", "/api/service-tickets", "/api/amc", "/api/gsb-amc", "/api/final-work-records", "/api/site-survey", "/api/installations"].includes(route)
         || binding.target !== "clientId"
         || !String(body.name ?? body.company ?? "").trim()
-        || !String(body.mobile ?? "").trim()
         || (exactChanges.clientId !== undefined && exactChanges.clientId !== null && Number(exactChanges.clientId) > 0)) return null;
       const key = "clientId";
       if (bindings.has(key)) return null;

@@ -16,6 +16,8 @@ type CompanyInput = Partial<CompanyProfile>;
 
 function normalizeCompany(data: CompanyInput, id: number, code: string): CompanyProfile {
   const letterheadImage = String(data.letterheadImage ?? "");
+  const letterheadTopMarginMm = Number(data.letterheadTopMarginMm ?? 0);
+  const continuationTopMarginMm = Number(data.continuationTopMarginMm);
   return {
     id,
     code,
@@ -25,11 +27,19 @@ function normalizeCompany(data: CompanyInput, id: number, code: string): Company
     logoUrl: String(data.logoUrl ?? ""),
     companySealSignature: String(data.companySealSignature ?? ""),
     letterheadImage,
-    letterheadTopMarginMm: Number(data.letterheadTopMarginMm ?? 0),
+    letterheadTopMarginMm,
+    continuationTopMarginMm: data.continuationTopMarginMm !== undefined
+      && Number.isFinite(continuationTopMarginMm)
+      && continuationTopMarginMm >= 44
+      && continuationTopMarginMm <= 90
+      ? continuationTopMarginMm
+      : Math.min(90, Math.max(letterheadTopMarginMm, 44)),
     letterheadBottomMarginMm: Number(data.letterheadBottomMarginMm ?? (letterheadImage ? 45 : 0)),
     letterheadLeftPaddingMm: Number(data.letterheadLeftPaddingMm ?? 15),
     letterheadRightPaddingMm: Number(data.letterheadRightPaddingMm ?? 15),
     letterheadContentScalePercent: Number(data.letterheadContentScalePercent ?? 100),
+    showSealOnLetterhead: data.showSealOnLetterhead === true,
+    letterheadSealPosition: data.letterheadSealPosition === "bottom-left" ? "bottom-left" : "bottom-right",
     contentScalePercent: Number(data.contentScalePercent ?? 100),
     businessType: String(data.businessType ?? data.taglineBusinessType ?? "").trim(),
     taglineBusinessType: String(data.taglineBusinessType ?? data.businessType ?? "").trim(),
@@ -100,17 +110,23 @@ function validateCompany(data: CompanyInput) {
     return "Letterhead must be a PNG or JPEG image.";
   }
   const topMargin = Number(data.letterheadTopMarginMm ?? 0);
+  const continuationTopMargin = Number(data.continuationTopMarginMm ?? Math.max(topMargin, 44));
   const bottomMargin = Number(data.letterheadBottomMarginMm ?? 0);
   const leftPadding = Number(data.letterheadLeftPaddingMm ?? 15);
   const rightPadding = Number(data.letterheadRightPaddingMm ?? 15);
   const contentScale = Number(data.letterheadContentScalePercent ?? 100);
   const tableScale = Number(data.contentScalePercent ?? 100);
   if (!Number.isFinite(topMargin) || topMargin < 0 || topMargin > 90) return "Letterhead top margin must be between 0 and 90 mm.";
+  if (!Number.isFinite(continuationTopMargin) || continuationTopMargin < 44 || continuationTopMargin > 90) return "Page 2+ top margin must be between 44 and 90 mm.";
   if (!Number.isFinite(bottomMargin) || bottomMargin < 0 || bottomMargin > 90) return "Letterhead bottom margin must be between 0 and 90 mm.";
   if (!Number.isFinite(leftPadding) || leftPadding < 5 || leftPadding > 35) return "Left padding must be between 5 and 35 mm.";
   if (!Number.isFinite(rightPadding) || rightPadding < 5 || rightPadding > 35) return "Right padding must be between 5 and 35 mm.";
-  if (!Number.isFinite(contentScale) || contentScale < 60 || contentScale > 150) return "Content vertical spacing must be between 60% and 150%.";
-  if (!Number.isFinite(tableScale) || tableScale < 65 || tableScale > 115) return "Table and font scale must be between 65% and 115%.";
+  if (!Number.isFinite(contentScale) || contentScale < 60 || contentScale > 150) return "Letterhead content scale must be between 60% and 150%.";
+  if (!Number.isFinite(tableScale) || tableScale < 50 || tableScale > 115) return "Table and font scale must be between 50% and 115%.";
+  if (data.showSealOnLetterhead !== undefined && typeof data.showSealOnLetterhead !== "boolean") return "Company seal visibility must be Yes or No.";
+  if (data.letterheadSealPosition !== undefined
+    && data.letterheadSealPosition !== "bottom-left"
+    && data.letterheadSealPosition !== "bottom-right") return "Company seal position must be Bottom Left or Bottom Right.";
   return null;
 }
 

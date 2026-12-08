@@ -2,6 +2,7 @@ import Image from "next/image";
 import type { CSSProperties } from "react";
 import type { CompanySnapshot } from "@/lib/company-types";
 import type { DocumentItemValues, DocumentTaxMode } from "@/lib/document-columns";
+import { renderProductDescriptionHtml } from "@/lib/product-description";
 import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
 
 export type TallyGSTStandardCompany = Pick<
@@ -10,6 +11,7 @@ export type TallyGSTStandardCompany = Pick<
   | "logo"
   | "logoUrl"
   | "officeAddress"
+  | "country"
   | "city"
   | "state"
   | "pincode"
@@ -68,10 +70,10 @@ export function TallyGSTStandardHeader({
   isInvoice,
 }: TallyGSTStandardHeaderProps) {
   return (
-    <div className="relative border-b border-slate-800 px-5 py-2 text-center text-sm font-bold uppercase tracking-wider text-slate-900" style={{ ...densityPadding(8), fontSize: "calc(14px * var(--doc-scale, 1))" }}>
+    <div className="relative mb-1.5 text-center text-[13px] font-extrabold tracking-[0.14em] uppercase text-slate-900" style={{ fontSize: "calc(13px * var(--doc-scale, 1))" }}>
       {title}
       {isInvoice && (
-        <span className="absolute right-3 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={{ ...densityPadding(4), fontSize: "calc(8px * var(--doc-scale, 1))" }}>
+        <span className="absolute right-0 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={{ ...densityPadding(4), fontSize: "calc(8px * var(--doc-scale, 1))" }}>
           ORIGINAL FOR RECIPIENT
         </span>
       )}
@@ -86,26 +88,46 @@ function partyAddress(party: TallyGSTStandardParty) {
   ].filter(Boolean).join("\n");
 }
 
-function stripGstinPrefix(gstin: string | undefined) {
+export function stripGstinPrefix(gstin: string | undefined) {
   return gstin?.replace(/^(?:gstin|gst\s*no\.?)\s*:?\s*/i, "").trim() || "";
 }
 
-function formatCompanyAddress(company: TallyGSTStandardCompany | null) {
+export function stripRepeatedGstinPrefix(gstin: string | undefined) {
+  return gstin?.replace(/^(?:(?:gstin|gst\s*no\.?)\s*:?\s*)+/i, "").trim() || "";
+}
+
+export function formatCompanyAddress(company: TallyGSTStandardCompany | null) {
+  const officeAddress = (company?.officeAddress ?? "")
+    .replace(/^\s*(?:office\s+address\s*:?\s*)+/i, "");
+  const locationParts = [company?.city, company?.state, company?.pincode, company?.country]
+    .map((part) => normalizeAddressText(part ?? ""))
+    .filter(Boolean);
+  const locationWords = new Set(locationParts.flatMap((part) => part.split(" ")));
+  const officeParts = officeAddress.split(/[,\n]/).filter((part) => {
+    const words = normalizeAddressText(part).split(" ");
+    return !words.every((word) => locationWords.has(word));
+  });
+  const normalizedOfficeAddress = normalizeAddressText(officeParts.join(" "));
   const seen = new Set<string>();
-  return [
-    ...(company?.officeAddress ?? "").split(/[,\n]/),
-    company?.city,
-    company?.state,
-    company?.pincode,
-  ]
-    .map((part) => part?.trim() ?? "")
-    .filter((part) => {
-      const key = part.toLowerCase();
-      if (!part || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .join(", ");
+  const parts: string[] = [];
+  const addPart = (value: string | undefined, skipIfInOfficeAddress = false) => {
+    const part = value?.trim().replace(/^[,.;\s]+|[,.;\s]+$/g, "") ?? "";
+    const normalizedPart = normalizeAddressText(part);
+    if (!normalizedPart || seen.has(normalizedPart)) return;
+    if (skipIfInOfficeAddress && ` ${normalizedOfficeAddress} `.includes(` ${normalizedPart} `)) return;
+    seen.add(normalizedPart);
+    parts.push(part);
+  };
+
+  officeParts.forEach((part) => addPart(part));
+  [company?.city, company?.state, company?.pincode, company?.country]
+    .forEach((part) => addPart(part, true));
+
+  return parts.join(", ");
+}
+
+function normalizeAddressText(value: string) {
+  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function densityPadding(basePixels: number): CSSProperties {
@@ -142,6 +164,7 @@ type TallyGSTStandardPartyBlockProps = {
   documentNumber: string;
   documentDateLabel: "Dated";
   documentDate: string;
+  validUntil?: string;
   paymentTerms?: string;
   reference?: string;
   repeatPartyOnAllPages?: boolean;
@@ -157,6 +180,7 @@ export function TallyGSTStandardPartyBlock({
   documentNumber,
   documentDateLabel,
   documentDate,
+  validUntil,
   paymentTerms,
   reference,
   repeatPartyOnAllPages = false,
@@ -166,21 +190,28 @@ export function TallyGSTStandardPartyBlock({
   const companyLogo = company?.logoUrl || company?.logo;
   const billToGstin = stripGstinPrefix(billTo.gstin);
   const shipToGstin = stripGstinPrefix(shipTo.gstin);
+  const cleanPaymentTerms = paymentTerms?.trim();
+  const cleanReference = reference?.trim();
+  const cleanValidUntil = validUntil?.trim();
 
   return (
-    <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border grid w-full max-w-full grid-cols-[55fr_45fr] border-x border-b border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+    <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border grid w-full max-w-full grid-cols-[55fr_45fr] border border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
       <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
         <div className="min-h-24 border-b border-slate-400 pb-1" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
           <div className="flex min-w-0 items-center gap-3.5">
-            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company Logo"} width={192} height={112} unoptimized className="h-14 w-auto max-w-[96px] shrink-0 object-contain" />}
+            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
             <div className="min-w-0 flex-1 leading-snug">
-              <h2 className="mb-0.5 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
-              <p className="break-words text-[9.5px] leading-[1.3] text-slate-700" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
-              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9.5px] text-slate-800" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
-                <p className="min-w-0 break-words"><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
-                <p className="min-w-0 break-words"><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
-                <p className="min-w-0 break-words"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
-                <p className="min-w-0 break-words"><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+              <h2 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
+              <p className="break-words text-[9.5px] leading-[1.35] text-slate-700" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
+              <div className="mt-1.5 space-y-0.5 text-[9.5px] text-slate-800" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
+                <div className="grid grid-cols-2 gap-x-3">
+                  <p className="min-w-0 break-words"><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
+                  <p className="min-w-0 break-words"><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
+                </div>
+                <div className="flex min-w-0 items-center gap-3 whitespace-nowrap">
+                  <p className="min-w-0 flex-1 truncate"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
+                  <p className="shrink-0"><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+                </div>
               </div>
             </div>
           </div>
@@ -195,23 +226,33 @@ export function TallyGSTStandardPartyBlock({
         </div>
       </div>
       <div className="px-4 py-1.5" style={densityPadding(6)}>
-        <div className="grid min-h-24 grid-cols-2 content-start gap-x-3 gap-y-1" style={{ rowGap: "calc(4px * var(--doc-density, 1))", minHeight: "calc(96px * var(--doc-density, 1))" }}>
+        <div className="grid grid-cols-2 content-start gap-x-3 gap-y-1.5 border border-slate-300 px-2 py-1.5 text-[9.5px]" style={{ rowGap: "calc(6px * var(--doc-density, 1))", fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">{documentNumberLabel}</p>
-            <p className="mt-0.5 break-words font-bold text-slate-950" style={densityMargin(2)}>{documentNumber || "-"}</p>
+            <p className="break-words font-bold text-slate-900">{documentNumber || "-"}</p>
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="font-semibold text-slate-600">{documentDateLabel}</p>
-            <p className="mt-0.5 font-bold text-slate-950" style={densityMargin(2)}>{documentDate || "-"}</p>
+            <p className="break-words font-semibold text-slate-900">{documentDate || "-"}</p>
           </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-slate-600">Payment Terms</p>
-            <p className="mt-0.5 whitespace-pre-line" style={densityMargin(2)}>{paymentTerms || "-"}</p>
-          </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-slate-600">Ref.</p>
-            <p className="mt-0.5 break-words" style={densityMargin(2)}>{reference || "-"}</p>
-          </div>
+          {cleanValidUntil && (
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-600">Valid Until</p>
+              <p className="break-words text-slate-800">{cleanValidUntil}</p>
+            </div>
+          )}
+          {cleanPaymentTerms && cleanPaymentTerms !== "-" && (
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-600">Payment Terms</p>
+              <p className="whitespace-pre-line text-slate-800">{cleanPaymentTerms}</p>
+            </div>
+          )}
+          {cleanReference && cleanReference !== "-" && cleanReference !== cleanValidUntil && (
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-600">Ref.</p>
+              <p className="break-words text-slate-800">{cleanReference}</p>
+            </div>
+          )}
         </div>
         <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
           <h3 className="font-bold uppercase tracking-wider text-slate-950">Ship To</h3>
@@ -242,6 +283,9 @@ type TallyGSTStandardSummaryProps = {
 
 type TallyGSTStandardFooterProps = {
   company: TallyGSTStandardCompany | null;
+  terms?: string;
+  termsFontSize?: number;
+  notes?: string;
   "data-document-repeated-footer"?: boolean;
 };
 
@@ -339,6 +383,8 @@ export function TallyGSTStandardTaxSummary({
   grandTotal,
   "data-document-repeated-summary": repeatedSummary = false,
 }: TallyGSTStandardTaxSummaryProps) {
+  if (taxMode === "without-gst") return null;
+
   const breakdown = tallyGSTBreakdown(items, taxMode);
   const totalTax = taxMode === "local" ? cgst + sgst : taxMode === "interstate" ? igst : 0;
   return (
@@ -416,17 +462,23 @@ export function TallyGSTStandardTaxSummary({
 
 export function TallyGSTStandardFooter({
   company,
+  terms,
+  termsFontSize = 8.5,
+  notes,
   "data-document-repeated-footer": repeatedFooter = false,
 }: TallyGSTStandardFooterProps) {
-  const terms = (company?.termsAndConditions || "")
-    .split(/\r?\n/)
-    .map((term) => term.replace(/^\s*\d+[.)]\s*/, "").trim())
-    .filter(Boolean);
+  const termsContent = [terms, company?.termsAndConditions]
+    .map((value) => value?.trim() ?? "")
+    .filter((value, index, values) => value.length > 0 && values.indexOf(value) === index)
+    .join("\n");
+  const notesContent = notes?.trim() ?? "";
+  const hasLegalContent = Boolean(termsContent || notesContent);
+  const termsHtml = renderProductDescriptionHtml(termsContent);
 
   return (
     <section
       data-document-repeated-footer={repeatedFooter || undefined}
-      className={`grid w-full max-w-full ${terms.length > 0 ? "grid-cols-[1fr_1.35fr_1fr]" : "grid-cols-2"} border border-black bg-white text-[9px] leading-4 text-slate-900`}
+      className={`grid w-full max-w-full ${hasLegalContent ? "grid-cols-[1fr_1.35fr_1fr]" : "grid-cols-2"} border border-black bg-white text-[9px] leading-4 text-slate-900`}
       style={{ fontSize: "calc(9px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}
     >
       <div className="px-2 py-0.5" style={densityPadding(2)}>
@@ -438,12 +490,24 @@ export function TallyGSTStandardFooter({
           <p><span className="font-semibold">Bank:</span> {company?.bankName || "-"}</p>
         </div>
       </div>
-      {terms.length > 0 && (
+      {hasLegalContent && (
         <div className="border-x border-black px-2 py-0.5" style={densityPadding(2)}>
-          <h3 className="font-bold uppercase tracking-wider text-slate-950">Terms and Conditions</h3>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-4" style={densityMargin(4)}>
-            {terms.map((term, index) => <li key={`${index}-${term}`} style={index > 0 ? densityMargin(2) : undefined}>{term}</li>)}
-          </ol>
+          {termsContent && (
+            <div>
+              <h3 className="font-bold uppercase tracking-wider text-slate-950">Terms &amp; Conditions</h3>
+              <div
+                className="mt-1 whitespace-pre-line text-slate-800 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                style={{ ...densityMargin(4), fontSize: `${termsFontSize}pt`, lineHeight: 1.35 }}
+                dangerouslySetInnerHTML={{ __html: termsHtml }}
+              />
+            </div>
+          )}
+          {notesContent && (
+            <div className={termsContent ? "mt-2" : ""} style={termsContent ? densityMargin(8) : undefined}>
+              <h3 className="font-bold uppercase tracking-wider text-slate-950">Notes</h3>
+              <p className="mt-1 whitespace-pre-line text-[9px] leading-[1.35] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(9px * var(--doc-scale, 1))", lineHeight: "calc(1.35 * var(--doc-scale, 1))" }}>{notesContent}</p>
+            </div>
+          )}
         </div>
       )}
       <div className="flex flex-col items-center p-2 text-center" style={densityPadding(8)}>

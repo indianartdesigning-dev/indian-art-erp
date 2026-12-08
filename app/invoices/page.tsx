@@ -5,7 +5,10 @@ import DocumentTemplateThumbnail from "@/components/document-template-thumbnail"
 import DocumentLetterheadTemplateControls from "@/components/document-letterhead-template-controls";
 import LetterheadCalibrationPanel from "@/components/letterhead-calibration-panel";
 import DocumentPreviewPaper, { DocumentDescriptionBlock, type DocumentPreviewCalibrationApi } from "@/components/document-preview-paper";
+import { ItemDescriptionEditor } from "@/components/item-description-editor";
 import {
+  formatCompanyAddress,
+  stripRepeatedGstinPrefix,
   TallyGSTStandardFooter,
   TallyGSTStandardHeader,
   TallyGSTStandardPartyBlock,
@@ -21,7 +24,7 @@ import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculation
 import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
 import { documentUnitOptions } from "@/lib/document-units";
-import { itemDescriptionForDocument, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
+import { itemDescriptionForDocument, normalizeDocumentTermsFontSize, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
 import type { InvoicePdfData } from "@/lib/invoice-pdf";
 import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { snapshotCompany } from "@/lib/company-types";
@@ -104,6 +107,7 @@ type QuotationForConversion = DocumentPartyRepeatSettings & {
   description?: string;
   notes: string;
   terms: string;
+  termsFontSize?: number;
   templateId: QuotationTemplateId;
   letterheadSettings?: DocumentLetterheadSettings;
 };
@@ -111,6 +115,10 @@ type QuotationForConversion = DocumentPartyRepeatSettings & {
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
 type InvoicePaymentFilter = "All" | "Unpaid" | "Partially Paid" | "Paid";
 type TaxMode = "local" | "interstate" | "without-gst";
+function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
+  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst"].includes(templateId);
+}
+
 type PartyDetails = {
   name: string;
   companyName: string;
@@ -183,6 +191,7 @@ type Invoice = DocumentPartyRepeatSettings & {
   description: string;
   notes: string;
   terms: string;
+  termsFontSize?: number;
   status: InvoiceStatus;
   showGstInPrint?: boolean;
   templateId: QuotationTemplateId;
@@ -207,6 +216,7 @@ type InvoiceForm = {
   description: string;
   notes: string;
   terms: string;
+  termsFontSize: number;
   status: InvoiceStatus;
   templateId: QuotationTemplateId;
   showGstInPrint: boolean;
@@ -319,6 +329,7 @@ function blankForm(): InvoiceForm {
     description: "",
     notes: "",
     terms: "",
+    termsFontSize: 8.5,
     status: "Draft",
     templateId: "classic",
     showGstInPrint: true,
@@ -332,10 +343,13 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
   const settings = company ? {
     letterheadImage: company.letterheadImage,
     letterheadTopMarginMm: company.letterheadTopMarginMm,
+    continuationTopMarginMm: company.continuationTopMarginMm,
     letterheadBottomMarginMm: company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0),
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm,
     letterheadContentScalePercent: company.letterheadContentScalePercent,
+    showSealOnLetterhead: company.showSealOnLetterhead,
+    letterheadSealPosition: company.letterheadSealPosition,
     contentScalePercent: company.contentScalePercent ?? 100,
   } : {};
   return customLetterheadActive
@@ -676,6 +690,7 @@ export default function InvoicesPage() {
             description: quotation.description ?? "",
             notes: quotation.notes,
             terms: quotation.terms,
+            termsFontSize: normalizeDocumentTermsFontSize(quotation.termsFontSize),
             status: "Draft",
             templateId: quotation.templateId,
             letterheadSettings: quotation.letterheadSettings ?? letterheadSettingsForCompany(company),
@@ -904,6 +919,7 @@ export default function InvoicesPage() {
       description: invoice.description ?? "",
       notes: invoice.notes,
       terms: invoice.terms ?? "",
+      termsFontSize: normalizeDocumentTermsFontSize(invoice.termsFontSize),
       status: duplicate ? "Draft" : invoice.status,
       templateId: invoice.templateId,
       showGstInPrint: invoice.showGstInPrint !== false,
@@ -1045,6 +1061,7 @@ export default function InvoicesPage() {
       balanceDue: totals.balanceDue,
       notes: form.notes,
       terms: form.terms,
+      termsFontSize: form.termsFontSize,
       status: statusFromPayment(form.status, totals),
       templateId: form.templateId,
       showGstInPrint: form.showGstInPrint,
@@ -1534,13 +1551,21 @@ export default function InvoicesPage() {
   );
   const selectedInvoiceTemplate = getQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
   const isSelectedInvoiceTallyGST = selectedInvoiceTemplate.layout === "tally-gst-standard";
+  const isSelectedInvoiceStandardTemplate = hasStandardDocumentHeader(selectedInvoiceTemplate.id);
+  const selectedInvoiceCompanyName = selectedInvoice?.companySnapshot?.companyName?.trim().toLowerCase() ?? "";
   const selectedInvoiceCompany = selectedInvoice
-    ? companies.find((company) => company.id === selectedInvoice.companyId) ?? null
+    ? companies.find((company) => String(company.id) === String(selectedInvoice.companyId)
+      || (Boolean(selectedInvoiceCompanyName)
+        && company.companyName?.trim().toLowerCase() === selectedInvoiceCompanyName)) ?? null
     : null;
   const selectedInvoiceCompanyDetails = selectedInvoiceCompany
-    ?? selectedInvoice?.companySnapshot
-    ?? null;
-  const selectedInvoiceCompanyLogo = selectedInvoiceCompanyDetails?.logoUrl || selectedInvoiceCompanyDetails?.logo;
+    ? { ...(selectedInvoice?.companySnapshot ?? {}), ...selectedInvoiceCompany }
+    : selectedInvoice?.companySnapshot ?? null;
+  const selectedInvoiceCompanyLogo = selectedInvoice?.companySnapshot?.logoUrl
+    || selectedInvoice?.companySnapshot?.logo
+    || selectedInvoiceCompany?.logoUrl
+    || selectedInvoiceCompany?.logo
+    || "";
   const selectedInvoiceBankDetails = selectedInvoiceCompanyDetails
     ? [
       selectedInvoiceCompanyDetails.bankName,
@@ -1555,10 +1580,13 @@ export default function InvoicesPage() {
       ...(selectedInvoice.letterheadSettings ?? letterheadSettingsForCompany(selectedInvoiceCompany, true)),
       ...(selectedInvoiceCompany ? {
         letterheadTopMarginMm: selectedInvoiceCompany.letterheadTopMarginMm,
+        continuationTopMarginMm: selectedInvoiceCompany.continuationTopMarginMm,
         letterheadBottomMarginMm: selectedInvoiceCompany.letterheadBottomMarginMm,
         letterheadLeftPaddingMm: selectedInvoiceCompany.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: selectedInvoiceCompany.letterheadRightPaddingMm,
         letterheadContentScalePercent: selectedInvoiceCompany.letterheadContentScalePercent,
+        showSealOnLetterhead: selectedInvoiceCompany.showSealOnLetterhead,
+        letterheadSealPosition: selectedInvoiceCompany.letterheadSealPosition,
         contentScalePercent: selectedInvoiceCompany.contentScalePercent ?? 100,
       } : {}),
     })
@@ -1566,10 +1594,13 @@ export default function InvoicesPage() {
       ? defaultDocumentLetterheadSettings({
         letterheadImage: selectedInvoiceCompany.letterheadImage,
         letterheadTopMarginMm: selectedInvoiceCompany.letterheadTopMarginMm,
+        continuationTopMarginMm: selectedInvoiceCompany.continuationTopMarginMm,
         letterheadBottomMarginMm: selectedInvoiceCompany.letterheadBottomMarginMm ?? (selectedInvoiceCompany.letterheadImage ? 45 : 0),
         letterheadLeftPaddingMm: selectedInvoiceCompany.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: selectedInvoiceCompany.letterheadRightPaddingMm,
         letterheadContentScalePercent: selectedInvoiceCompany.letterheadContentScalePercent,
+        showSealOnLetterhead: selectedInvoiceCompany.showSealOnLetterhead,
+        letterheadSealPosition: selectedInvoiceCompany.letterheadSealPosition,
         contentScalePercent: selectedInvoiceCompany.contentScalePercent ?? 100,
       })
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
@@ -1580,13 +1611,18 @@ export default function InvoicesPage() {
     ...selectedInvoiceSavedLetterheadSettings,
     ...selectedInvoiceLiveCalibration,
   };
+  const updateInvoiceSealSettings = (updates: Partial<Pick<DocumentLetterheadSettings, "showSealOnLetterhead" | "letterheadSealPosition">>) => {
+    if (!selectedInvoice) return;
+    setLiveInvoiceCalibration({
+      documentNumber: selectedInvoice.invoiceNumber,
+      settings: { ...selectedInvoiceLetterheadSettings, ...updates },
+    });
+  };
   const selectedInvoicePreviewPagination = invoicePreviewPagination?.documentId === selectedInvoice?.id
     ? invoicePreviewPagination
     : null;
   const selectedInvoiceMeasuredPageCount = selectedInvoicePreviewPagination?.contentScalePercent
     === (selectedInvoiceLetterheadSettings.contentScalePercent ?? 100)
-    && selectedInvoicePreviewPagination?.contentDensityPercent
-    === (selectedInvoiceLetterheadSettings.letterheadContentScalePercent ?? 100)
     ? selectedInvoicePreviewPagination.pageCount
     : null;
   const selectedInvoiceLetterheadMode = selectedInvoice?.templateId === "custom-letterhead";
@@ -1610,20 +1646,26 @@ export default function InvoicesPage() {
           ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company, true)),
           ...(company ? {
             letterheadTopMarginMm: company.letterheadTopMarginMm,
+            continuationTopMarginMm: company.continuationTopMarginMm,
             letterheadBottomMarginMm: company.letterheadBottomMarginMm,
             letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
             letterheadRightPaddingMm: company.letterheadRightPaddingMm,
             letterheadContentScalePercent: company.letterheadContentScalePercent,
+            showSealOnLetterhead: company.showSealOnLetterhead,
+            letterheadSealPosition: company.letterheadSealPosition,
             contentScalePercent: company.contentScalePercent ?? 100,
           } : {}),
         })
         : company ? {
         letterheadImage: company.letterheadImage,
         letterheadTopMarginMm: company.letterheadTopMarginMm,
+        continuationTopMarginMm: company.continuationTopMarginMm,
         letterheadBottomMarginMm: company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0),
         letterheadLeftPaddingMm: company.letterheadLeftPaddingMm,
         letterheadRightPaddingMm: company.letterheadRightPaddingMm,
         letterheadContentScalePercent: company.letterheadContentScalePercent,
+        showSealOnLetterhead: company.showSealOnLetterhead,
+        letterheadSealPosition: company.letterheadSealPosition,
         contentScalePercent: company.contentScalePercent ?? 100,
       } : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 }),
     };
@@ -1659,7 +1701,10 @@ export default function InvoicesPage() {
             ...current.letterheadSettings,
             letterheadImage: current.letterheadSettings.letterheadImage || company?.letterheadImage || "",
             letterheadTopMarginMm: company?.letterheadTopMarginMm,
+            continuationTopMarginMm: company?.continuationTopMarginMm,
             letterheadBottomMarginMm: company?.letterheadBottomMarginMm,
+            showSealOnLetterhead: company?.showSealOnLetterhead,
+            letterheadSealPosition: company?.letterheadSealPosition,
           })
           : current.letterheadSettings,
       };
@@ -1963,7 +2008,7 @@ export default function InvoicesPage() {
                   <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={form.showPageNumbers} onChange={(event) => setForm((current) => ({ ...current, showPageNumbers: event.target.checked }))} className="h-4 w-4 accent-amber-500" />Show Page Numbers (Page 1 of X) in Print / PDF</label>
                   <label className="flex items-start gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={form.repeatPartyOnAllPages} onChange={(event) => setForm((current) => ({ ...current, repeatPartyOnAllPages: event.target.checked }))} className="mt-0.5 h-4 w-4 accent-amber-500" /><span><span className="block">Repeat Bill To &amp; Ship To on all pages</span><span className="block text-xs font-normal text-slate-500">Unchecked = 1st page only</span></span></label>
                 </div>
-                <label><span className="mb-1 block text-xs font-semibold">Terms &amp; Conditions</span><textarea rows={3} value={form.terms} onChange={(event) => setForm((current) => ({ ...current, terms: event.target.value }))} className={inputClass} /></label>
+                <label className="block"><span className="mb-1 block text-xs font-semibold">Terms &amp; Conditions</span><ItemDescriptionEditor value={form.terms} onChange={(terms) => setForm((current) => ({ ...current, terms }))} descriptionFontSize={form.termsFontSize} onDescriptionFontSizeChange={(termsFontSize) => setForm((current) => ({ ...current, termsFontSize }))} fontSizeMin={7} fontSizeMax={12} editorLabel="Terms & Conditions" placeholder="Add terms and conditions..." /></label>
                 <div className="sm:col-span-2">
                   <h3 className="mb-2 text-xs font-semibold">Invoice Design</h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{templateCards()}</div>
@@ -1991,8 +2036,10 @@ export default function InvoicesPage() {
             kind="invoice"
             documentNumber={selectedInvoice.invoiceNumber}
             tallyGSTStandard={isSelectedInvoiceTallyGST}
+            customLetterheadOverlay={selectedInvoiceLetterheadMode}
             hideTaxSummary={selectedInvoice.showGstInPrint === false}
             repeatPartyOnAllPages={selectedInvoice.repeatPartyOnAllPages === true}
+            flattenPageOneOnlyFragments={isSelectedInvoiceStandardTemplate}
             showPageNumbers={selectedInvoice.showPageNumbers !== false}
             forcePaginationMeasurement={fittingInvoiceToOnePage}
             calibrationApiRef={invoiceCalibrationApiRef}
@@ -2014,7 +2061,7 @@ export default function InvoicesPage() {
             style={{ fontFamily: selectedInvoiceTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}
           >
           {isSelectedInvoiceTallyGST ? (
-            <header data-document-page-header className="relative border-b border-slate-500">
+            <header data-document-page-header className="relative">
               <TallyGSTStandardHeader
                 title="TAX INVOICE"
                 isInvoice
@@ -2026,8 +2073,17 @@ export default function InvoicesPage() {
             </header>
           ) : <header
             data-document-page-header
-            className={`flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
-            style={{
+            className={selectedInvoiceLetterheadMode
+              ? "relative h-0 border-0 p-0"
+              : isSelectedInvoiceStandardTemplate
+                ? "relative border-b-2 bg-white px-5 py-4 sm:px-7"
+                : `flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
+            style={selectedInvoiceLetterheadMode ? undefined : isSelectedInvoiceStandardTemplate ? {
+              paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`,
+              paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)`,
+              borderBottomColor: selectedInvoiceTemplate.accent,
+              backgroundColor: "#fff",
+            } : {
               paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`,
               paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)`,
               backgroundColor: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accent : undefined,
@@ -2036,12 +2092,35 @@ export default function InvoicesPage() {
               borderLeft: selectedInvoiceTemplate.layout === "modern" ? `5px solid ${selectedInvoiceTemplate.accent}` : undefined,
             }}
           >
-            <div {...(selectedInvoiceLetterheadMode && selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={selectedInvoiceLetterheadMode ? "mt-5" : ""}>
-              {!selectedInvoiceLetterheadMode && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>}
-              <h2 className={selectedInvoiceLetterheadMode ? "mt-1 text-[11px] font-bold tracking-tight text-slate-900" : `mt-1 text-xl font-bold ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
-              <p className={selectedInvoiceLetterheadMode ? "mt-1 text-[10px] text-slate-600" : `mt-1 text-sm ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{selectedInvoiceLetterheadMode ? `Issued ${dateLabel(selectedInvoice.invoiceDate)}` : `Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
-            </div>
-            <div data-document-page-one-only data-print-exclude className="flex items-center gap-3 print:hidden"><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
+            {isSelectedInvoiceStandardTemplate ? (
+              <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
+                <div className="flex min-w-0 items-center gap-3.5">
+                  {selectedInvoiceCompanyLogo && <img src={selectedInvoiceCompanyLogo} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
+                  <div className="min-w-0 flex-1">
+                    <h1 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900">{selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</h1>
+                    <div className="mt-1 space-y-0.5 text-[9px] leading-[1.4] text-slate-700">
+                      <div className="font-semibold text-slate-800">OFFICE ADDRESS:</div>
+                      <div>{formatCompanyAddress(selectedInvoiceCompanyDetails) || "-"}</div>
+                      <p className="whitespace-nowrap">Mob.: {selectedInvoiceCompanyDetails?.mobile || "-"} | Email: {selectedInvoiceCompanyDetails?.email || "-"}</p>
+                      <p className="whitespace-nowrap">GSTIN: {stripRepeatedGstinPrefix(selectedInvoiceCompanyDetails?.gstin) || "-"} | PAN: {selectedInvoiceCompanyDetails?.pan || "-"}</p>
+                    </div>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <h2 className="text-[16px] font-extrabold uppercase tracking-widest text-slate-900">TAX INVOICE</h2>
+                  <p className="mt-1 text-[11px] font-bold text-slate-900">Invoice No.: {selectedInvoice.invoiceNumber}</p>
+                  <p className="text-[10px] text-slate-700">Dated: {dateLabel(selectedInvoice.invoiceDate)}</p>
+                  {selectedInvoice.dueDate && <p className="text-[10px] text-slate-600">Due Date: {dateLabel(selectedInvoice.dueDate)}</p>}
+                </div>
+              </div>
+            ) : !selectedInvoiceLetterheadMode && <>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>
+                <h2 className={`mt-1 text-xl font-bold ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
+                <p className={`mt-1 text-sm ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{`Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
+              </div>
+            </>}
+            <div data-document-page-one-only data-print-exclude className={`flex items-center gap-3 print:hidden ${selectedInvoiceLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`}><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
           </header>}
           {isSelectedInvoiceTallyGST ? (
             <TallyGSTStandardPartyBlock
@@ -2074,7 +2153,12 @@ export default function InvoicesPage() {
               paymentTerms={selectedInvoice.paymentTerms}
               reference={selectedInvoice.quotationNumber}
             />
-          ) : <div {...(selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 py-5 sm:grid-cols-2 ${selectedInvoiceLetterheadMode ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+          ) : <>
+            {selectedInvoiceLetterheadMode && <div data-document-page-one-only className="mb-1.5 text-slate-900" style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
+              <h2 className="text-[11px] font-bold tracking-tight">{selectedInvoice.invoiceNumber}</h2>
+              <p className="mt-0.5 text-[10px] text-slate-600">Issued {dateLabel(selectedInvoice.invoiceDate)}</p>
+            </div>}
+            <div {...(selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedInvoiceLetterheadMode ? "pt-0 pb-5" : "py-5"} sm:grid-cols-2 ${selectedInvoiceLetterheadMode || isSelectedInvoiceStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
             selectedInvoiceTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             selectedInvoiceTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
             selectedInvoiceTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
@@ -2083,11 +2167,12 @@ export default function InvoicesPage() {
             selectedInvoiceTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             ""
           }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
-            {!selectedInvoiceLetterheadMode && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{selectedInvoiceCompanyLogo && <Image src={selectedInvoiceCompanyLogo} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
-            <PartyPreview title="Bill To" party={selectedInvoice.billTo} />
-            <PartyPreview title="Ship To" party={selectedInvoice.shipTo} />
+            {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{selectedInvoiceCompanyLogo && <Image src={selectedInvoiceCompanyLogo} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
+            <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
+            <PartyPreview title="Ship To" party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
             {selectedInvoice.paymentTerms && <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms}</div>}
-          </div>}
+            </div>
+          </>}
           <DocumentDescriptionBlock
             data-document-page-one-only
             description={selectedInvoice.description}
@@ -2127,7 +2212,7 @@ export default function InvoicesPage() {
               showGstInPrint={selectedInvoice.showGstInPrint !== false}
             />
           )}
-          {isSelectedInvoiceTallyGST && selectedInvoice.showGstInPrint !== false && (
+          {isSelectedInvoiceTallyGST && selectedInvoice.showGstInPrint !== false && selectedInvoice.taxMode !== "without-gst" && (
             <TallyGSTStandardTaxSummary
               data-document-repeated-summary
               items={selectedInvoice.items.map((item) => ({
@@ -2148,9 +2233,30 @@ export default function InvoicesPage() {
               grandTotal={selectedInvoice.grandTotal}
             />
           )}
-          {isSelectedInvoiceTallyGST && <TallyGSTStandardFooter data-document-repeated-footer company={selectedInvoiceCompanyDetails} />}
+          {isSelectedInvoiceTallyGST && <TallyGSTStandardFooter data-document-repeated-footer company={selectedInvoiceCompanyDetails} terms={selectedInvoice.terms} termsFontSize={normalizeDocumentTermsFontSize(selectedInvoice.termsFontSize)} notes={selectedInvoice.notes} />}
           {!isSelectedInvoiceTallyGST && <div className="box-border grid w-full max-w-full grid-cols-[minmax(0,1fr)_320px] gap-4 pb-2" style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
-            <div className="space-y-3 text-sm">{selectedInvoice.notes && <p><strong>Notes:</strong> {selectedInvoice.notes}</p>}{selectedInvoice.terms && <p className="whitespace-pre-wrap"><strong>Terms &amp; Conditions:</strong> {selectedInvoice.terms}</p>}{!selectedInvoiceLetterheadMode && selectedInvoiceBankDetails && <div><p className="font-semibold">Bank Details</p><p>{selectedInvoiceBankDetails}</p></div>}{!selectedInvoiceLetterheadMode && selectedInvoiceCompanyDetails?.termsAndConditions && <p className="whitespace-pre-wrap"><strong>Company Terms &amp; Conditions:</strong> {selectedInvoiceCompanyDetails.termsAndConditions}</p>}</div>
+            <div className="space-y-3 text-sm">
+              {selectedInvoice.notes && <p className="whitespace-pre-line"><strong>Notes:</strong> {selectedInvoice.notes}</p>}
+              {selectedInvoice.terms && <section>
+                <div className="mb-1 font-bold text-slate-900">Terms &amp; Conditions:</div>
+                <div
+                  className="whitespace-pre-line text-slate-800 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                  style={{ fontSize: `${normalizeDocumentTermsFontSize(selectedInvoice.termsFontSize)}pt`, lineHeight: 1.35 }}
+                  dangerouslySetInnerHTML={{ __html: renderProductDescriptionHtml(selectedInvoice.terms) }}
+                />
+              </section>}
+              {!selectedInvoiceLetterheadMode && selectedInvoiceBankDetails && <div><p className="font-semibold">Bank Details</p><p>{selectedInvoiceBankDetails}</p></div>}
+              {selectedInvoiceCompanyDetails?.termsAndConditions?.trim()
+                && selectedInvoiceCompanyDetails.termsAndConditions.trim() !== selectedInvoice.terms?.trim()
+                && <section>
+                  <div className="mb-1 font-bold text-slate-900">Company Terms &amp; Conditions:</div>
+                  <div
+                    className="whitespace-pre-line text-slate-800 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4"
+                    style={{ fontSize: "8.5pt", lineHeight: 1.35 }}
+                    dangerouslySetInnerHTML={{ __html: renderProductDescriptionHtml(selectedInvoiceCompanyDetails.termsAndConditions) }}
+                  />
+                </section>}
+            </div>
             <div className="break-inside-avoid print:break-inside-avoid">
               {selectedInvoice.showGstInPrint !== false && <div className={`flex w-full max-w-full box-border flex-col ${
                 selectedInvoiceTemplate.layout === "tally-classic" ? "rounded-none border-t border-slate-200 bg-white text-xs" :
@@ -2170,16 +2276,35 @@ export default function InvoicesPage() {
                 {renderSummary("Payment Received", selectedInvoice.paymentReceived, false, selectedInvoiceTemplate.layout, true)}
                 {renderSummary("Balance Due", selectedInvoice.balanceDue, true, selectedInvoiceTemplate.layout, true)}
               </div>}
-              <div className="mt-2 flex min-h-20 justify-end">
-                {selectedInvoiceCompany?.companySealSignature && <Image src={selectedInvoiceCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />}
-              </div>
+              {selectedInvoiceLetterheadMode
+                ? selectedInvoiceLetterheadSettings.showSealOnLetterhead && (
+                  <div
+                    data-document-company-seal
+                    className={`mt-3 flex w-full ${selectedInvoiceLetterheadSettings.letterheadSealPosition === "bottom-left" ? "justify-start text-left" : "justify-end text-right"}`}
+                  >
+                    <div className={`flex flex-col ${selectedInvoiceLetterheadSettings.letterheadSealPosition === "bottom-left" ? "items-start" : "items-end"}`}>
+                      {selectedInvoiceCompany?.companySealSignature
+                        ? <Image src={selectedInvoiceCompany.companySealSignature} alt="Company seal and signature" width={320} height={160} unoptimized loading="eager" className="h-16 w-auto object-contain" />
+                        : <div aria-hidden="true" className="flex h-16 w-40 items-center justify-center rounded-sm border border-dashed border-slate-400 text-[8px] uppercase tracking-wide text-slate-500">Authorized Signatory</div>}
+                      <p className="mt-0.5 text-[9.5px] font-semibold text-slate-800">For {selectedInvoiceCompany?.companyName || selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</p>
+                    </div>
+                  </div>
+                )
+                : selectedInvoiceCompany?.companySealSignature && (
+                  <div data-document-company-seal className="mt-2 flex min-h-20 justify-end">
+                    <Image src={selectedInvoiceCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />
+                  </div>
+                )}
             </div>
           </div>}
           </DocumentPreviewPaper>
           <div data-print-exclude className="px-5 pb-5 sm:px-7">
             <LetterheadCalibrationPanel
-              key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.templateId}`}
+              key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.templateId}:${selectedInvoice.id}`}
               company={selectedInvoiceCompany}
+              activeLetterheadUrl={selectedInvoiceLetterheadSettings.letterheadImage}
+              showSealOnLetterhead={selectedInvoiceLetterheadSettings.showSealOnLetterhead === true}
+              letterheadSealPosition={selectedInvoiceLetterheadSettings.letterheadSealPosition ?? "bottom-right"}
               customLetterheadActive={selectedInvoiceLetterheadMode}
               pageCount={selectedInvoiceMeasuredPageCount}
               pageCountScalePercent={selectedInvoicePreviewPagination?.contentScalePercent ?? null}
@@ -2187,6 +2312,9 @@ export default function InvoicesPage() {
               pageCountMeasurementVersion={selectedInvoicePreviewPagination?.measurementVersion ?? 0}
               onFittingChange={setFittingInvoiceToOnePage}
               isDraggingCalibrationRef={isDraggingInvoiceCalibrationRef}
+              onLetterheadImageChange={(image) => {
+                if (selectedInvoiceLetterheadMode) invoiceCalibrationApiRef.current?.updateLetterheadImage(image);
+              }}
               onLivePreviewChange={(settings) => invoiceCalibrationApiRef.current?.updateSettings(selectedInvoiceLetterheadMode ? settings : {
                 ...settings,
                 letterheadImage: "",
@@ -2216,6 +2344,35 @@ export default function InvoicesPage() {
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedInvoice.showGstInPrint !== false} disabled={savingGstVisibility} onChange={(event) => void updateInvoiceGstVisibility(event.target.checked)} className="h-4 w-4 accent-amber-500" />Show Subtotal, GST &amp; Grand Total in Print / PDF</label>
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedInvoice.repeatPartyOnAllPages === true} disabled={savingPartyRepeatSetting} onChange={(event) => void updateInvoicePartyRepeatSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Bill/Ship To: {selectedInvoice.repeatPartyOnAllPages === true ? "All Pages" : "1st Page Only"}</span></label>
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedInvoice.showPageNumbers !== false} disabled={!previewingDraft && savingPageNumberSetting} onChange={(event) => void updateInvoicePageNumberSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Page Numbers</span></label>
+              {selectedInvoiceLetterheadMode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={selectedInvoiceLetterheadSettings.showSealOnLetterhead === true}
+                      onChange={(event) => updateInvoiceSealSettings({ showSealOnLetterhead: event.target.checked })}
+                      className="h-4 w-4 accent-amber-500"
+                    />
+                    Company Seal in Print / PDF
+                    <span className="text-slate-500">{selectedInvoiceLetterheadSettings.showSealOnLetterhead ? "Yes" : "No"}</span>
+                  </label>
+                  {selectedInvoiceLetterheadSettings.showSealOnLetterhead && (
+                    <div role="group" aria-label="Company seal position" className="flex gap-1">
+                      {(["bottom-left", "bottom-right"] as const).map((position) => (
+                        <button
+                          key={position}
+                          type="button"
+                          aria-pressed={selectedInvoiceLetterheadSettings.letterheadSealPosition === position}
+                          onClick={() => updateInvoiceSealSettings({ letterheadSealPosition: position })}
+                          className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${selectedInvoiceLetterheadSettings.letterheadSealPosition === position ? "border-amber-500 bg-amber-50 text-slate-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
+                        >
+                          {position === "bottom-left" ? "Bottom Left" : "Bottom Right"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
           </footer>
@@ -2225,6 +2382,15 @@ export default function InvoicesPage() {
   );
 }
 
-function PartyPreview({ title, party }: { title: string; party: PartyDetails | ShipToDetails }) {
-  return <div><p className="text-xs font-semibold uppercase text-slate-400">{title}</p><p className="mt-1 font-semibold">{party.name || "-"}</p>{party.companyName && <p className="text-sm text-slate-600">{party.companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{party.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {party.gstin}</p>}</div>;
+function PartyPreview({
+  title,
+  party,
+  cleanGstin = false,
+}: {
+  title: string;
+  party: PartyDetails | ShipToDetails;
+  cleanGstin?: boolean;
+}) {
+  const gstin = cleanGstin ? stripRepeatedGstinPrefix(party.gstin) : party.gstin;
+  return <div><p className="text-xs font-semibold uppercase text-slate-400">{title}</p><p className="mt-1 font-semibold">{party.name || "-"}</p>{party.companyName && <p className="text-sm text-slate-600">{party.companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
 }

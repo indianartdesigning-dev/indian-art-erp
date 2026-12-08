@@ -20,10 +20,13 @@ export const initialCompany: CompanyProfile = {
   companySealSignature: "",
   letterheadImage: "",
   letterheadTopMarginMm: 0,
+  continuationTopMarginMm: 44,
   letterheadBottomMarginMm: 0,
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
+  showSealOnLetterhead: false,
+  letterheadSealPosition: "bottom-right",
   contentScalePercent: 100,
   businessType: "Advertising & Signage Services",
   taglineBusinessType: "Advertising & Signage Services",
@@ -76,6 +79,8 @@ export function ensureCompanyFiles() {
 function normalizeCompany(entry: unknown): CompanyProfile {
   const company = entry as Partial<CompanyProfile>;
   const code = String(company.code || "COMP");
+  const topMarginMm = Number(company.letterheadTopMarginMm ?? 0);
+  const savedContinuationTopMarginMm = Number(company.continuationTopMarginMm);
   return {
     ...company,
     id: Number(company.id),
@@ -86,11 +91,19 @@ function normalizeCompany(entry: unknown): CompanyProfile {
     logoUrl: String(company.logoUrl ?? ""),
     companySealSignature: String(company.companySealSignature ?? ""),
     letterheadImage: String(company.letterheadImage ?? ""),
-    letterheadTopMarginMm: Number(company.letterheadTopMarginMm ?? 0),
+    letterheadTopMarginMm: topMarginMm,
+    continuationTopMarginMm: company.continuationTopMarginMm !== undefined
+      && Number.isFinite(savedContinuationTopMarginMm)
+      && savedContinuationTopMarginMm >= 44
+      && savedContinuationTopMarginMm <= 90
+      ? savedContinuationTopMarginMm
+      : Math.min(90, Math.max(Number.isFinite(topMarginMm) ? topMarginMm : 0, 44)),
     letterheadBottomMarginMm: Number(company.letterheadBottomMarginMm ?? (company.letterheadImage ? 45 : 0)),
     letterheadLeftPaddingMm: Number(company.letterheadLeftPaddingMm ?? 15),
     letterheadRightPaddingMm: Number(company.letterheadRightPaddingMm ?? 15),
     letterheadContentScalePercent: Number(company.letterheadContentScalePercent ?? 100),
+    showSealOnLetterhead: company.showSealOnLetterhead === true,
+    letterheadSealPosition: company.letterheadSealPosition === "bottom-left" ? "bottom-left" : "bottom-right",
     contentScalePercent: Number(company.contentScalePercent ?? 100),
     businessType: String(company.businessType ?? company.taglineBusinessType ?? ""),
     taglineBusinessType: String(company.taglineBusinessType ?? company.businessType ?? ""),

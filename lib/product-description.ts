@@ -142,6 +142,13 @@ export function normalizeProductDescriptionFontSizes(value: string | null | unde
   return sanitizeProductDescriptionHtml(value, false, false);
 }
 
+export function normalizeDocumentTermsFontSize(value: unknown) {
+  if (value === undefined || value === null || value === "") return 8.5;
+  const parsedSize = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsedSize)) return 8.5;
+  return Math.min(12, Math.max(7, Math.round(parsedSize * 2) / 2));
+}
+
 export function itemDescriptionForDocument(
   itemDescription: string | undefined,
   productDescription: string | undefined,

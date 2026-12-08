@@ -25,7 +25,6 @@ function prerequisiteIsValid(action: JarvisActionPreview, step: JarvisActionPrer
   if (step.entity === "client") {
     return step.binding.target === "clientId"
       && String(step.exactChanges.name ?? step.exactChanges.company ?? "").trim().length > 0
-      && String(step.exactChanges.mobile ?? "").trim().length > 0
       && ["/api/quotations", "/api/invoices", "/api/work-management", "/api/tracking", "/api/service-tickets", "/api/amc", "/api/gsb-amc", "/api/final-work-records", "/api/site-survey", "/api/installations"].includes(action.route);
   }
   if (step.entity !== "product" || step.binding.target !== "itemProductId"

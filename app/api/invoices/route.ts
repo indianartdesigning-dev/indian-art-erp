@@ -12,6 +12,7 @@ import { documentItemSearchText } from "@/lib/document-item-search";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 import { normalizeShipTo, type ShipToDetails } from "@/lib/ship-to";
+import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
 type TaxMode = "local" | "interstate" | "without-gst";
@@ -87,6 +88,7 @@ type Invoice = DocumentPartyRepeatSettings & {
   description: string;
   notes: string;
   terms: string;
+  termsFontSize?: number;
   status: InvoiceStatus;
   showGstInPrint?: boolean;
   templateId: string;
@@ -124,6 +126,7 @@ type QuoteConversionRecord = {
   taxMode?: TaxMode;
   notes?: string;
   terms?: string;
+  termsFontSize?: number;
   description?: string;
   templateId?: string;
   letterheadSettings?: DocumentLetterheadSettings;
@@ -336,7 +339,8 @@ function normalizeInvoice(
     balanceDue,
     description: String(data.description ?? "").trim(),
     notes: String(data.notes ?? "").trim(),
-    terms: String(data.terms ?? "").trim(),
+    terms: sanitizeProductDescriptionHtml(String(data.terms ?? "").trim()),
+    termsFontSize: normalizeDocumentTermsFontSize(data.termsFontSize),
     status,
     showGstInPrint: data.showGstInPrint !== false,
     repeatPartyOnAllPages: data.repeatPartyOnAllPages === true,
@@ -456,6 +460,7 @@ export async function POST(request: Request) {
       paymentReceived: 0,
       notes: String(quotation.notes ?? ""),
       terms: String(quotation.terms ?? ""),
+      termsFontSize: normalizeDocumentTermsFontSize(quotation.termsFontSize),
       description: String(quotation.description ?? ""),
       status: "Draft",
       templateId: String(quotation.templateId ?? data.templateId ?? "classic"),

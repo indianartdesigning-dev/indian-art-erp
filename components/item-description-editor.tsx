@@ -4,7 +4,6 @@ import { useEffect, useRef } from "react";
 import { renderProductDescriptionHtml, sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 const toolbarButtonClass = "rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100";
-const fontSizeOptions = Array.from({ length: 16 }, (_, index) => 6.5 + index * 0.5);
 
 function formatFontSize(size: number) {
   return `${size}pt`;
@@ -16,16 +15,28 @@ export function ItemDescriptionEditor({
   descriptionFontSize = 8.5,
   onDescriptionFontSizeChange,
   focusRequest = 0,
+  fontSizeMin = 6.5,
+  fontSizeMax = 14,
+  editorLabel = "Item description",
+  placeholder = "Add item specifications...",
 }: {
   value: string;
   onChange: (value: string) => void;
   descriptionFontSize?: number;
   onDescriptionFontSizeChange: (fontSize: number) => void;
   focusRequest?: number;
+  fontSizeMin?: number;
+  fontSizeMax?: number;
+  editorLabel?: string;
+  placeholder?: string;
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const lastFocusRequest = useRef(focusRequest);
   const savedRangeRef = useRef<Range | null>(null);
+  const fontSizeOptions = Array.from(
+    { length: Math.floor((fontSizeMax - fontSizeMin) * 2) + 1 },
+    (_, index) => fontSizeMin + index * 0.5,
+  );
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -63,7 +74,7 @@ export function ItemDescriptionEditor({
   const applyFontSize = (requestedSize: number) => {
     const editor = editorRef.current;
     if (!editor) return;
-    const fontSize = Math.min(14, Math.max(6.5, Math.round(requestedSize * 2) / 2));
+    const fontSize = Math.min(fontSizeMax, Math.max(fontSizeMin, Math.round(requestedSize * 2) / 2));
     const selection = window.getSelection();
     const currentRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const savedRange = savedRangeRef.current && editor.contains(savedRangeRef.current.commonAncestorContainer)
@@ -121,11 +132,11 @@ export function ItemDescriptionEditor({
         <button type="button" aria-label="Normal" title="Normal" onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("removeFormat")} className={toolbarButtonClass}>Normal</button>
         <button type="button" aria-label="Bullets" title="Bullets" onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("insertUnorderedList")} className={toolbarButtonClass}>• Bullets</button>
         <span aria-hidden="true" className="mx-0.5 h-5 border-l border-slate-300" />
-        <span className="sr-only">Description font size</span>
-        <button type="button" aria-label="Decrease description font size" title="Decrease description font size" onMouseDown={(event) => event.preventDefault()} onClick={() => applyFontSize(descriptionFontSize - 0.5)} className={`${toolbarButtonClass} px-1.5`}>A-</button>
+        <span className="sr-only">{editorLabel} font size</span>
+        <button type="button" aria-label={`Decrease ${editorLabel.toLowerCase()} font size`} title={`Decrease ${editorLabel.toLowerCase()} font size`} onMouseDown={(event) => event.preventDefault()} onClick={() => applyFontSize(descriptionFontSize - 0.5)} className={`${toolbarButtonClass} px-1.5`}>A-</button>
         <select
-          aria-label="Description font size"
-          title="Description font size"
+          aria-label={`${editorLabel} font size`}
+          title={`${editorLabel} font size`}
           value={descriptionFontSize}
           onMouseDown={rememberSelection}
           onChange={(event) => applyFontSize(Number(event.target.value))}
@@ -133,7 +144,7 @@ export function ItemDescriptionEditor({
         >
           {fontSizeOptions.map((size) => <option key={size} value={size}>{formatFontSize(size)}</option>)}
         </select>
-        <button type="button" aria-label="Increase description font size" title="Increase description font size" onMouseDown={(event) => event.preventDefault()} onClick={() => applyFontSize(descriptionFontSize + 0.5)} className={`${toolbarButtonClass} px-1.5`}>A+</button>
+        <button type="button" aria-label={`Increase ${editorLabel.toLowerCase()} font size`} title={`Increase ${editorLabel.toLowerCase()} font size`} onMouseDown={(event) => event.preventDefault()} onClick={() => applyFontSize(descriptionFontSize + 0.5)} className={`${toolbarButtonClass} px-1.5`}>A+</button>
       </div>
       <div className="relative">
         <div
@@ -141,7 +152,7 @@ export function ItemDescriptionEditor({
           contentEditable
           suppressContentEditableWarning
           role="textbox"
-          aria-label="Item description"
+          aria-label={editorLabel}
           aria-multiline="true"
           onInput={updateValue}
           onMouseUp={rememberSelection}
@@ -155,7 +166,7 @@ export function ItemDescriptionEditor({
           style={{ fontSize: formatFontSize(descriptionFontSize), lineHeight: 1.25 }}
           className="min-h-16 whitespace-pre-wrap break-words px-2.5 py-2 text-xs leading-5 text-slate-700 outline-none [&_strong]:font-semibold [&_b]:font-semibold [&_strong]:text-slate-900 [&_b]:text-slate-900 [&_ul]:list-outside [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-outside [&_ol]:list-decimal [&_ol]:pl-4"
         />
-        {isEmpty && <span aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 text-xs text-slate-400">Add item specifications...</span>}
+        {isEmpty && <span aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 text-xs text-slate-400">{placeholder}</span>}
       </div>
     </div>
   );

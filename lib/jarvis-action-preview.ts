@@ -38,7 +38,7 @@ const entities: readonly Entity[] = [
   { key: "clients", label: "client", route: "/api/clients", module: "Clients", aliases: /\b(?:clients?|customers?|parties)\b|ग्राहक|क्लाइंट/iu },
   { key: "vendors", label: "vendor", route: "/api/vendors", module: "Vendors", aliases: /\bvendors?\b|विक्रेता/iu },
   { key: "suppliers", label: "supplier", route: "/api/suppliers", module: "Suppliers", aliases: /\bsuppliers?\b|आपूर्तिकर्ता/iu },
-  { key: "products", label: "product", route: "/api/products", module: "Products", aliases: /\b(?:products?|items?)\b|उत्पाद/iu },
+  { key: "products", label: "product", route: "/api/products", module: "Products", aliases: /\b(?:products?|items?)\b|उत्पाद|प्रोडक्ट/iu },
   { key: "expenses", label: "expense", route: "/api/expenses", module: "Expenses", aliases: /\bexpenses?\b|खर्च|व्यय/iu },
   { key: "workManagement", label: "task", route: "/api/work-management", module: "Work Management", aliases: /\b(?:tasks?|work\s+items?|assignments?|projects?)\b|कार्य|टास्क/iu },
   { key: "crmSales", label: "CRM and sales record", route: "/api/crm-sales", module: "CRM & Sales", aliases: /\b(?:crm|lead|leads|sales\s+record)\b|लीड/iu },
@@ -62,6 +62,9 @@ function isRecord(value: unknown): value is JsonRecord {
 
 function normalizeText(value: string) {
   return normalizeJarvisIntent(value)
+    .replace(/\bunite\b/giu, "unit")
+    .replace(/\bred(?=\s*(?:(?:is|hai|hain|of|at|:|=|-)\s*)?(?:₹|rs\.?\s*|inr\s*|rupees?\s*)?\d)/giu, "rate")
+    .replace(/\b(?:रेट|रेड)(?=\s*\d)/gu, "rate")
     .replace(/\b(?:regioan|regiona)\b/g, "regional")
     .replace(/\b(?:bhoal|hbopal)\b/g, "bhopal");
 }
@@ -94,11 +97,14 @@ function detectFollowUpAction(message: string, history: Array<{ role: string; co
   const assistantIndex = history.map((turn) => turn.role).lastIndexOf("assistant");
   if (assistantIndex < 1) return message;
   const lastAssistant = history[assistantIndex].content;
-  if (!/\b(?:provide|share|enter|need|required|please|mobile|phone|category|unit|assignee|department)\b|चाहिए|भेजिए|बताइए/iu.test(lastAssistant)) {
-    return message;
-  }
   const previousUser = history.slice(0, assistantIndex).reverse().find((turn) => turn.role === "user");
   if (!previousUser || !detectOperation(previousUser.content) || !detectEntity(normalizeText(previousUser.content))) return message;
+  const previousEntity = detectEntity(normalizeText(previousUser.content));
+  const productPreviewFollowUp = previousEntity?.key === "products" && /\bpreview\b|preview/iu.test(lastAssistant);
+  if (!productPreviewFollowUp
+    && !/\b(?:provide|share|enter|need|required|please|mobile|phone|category|unit|assignee|department)\b|चाहिए|भेजिए|बताइए/iu.test(lastAssistant)) {
+    return message;
+  }
   return `${previousUser.content}\n${message}`;
 }
 
@@ -160,9 +166,9 @@ function extractEntityName(message: string, entity: Entity) {
   if (!match || match.index === undefined) return "";
   let candidate = searchable.slice(match.index + match[0].length);
   candidate = candidate
-    .replace(/^\s*(?:[-,:]\s*)?(?:(?:please|kindly|new|add|ad|create|make|prepare|generate|record|update|edit|change|modify|kare|karo|kar|do|bana|banao|banaiye|banado|jodo|daalo)\s+)+/iu, "")
+    .replace(/^\s*(?:[-,:]\s*)?(?:(?:please|kindly|new|add|ad|create|make|prepare|generate|record|update|edit|change|modify|kare|karo|kar|do|bana|banao|banaiye|banado|jodo|daalo|of)\s+)+/iu, "")
     .replace(/^\s*(?:name|company|is|called|named|as)\s*(?::|=|-)?\s*/iu, "")
-    .replace(/\b(?:mobile|phone|contact|email|address|city|branch|regional\s+office|gstin|pan|category|unit|rate|amount|quantity|qty|pieces|pcs|nos|gst|tax|phone|at|in)\b[\s\S]*$/iu, "")
+    .replace(/\b(?:mobile|phone|contact|email|address|city|branch|regional\s+office|gstin|pan|category|cat|unit|unite|rate|red|rat|price|cost|amount|quantity|qty|pieces?|pcs?|pc|nos|no\.?|sq\.?\s*(?:ft|feet|foot|inch|inches|m)|sqft|sqinch|inch(?:es)?|mm|running\s*ft|rft|job|service|ls|gst|tax|phone|at|in)\b[\s\S]*$/iu, "")
     .replace(/[\s,;:|()—-]+$/gu, "")
     .trim();
   if (!candidate || candidate.length > 100) return "";
@@ -199,11 +205,44 @@ function explicitCategory(message: string) {
 }
 
 function explicitUnit(message: string) {
-  const unit = extractCueValue(message, /\bunit\b\s*(?::|=)?\s*/iu, "category|rate|amount|gst|tax|quantity|qty|description");
-  if (unit) return titleCase(unit);
-  if (/\b(?:sq\.?\s*ft|sqft|square\s*feet)\b/iu.test(message)) return "Sq.ft";
-  if (/\b(?:sq\.?\s*m|sqm|square\s*met(?:er|re)s?)\b/iu.test(message)) return "Sq.m";
-  if (/\b(?:per\s+(?:piece|peace|pc)|each|pieces?|peace|pcs?)\b/iu.test(message)) return "Nos";
+  const normalized = normalizeText(message);
+  const unit = extractCueValue(normalized, /\bunit\b\s*(?::|=|-)?\s*/iu, "category|cat|rate|amount|gst|tax|quantity|qty|description");
+  const canonical = canonicalUnit(unit);
+  if (canonical) return canonical;
+  const spokenUnits = [
+    /\b(?:sq\.?\s*(?:inch(?:es)?|inches)|sqinch|square\s+inches?)\b/iu,
+    /\b(?:sq\.?\s*(?:ft|feet|foot)|sqft|square\s+feet|square\s+foot)\b/iu,
+    /\b(?:sq\.?\s*(?:m|meters?|metres?)|sqm|square\s*(?:meters?|metres?))\b/iu,
+    /\b(?:running\s*(?:ft|feet)|rft)\b/iu,
+    /\b(?:lump\s+sum|ls)\b/iu,
+    /\b(?:nos?|pieces?|pcs?|pc)\b/iu,
+    /\b(?:inches?|inch|in)\b/iu,
+    /\bmm\b/iu,
+    /\bjob\b/iu,
+    /\bservice\b/iu,
+  ];
+  for (const pattern of spokenUnits) {
+    const match = normalized.match(pattern);
+    if (match) {
+      const value = canonicalUnit(match[0]);
+      if (value) return value;
+    }
+  }
+  return "";
+}
+
+function canonicalUnit(value: string) {
+  const normalized = normalizeText(value).toLocaleLowerCase().replace(/[.\s-]+/g, "");
+  if (/^(?:nos?|pieces?|pcs?|pc)$/.test(normalized)) return "Nos";
+  if (/^(?:sqft|squarefeet|squarefoot|sqfeet|sqfoot)$/.test(normalized)) return "Sq.ft";
+  if (/^(?:sqinch|sqinches|squareinch|squareinches)$/.test(normalized)) return "Sq.inch";
+  if (/^(?:sqm|squaremeters?|squaremetres?)$/.test(normalized)) return "Sq.m";
+  if (/^(?:inch|inches|in)$/.test(normalized)) return "Inch";
+  if (normalized === "mm") return "mm";
+  if (/^(?:runningft|rft|runningfeet)$/.test(normalized)) return "Running Ft";
+  if (normalized === "job") return "Job";
+  if (normalized === "service") return "Service";
+  if (/^(?:ls|lumpsum)$/.test(normalized)) return "LS";
   return "";
 }
 
@@ -213,6 +252,38 @@ function explicitNumber(message: string, cue: RegExp) {
   if (!value) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function explicitRate(message: string) {
+  const number = "[\\d,]+(?:\\.\\d+)?";
+  const cuePattern = /\b(?:sales\s+rate|rate|red|rat|price|cost)\b/giu;
+  let cue: RegExpExecArray | null;
+  while ((cue = cuePattern.exec(message)) !== null) {
+    const prefix = message.slice(Math.max(0, cue.index - 16), cue.index);
+    if (/\b(?:gst|tax|purchase)\s*$/iu.test(prefix)) continue;
+    const before = message.slice(0, cue.index).match(new RegExp(`(${number})\\s*$`, "iu"))?.[1];
+    const after = message.slice(cue.index + cue[0].length)
+      .match(new RegExp(`^\\s*(?:(?:is|hai|hain|of|at|to|:|=|-)\\s*)?(?:₹|rs\\.?|inr|rupees?)?\\s*(${number})`, "iu"))?.[1];
+    const raw = after ?? before;
+    if (raw !== undefined) {
+      const value = Number(raw.replace(/,/g, ""));
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    }
+  }
+  const currencyMatch = message.match(new RegExp(
+    `(?:₹|rs\\.?|inr|rupees?)\\s*(${number})|(${number})\\s*(?:₹|rs\\.?|inr|rupees?)(?![\\p{L}\\p{N}])`,
+    "iu",
+  ));
+  const rawCurrency = currencyMatch?.[1] ?? currencyMatch?.[2];
+  if (rawCurrency !== undefined) {
+    const value = Number(rawCurrency.replace(/,/g, ""));
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  const hindiMatch = message.match(new RegExp(`(?:रेट|रेड)\\s*(${number})|(${number})\\s*(?:रेट|रेड)`, "iu"));
+  const rawHindi = hindiMatch?.[1] ?? hindiMatch?.[2];
+  if (rawHindi === undefined) return null;
+  const value = Number(rawHindi.replace(/,/g, ""));
+  return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function indiaToday(offsetDays = 0) {
@@ -275,14 +346,6 @@ function makeClientPreview(message: string, entity: Entity, operation: "create" 
         "What is the client or company name?",
         "Client/company ka naam kya hai?",
         "क्लाइंट या कंपनी का नाम बताइए।",
-        entity.module);
-    }
-    if (!mobile) {
-      const location = branch ? ` (${branch.address})` : "";
-      return answer(message,
-        `I identified ${name}${location}. Please provide the client's mobile number; the ERP requires it before I can prepare the approval preview.`,
-        `${name}${location} client ke liye mobile number bhejiye; preview banane ke liye yeh zaroori hai.`,
-        `${name}${location} क्लाइंट के लिए मोबाइल नंबर बताइए; preview बनाने के लिए यह आवश्यक है।`,
         entity.module);
     }
     const email = extractEmail(message);
@@ -358,32 +421,29 @@ function makeVendorPreview(message: string, entity: Entity, operation: "create" 
 function makeProductPreview(message: string, entity: Entity, operation: "create" | "update", context: JarvisContextSnapshot): ActionResult {
   if (operation === "create") {
     const name = extractEntityName(message, entity);
-    const category = explicitCategory(message);
-    const unit = explicitUnit(message);
-    const missing = [
-      !name ? "product name" : "",
-      !category ? "product category" : "",
-      !unit ? "unit (for example, Nos or Sq.ft)" : "",
-    ].filter(Boolean);
-    if (missing.length) {
+    if (!name) {
       return answer(message,
-        `To prepare the product preview, please provide ${missing.join(", ")}.`,
-        `Product preview ke liye ${missing.join(", ")} bhejiye.`,
-        `उत्पाद preview के लिए ${missing.join(", ")} बताइए।`,
+        "What is the product name?",
+        "Product ka naam kya hai?",
+        "उत्पाद का नाम बताइए।",
         entity.module);
     }
-    const salesRate = explicitNumber(message, /\b(?:sales?\s+)?rate\b\s*(?:is|of|:|=|-)?\s*(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/iu);
+    const category = explicitCategory(message) || "General";
+    const unit = explicitUnit(message) || "Nos";
+    const salesRate = explicitRate(message);
     const purchaseRate = explicitNumber(message, /\bpurchase\s+rate\b\s*(?:is|of|:|=|-)?\s*(?:₹|rs\.?\s*)?([\d,]+(?:\.\d+)?)/iu);
     const gst = explicitNumber(message, /\b(?:gst|tax)\b\s*(?:is|of|:|=|-)?\s*([\d.]+)\s*%?/iu);
+    const hsn = extractCueValue(message, /\b(?:hsn(?:\s+code)?)\b\s*(?::|=|-)?\s*/iu, "description|category|unit|rate|gst|tax");
+    const description = extractCueValue(message, /\bdescription\b\s*(?::|=|-)?\s*/iu, "category|unit|rate|gst|tax|hsn");
     const body: JsonRecord = {
       name,
       category,
       unit,
-      description: "",
+      description,
       purchaseRate: purchaseRate ?? 0,
       salesRate: salesRate ?? 0,
-      gst: gst ?? 0,
-      hsn: "",
+      gst: gst ?? 18,
+      hsn,
       active: true,
       stockTracked: false,
       reorderLevel: 0,
@@ -626,9 +686,9 @@ function updateFieldValue(message: string, type: "client" | "vendor" | "product"
     ],
     product: [
       { key: "purchaseRate", label: "purchase rate", pattern: /\bpurchase\s+rate\b/iu, numeric: true },
-      { key: "salesRate", label: "sales rate", pattern: /\b(?:sales\s+)?rate\b/iu, numeric: true },
-      { key: "category", label: "category", pattern: /\bcategory\b/iu },
-      { key: "unit", label: "unit", pattern: /\bunit\b/iu },
+      { key: "salesRate", label: "sales rate", pattern: /\b(?:(?:sales\s+)?rate|red|rat|price|cost)\b/iu, numeric: true },
+      { key: "category", label: "category", pattern: /\b(?:category|cat)\b/iu },
+      { key: "unit", label: "unit", pattern: /\b(?:unit|unite)\b/iu },
       { key: "gst", label: "GST rate", pattern: /\b(?:gst|tax)\b/iu, numeric: true },
       { key: "description", label: "description", pattern: /\bdescription\b/iu },
     ],
@@ -652,8 +712,16 @@ function updateFieldValue(message: string, type: "client" | "vendor" | "product"
     return value ? { key: selected.field.key, label: selected.field.label, value } : null;
   }
   if (selected.field.numeric) {
+    if (selected.field.key === "salesRate") {
+      const value = explicitRate(message);
+      return value === null ? null : { key: selected.field.key, label: selected.field.label, value };
+    }
     const value = Number(rawValue.match(/[\d,]+(?:\.\d+)?/)?.[0]?.replace(/,/g, ""));
     return Number.isFinite(value) ? { key: selected.field.key, label: selected.field.label, value } : null;
+  }
+  if (selected.field.key === "unit") {
+    const value = canonicalUnit(rawValue);
+    return value ? { key: selected.field.key, label: selected.field.label, value } : null;
   }
   return rawValue ? { key: selected.field.key, label: selected.field.label, value: titleCase(rawValue) } : null;
 }

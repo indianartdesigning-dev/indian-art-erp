@@ -15,6 +15,7 @@ import {
 import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { isQuotationTemplateId, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/ship-to";
+import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
@@ -79,6 +80,7 @@ type Quotation = DocumentPartyRepeatSettings & {
   description: string;
   notes: string;
   terms: string;
+  termsFontSize?: number;
   status: QuotationStatus;
   paymentStatus?: PaymentStatus;
   paymentStatusFromInvoice?: boolean;
@@ -298,7 +300,8 @@ function normalizeQuotation(
     grandTotal: money(taxableAmount + cgst + sgst + igst),
     description: String(data.description ?? "").trim(),
     notes: String(data.notes ?? "").trim(),
-    terms: String(data.terms ?? "").trim(),
+    terms: sanitizeProductDescriptionHtml(String(data.terms ?? "").trim()),
+    termsFontSize: normalizeDocumentTermsFontSize(data.termsFontSize),
     status,
     paymentStatus: data.paymentStatus === "Paid" ? "Paid" : "Unpaid",
     convertedInvoiceId: Number(data.convertedInvoiceId) || null,

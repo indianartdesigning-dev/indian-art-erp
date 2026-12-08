@@ -1,50 +1,63 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
-import { calibratedContentScale, type CompanyProfile } from "@/lib/company-types";
+import type { CompanyProfile } from "@/lib/company-types";
 
 type LetterheadSettings = Required<Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
+  | "continuationTopMarginMm"
   | "letterheadBottomMarginMm"
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
+  | "showSealOnLetterhead"
+  | "letterheadSealPosition"
   | "contentScalePercent"
 >>;
 
 const defaultSettings: LetterheadSettings = {
   letterheadImage: "",
   letterheadTopMarginMm: 0,
+  continuationTopMarginMm: 44,
   letterheadBottomMarginMm: 0,
   letterheadLeftPaddingMm: 15,
   letterheadRightPaddingMm: 15,
   letterheadContentScalePercent: 100,
+  showSealOnLetterhead: false,
+  letterheadSealPosition: "bottom-right",
   contentScalePercent: 100,
 };
 
 const controlClass = "w-full accent-amber-500";
 const numberClass = "w-20 rounded-md border border-slate-300 px-2 py-1.5 text-sm tabular-nums";
 
-function settingsForCompany(company: CompanyProfile | null, customLetterheadActive: boolean): LetterheadSettings {
+function settingsForCompany(
+  company: CompanyProfile | null,
+  customLetterheadActive: boolean,
+  activeLetterheadUrl: string,
+): LetterheadSettings {
   if (!company) {
     return customLetterheadActive
-      ? { ...defaultSettings, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
+      ? { ...defaultSettings, letterheadImage: activeLetterheadUrl, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
       : defaultSettings;
   }
-  const letterheadImage = company.letterheadImage ?? "";
+  const topMarginMm = customLetterheadActive
+    ? company.letterheadTopMarginMm ?? 38
+    : company.letterheadTopMarginMm ?? 0;
   const settings = {
-    letterheadImage,
-    letterheadTopMarginMm: customLetterheadActive
-      ? company.letterheadTopMarginMm ?? 38
-      : company.letterheadTopMarginMm ?? 0,
+    letterheadImage: activeLetterheadUrl,
+    letterheadTopMarginMm: topMarginMm,
+    continuationTopMarginMm: company.continuationTopMarginMm ?? Math.max(topMarginMm, 44),
     letterheadBottomMarginMm: customLetterheadActive
       ? company.letterheadBottomMarginMm ?? 15
-      : company.letterheadBottomMarginMm ?? (letterheadImage ? 45 : 0),
+      : company.letterheadBottomMarginMm ?? (activeLetterheadUrl ? 45 : 0),
     letterheadLeftPaddingMm: company.letterheadLeftPaddingMm ?? 15,
     letterheadRightPaddingMm: company.letterheadRightPaddingMm ?? 15,
-    letterheadContentScalePercent: company.letterheadContentScalePercent ?? 100,
+    letterheadContentScalePercent: 100,
+    showSealOnLetterhead: company.showSealOnLetterhead === true,
+    letterheadSealPosition: company.letterheadSealPosition === "bottom-left" ? "bottom-left" as const : "bottom-right" as const,
     contentScalePercent: company.contentScalePercent ?? 100,
   };
   return settings;
@@ -52,8 +65,12 @@ function settingsForCompany(company: CompanyProfile | null, customLetterheadActi
 
 export default function LetterheadCalibrationPanel({
   company,
+  activeLetterheadUrl,
   onSaved,
   onChange,
+  onLetterheadImageChange,
+  showSealOnLetterhead,
+  letterheadSealPosition,
   pageCount,
   pageCountScalePercent,
   pageCountDensityPercent,
@@ -66,8 +83,12 @@ export default function LetterheadCalibrationPanel({
   customLetterheadActive,
 }: {
   company: CompanyProfile | null;
+  activeLetterheadUrl: string;
   onSaved: (company: CompanyProfile) => void;
   onChange: (settings: LetterheadSettings) => void;
+  onLetterheadImageChange: (letterheadImage: string) => void;
+  showSealOnLetterhead: boolean;
+  letterheadSealPosition: "bottom-left" | "bottom-right";
   pageCount: number | null;
   pageCountScalePercent: number | null;
   pageCountDensityPercent: number | null;
@@ -79,7 +100,10 @@ export default function LetterheadCalibrationPanel({
   isDraggingCalibrationRef: { current: boolean };
   customLetterheadActive: boolean;
 }) {
-  const [settings, setSettings] = useState<LetterheadSettings>(() => settingsForCompany(company, customLetterheadActive));
+  const [settings, setSettings] = useState<LetterheadSettings>(() =>
+    settingsForCompany(company, customLetterheadActive, activeLetterheadUrl)
+  );
+  const [scaleInputDraft, setScaleInputDraft] = useState(String(settings.contentScalePercent));
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const changeTimer = useRef<number | null>(null);
@@ -95,15 +119,34 @@ export default function LetterheadCalibrationPanel({
     onFittingChange(false);
   }, [isDraggingCalibrationRef, onFittingChange]);
 
-  const applySettings = useCallback((nextSettings: LetterheadSettings, immediate = false) => {
-    settingsRef.current = nextSettings;
-    setSettings(nextSettings);
-    onLivePreviewChange(nextSettings);
+  useEffect(() => {
+    setSettings((current) => {
+      if (current.showSealOnLetterhead === showSealOnLetterhead
+        && current.letterheadSealPosition === letterheadSealPosition) return current;
+      const next = { ...current, showSealOnLetterhead, letterheadSealPosition };
+      settingsRef.current = next;
+      return next;
+    });
+  }, [letterheadSealPosition, showSealOnLetterhead]);
+
+  useEffect(() => {
+    setScaleInputDraft(String(settings.contentScalePercent));
+  }, [settings.contentScalePercent]);
+
+  const applySettings = useCallback((nextSettings: LetterheadSettings, immediate = false, allowLetterheadChange = false) => {
+    const safeSettings = {
+      ...nextSettings,
+      letterheadImage: allowLetterheadChange ? nextSettings.letterheadImage : settingsRef.current.letterheadImage,
+      letterheadContentScalePercent: 100,
+    };
+    settingsRef.current = safeSettings;
+    setSettings(safeSettings);
+    onLivePreviewChange(safeSettings);
     if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
     if (isDraggingCalibrationRef.current) return;
     if (immediate) {
       changeTimer.current = null;
-      onChange(nextSettings);
+      onChange(safeSettings);
       return;
     }
     changeTimer.current = window.setTimeout(() => {
@@ -144,7 +187,35 @@ export default function LetterheadCalibrationPanel({
   }, [finishCalibrationDrag]);
 
   const update = <K extends keyof LetterheadSettings>(key: K, value: LetterheadSettings[K]) => {
-    applySettings({ ...settingsRef.current, [key]: value });
+    if (key === "letterheadTopMarginMm") {
+      const topMarginMm = Number(value);
+      applySettings({
+        ...settingsRef.current,
+        letterheadTopMarginMm: topMarginMm,
+        continuationTopMarginMm: Math.max(settingsRef.current.continuationTopMarginMm, topMarginMm, 44),
+      });
+    } else {
+      applySettings({ ...settingsRef.current, [key]: value });
+    }
+    setNotice("");
+  };
+
+  const updateSealSetting = (updates: Partial<Pick<LetterheadSettings, "showSealOnLetterhead" | "letterheadSealPosition">>) => {
+    applySettings({ ...settingsRef.current, ...updates }, true);
+    setNotice("");
+  };
+
+  const commitScaleInputDraft = () => {
+    const parsedScale = Number.parseInt(scaleInputDraft, 10);
+    const scale = Number.isFinite(parsedScale)
+      ? Math.min(115, Math.max(50, parsedScale))
+      : settingsRef.current.contentScalePercent;
+    const nextSettings = { ...settingsRef.current, contentScalePercent: scale };
+    setScaleInputDraft(String(scale));
+    if (scale !== settingsRef.current.contentScalePercent) {
+      applySettings(nextSettings, true);
+    }
+    setError("");
     setNotice("");
   };
 
@@ -156,7 +227,7 @@ export default function LetterheadCalibrationPanel({
     if (pageCount === 1) {
       setFitting(false);
       onFittingChange(false);
-      setNotice(`Content fits on one page at ${settings.contentScalePercent}% table scale and ${settings.letterheadContentScalePercent}% vertical spacing.`);
+      setNotice(`Content fits on one page at ${settings.contentScalePercent}% table scale.`);
       return;
     }
     setFitting(false);
@@ -214,7 +285,8 @@ export default function LetterheadCalibrationPanel({
         letterheadImage: image,
         letterheadTopMarginMm: settingsRef.current.letterheadTopMarginMm || (customLetterheadActive ? 38 : 45),
         letterheadBottomMarginMm: settingsRef.current.letterheadBottomMarginMm || (customLetterheadActive ? 15 : 45),
-      });
+      }, false, true);
+      onLetterheadImageChange(image);
       setError("");
     };
     reader.onerror = () => setError("Letterhead image could not be read.");
@@ -253,7 +325,6 @@ export default function LetterheadCalibrationPanel({
     }
   };
 
-  const contentDensity = calibratedContentScale(settings.letterheadContentScalePercent);
   const calibratedContentStyle: CSSProperties & {
     "--doc-density": string;
     "--doc-line-height": string;
@@ -262,7 +333,7 @@ export default function LetterheadCalibrationPanel({
     right: `${(settings.letterheadRightPaddingMm / 210) * 100}%`,
     top: `${(settings.letterheadTopMarginMm / 297) * 100}%`,
     bottom: `${(settings.letterheadBottomMarginMm / 297) * 100}%`,
-    "--doc-density": String(contentDensity),
+    "--doc-density": "1",
     "--doc-line-height": "calc(1.22 + (var(--doc-density) - 1) * 0.35)",
     lineHeight: "var(--doc-line-height)",
     display: "flex",
@@ -291,39 +362,67 @@ export default function LetterheadCalibrationPanel({
             <span className="mb-1.5 block text-xs font-semibold text-slate-700">Full-page A4 letterhead background (PNG or JPEG, up to 2.8 MB)</span>
             <input type="file" accept="image/png,image/jpeg" onChange={uploadLetterhead} disabled={fitting} className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold" />
           </label>
-          {settings.letterheadImage && <button type="button" disabled={fitting} onClick={() => applySettings({ ...settingsRef.current, letterheadImage: "", letterheadTopMarginMm: 0, letterheadBottomMarginMm: 0 })} className="text-xs font-semibold text-red-700 hover:underline disabled:opacity-50">Remove letterhead image</button>}
+          {settings.letterheadImage && <button type="button" disabled={fitting} onClick={() => {
+            applySettings({ ...settingsRef.current, letterheadImage: "", letterheadTopMarginMm: 0, letterheadBottomMarginMm: 0 }, false, true);
+            onLetterheadImageChange("");
+          }} className="text-xs font-semibold text-red-700 hover:underline disabled:opacity-50">Remove letterhead image</button>}
 
           <Control label="Top margin" value={settings.letterheadTopMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadTopMarginMm", value)} />
+          <Control label="Page 2+ Top margin" value={settings.continuationTopMarginMm} min={44} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("continuationTopMarginMm", value)} />
           <Control label="Bottom margin" value={settings.letterheadBottomMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadBottomMarginMm", value)} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Control label="Left padding" value={settings.letterheadLeftPaddingMm} min={5} max={35} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadLeftPaddingMm", value)} />
             <Control label="Right padding" value={settings.letterheadRightPaddingMm} min={5} max={35} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadRightPaddingMm", value)} />
           </div>
-          <Control
-            label="Content vertical spacing"
-            value={settings.letterheadContentScalePercent}
-            min={60}
-            max={150}
-            step={5}
-            suffix="%"
-            helperText="< 100% fits more matter on 1 page • > 100% spreads short matter across the page"
-            disabled={fitting}
-            onDragStart={beginCalibrationDrag}
-            onChange={(value) => update("letterheadContentScalePercent", value)}
-          />
+          {customLetterheadActive && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={settings.showSealOnLetterhead}
+                  disabled={fitting}
+                  onChange={(event) => updateSealSetting({ showSealOnLetterhead: event.target.checked })}
+                  className="h-4 w-4 accent-amber-500"
+                />
+                Company Seal in Print / PDF
+                <span className="font-normal text-slate-500">{settings.showSealOnLetterhead ? "Yes" : "No"}</span>
+              </label>
+              {settings.showSealOnLetterhead && (
+                <div role="group" aria-label="Company seal position" className="flex gap-1">
+                  {(["bottom-left", "bottom-right"] as const).map((position) => (
+                    <button
+                      key={position}
+                      type="button"
+                      aria-pressed={settings.letterheadSealPosition === position}
+                      onClick={() => updateSealSetting({ letterheadSealPosition: position })}
+                      className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${settings.letterheadSealPosition === position ? "border-amber-500 bg-amber-50 text-slate-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
+                    >
+                      {position === "bottom-left" ? "Bottom Left" : "Bottom Right"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="space-y-1.5">
             <label className="block">
               <span className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700">
                 Table &amp; Font Scale
                 <span className="flex items-center gap-1.5">
                   <input
-                    type="number"
-                    min={65}
-                    max={115}
-                    step={1}
-                    value={settings.contentScalePercent}
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Table and font scale percentage"
+                    value={scaleInputDraft}
                     disabled={fitting}
-                    onChange={(event) => update("contentScalePercent", Math.max(65, Math.min(115, Number(event.target.value) || 65)))}
+                    onChange={(event) => setScaleInputDraft(event.target.value)}
+                    onBlur={commitScaleInputDraft}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
                     className={numberClass}
                   />
                   <span className="text-[10px] font-normal text-slate-500">%</span>
@@ -334,7 +433,7 @@ export default function LetterheadCalibrationPanel({
               </span>
               <input
                 type="range"
-                min={65}
+                min={50}
                 max={115}
                 step={1}
                 value={settings.contentScalePercent}

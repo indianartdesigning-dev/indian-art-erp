@@ -100,6 +100,8 @@ const intentAliases: Record<string, string> = {
   appointment: "meeting",
   project: "work",
   prodcut: "product",
+  प्रोडक्ट: "product",
+  unite: "unit",
   compny: "company",
   comapny: "company",
   wrok: "work",
@@ -127,6 +129,7 @@ const intentAliases: Record<string, string> = {
   जोनल: "zonal",
   रीजनल: "regional",
   ऑफिस: "office",
+  कैटेगरी: "category",
   बिफोर: "before",
   ब्रांच: "branch",
   साइट: "site",
@@ -147,13 +150,20 @@ const intentAliases: Record<string, string> = {
   रुपया: "rupees",
   रेट: "rate",
   रेड: "rate",
-  स्क्वायर: "square",
+  जीएसटी: "gst",
+  टैक्स: "tax",
+  वर्ग: "square",
   फीट: "feet",
   फुट: "feet",
-  वर्ग: "square",
-  नग: "nos",
   पीस: "pieces",
+  नग: "nos",
   रनिंग: "running",
+  इंच: "inch",
+  एमएम: "mm",
+  जॉब: "job",
+  सर्विस: "service",
+  यूनिट: "unit",
+  स्क्वायर: "square",
 };
 
 const ignoredSearchTerms = new Set([
@@ -182,11 +192,11 @@ const maxContextCharacters = 40_000;
 const companyScopedSources = new Set(["invoices", "quotations", "purchases", "expenses", "payments", "bossMeetings"]);
 
 export function normalizeJarvisIntent(value: string): string {
-  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{L}\p{N}]+/gu, (word) => intentAliases[word] ?? word);
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{L}\p{M}\p{N}]+/gu, (word) => intentAliases[word] ?? word);
 }
 
 function tokenize(value: string): string[] {
-  return normalizeJarvisIntent(value).match(/[\p{L}\p{N}]+/gu) ?? [];
+  return normalizeJarvisIntent(value).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 }
 
 function termMatches(messageTokens: readonly string[], term: string): boolean {

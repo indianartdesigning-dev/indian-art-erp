@@ -8,10 +8,13 @@ export type CompanyProfile = {
   companySealSignature?: string;
   letterheadImage: string;
   letterheadTopMarginMm: number;
+  continuationTopMarginMm?: number;
   letterheadBottomMarginMm: number;
   letterheadLeftPaddingMm: number;
   letterheadRightPaddingMm: number;
   letterheadContentScalePercent: number;
+  showSealOnLetterhead?: boolean;
+  letterheadSealPosition?: "bottom-left" | "bottom-right";
   contentScalePercent?: number;
   businessType: string;
   taglineBusinessType: string;
@@ -44,10 +47,13 @@ export type CompanyDocumentSettings = Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
+  | "continuationTopMarginMm"
   | "letterheadBottomMarginMm"
   | "letterheadLeftPaddingMm"
   | "letterheadRightPaddingMm"
   | "letterheadContentScalePercent"
+  | "showSealOnLetterhead"
+  | "letterheadSealPosition"
   | "contentScalePercent"
 >;
 export type DocumentLetterheadSettings = CompanyDocumentSettings;
@@ -68,7 +74,7 @@ export function calibratedContentScale(scalePercent: number) {
 }
 
 export function calibratedTableScale(scalePercent: number | undefined) {
-  const requestedScale = Math.max(65, Math.min(115, Number(scalePercent) || 100)) / 100;
+  const requestedScale = Math.max(50, Math.min(115, Number(scalePercent) || 100)) / 100;
   return requestedScale;
 }
 
@@ -76,10 +82,13 @@ export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
   return {
     letterheadImage: "",
     letterheadTopMarginMm: 0,
+    continuationTopMarginMm: 44,
     letterheadBottomMarginMm: 0,
     letterheadLeftPaddingMm: 15,
     letterheadRightPaddingMm: 15,
     letterheadContentScalePercent: 100,
+    showSealOnLetterhead: false,
+    letterheadSealPosition: "bottom-right",
     contentScalePercent: 100,
   };
 }
@@ -87,11 +96,27 @@ export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
 export function defaultDocumentLetterheadSettings(
   settings: Partial<CompanyDocumentSettings> = {},
 ): DocumentLetterheadSettings {
+  const topMarginMm = Number(settings.letterheadTopMarginMm ?? 0);
+  const continuationTopMarginMm = Number(settings.continuationTopMarginMm);
+  const defaultContinuationTopMarginMm = Math.min(
+    90,
+    Math.max(Number.isFinite(topMarginMm) ? topMarginMm : 0, 44),
+  );
   return {
     ...defaultCompanyDocumentSettings(),
     ...settings,
+    continuationTopMarginMm: settings.continuationTopMarginMm !== undefined
+      && Number.isFinite(continuationTopMarginMm)
+      && continuationTopMarginMm >= 44
+      && continuationTopMarginMm <= 90
+      ? continuationTopMarginMm
+      : defaultContinuationTopMarginMm,
     letterheadBottomMarginMm: settings.letterheadBottomMarginMm
       ?? (settings.letterheadImage ? 45 : 15),
+    showSealOnLetterhead: settings.showSealOnLetterhead === true,
+    letterheadSealPosition: settings.letterheadSealPosition === "bottom-left"
+      ? "bottom-left"
+      : "bottom-right",
   };
 }
 
@@ -107,6 +132,8 @@ export function customLetterheadDocumentSettings(
       && Number.isFinite(topMargin) && topMargin >= 0 ? topMargin : 38,
     letterheadBottomMarginMm: settings.letterheadBottomMarginMm !== undefined
       && Number.isFinite(bottomMargin) && bottomMargin >= 0 ? bottomMargin : 15,
+    continuationTopMarginMm: defaults.continuationTopMarginMm
+      ?? Math.min(90, Math.max(topMargin, 44)),
   };
 }
 
@@ -142,12 +169,26 @@ export function validateDocumentLetterheadSettings(value: unknown, required = fa
   for (const [key, min, max] of marginRanges) {
     const margin = Number(settings[key]);
     if (!Number.isFinite(margin) || margin < min || margin > max) {
-      return "Letterhead margins and content vertical spacing are outside the allowed range.";
+      return "Letterhead margins and content scale are outside the allowed range.";
+    }
+    if (settings.continuationTopMarginMm !== undefined) {
+      const continuationTopMarginMm = Number(settings.continuationTopMarginMm);
+      if (!Number.isFinite(continuationTopMarginMm) || continuationTopMarginMm < 44 || continuationTopMarginMm > 90) {
+        return "Page 2+ top margin must be between 44 and 90 mm.";
+      }
+    }
+    if (settings.showSealOnLetterhead !== undefined && typeof settings.showSealOnLetterhead !== "boolean") {
+      return "Company seal visibility must be Yes or No.";
+    }
+    if (settings.letterheadSealPosition !== undefined
+      && settings.letterheadSealPosition !== "bottom-left"
+      && settings.letterheadSealPosition !== "bottom-right") {
+      return "Company seal position must be Bottom Left or Bottom Right.";
     }
   }
   const contentScalePercent = Number(settings.contentScalePercent ?? 100);
-  if (!Number.isFinite(contentScalePercent) || contentScalePercent < 65 || contentScalePercent > 115) {
-    return "Table and font scale must be between 65% and 115%.";
+  if (!Number.isFinite(contentScalePercent) || contentScalePercent < 50 || contentScalePercent > 115) {
+    return "Table and font scale must be between 50% and 115%.";
   }
   return null;
 }

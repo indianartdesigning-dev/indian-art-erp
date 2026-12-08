@@ -730,7 +730,9 @@ export default function JarvisAssistant() {
                   {proposal.warning && <p className="rounded-lg border border-rose-400/30 bg-rose-400/10 p-3 text-rose-200">{proposal.warning}</p>}
                 </div>
                 <div className="mt-4 flex gap-2">
-                  <button type="button" disabled={loading} onClick={() => void decideAction("approve")} className="flex-1 rounded-lg bg-emerald-400 px-3 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50">Approve & Execute</button>
+                  <button type="button" disabled={loading} onClick={() => void decideAction("approve")} className="flex-1 rounded-lg bg-emerald-400 px-3 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50">
+                    {proposal.route === "/api/products" && proposal.operation === "create" ? "Confirm & Save Product" : "Approve & Execute"}
+                  </button>
                   <button type="button" disabled={loading} onClick={() => void decideAction("reject")} className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-50">Reject</button>
                 </div>
                 <p className="mt-2 text-center text-[11px] text-slate-400">Or reply “Haan”, “Approve”, “Yes”, or “Bana do” in this chat.</p>
