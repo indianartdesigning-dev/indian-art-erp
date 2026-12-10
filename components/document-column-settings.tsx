@@ -758,6 +758,12 @@ export function hasAnyDocumentItemSize(items: DocumentItemValues[]) {
 export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedHasAnySize, currency, surface, templateId, taxMode, layoutVariant = "standard", itemIndexOffset = 0, leftPaddingMm, rightPaddingMm }: DocumentItemPreviewTableProps) {
   const hasAnySize = providedHasAnySize ?? hasAnyDocumentItemSize(items);
   const template = getQuotationTemplate(templateId);
+  const tableHeaderStyle: CSSProperties = {
+    backgroundColor: "var(--doc-table-header-bg, #1e293b)",
+    color: "var(--doc-table-header-text, #ffffff)",
+    WebkitPrintColorAdjust: "exact",
+    printColorAdjust: "exact",
+  };
   if (layoutVariant === "tally-gst-standard") {
     return (
       <div
@@ -769,13 +775,13 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
         }}
       >
         <table data-tally-gst-standard-items className="w-full max-w-full table-auto border-collapse border border-slate-500 text-[10.5px] leading-[1.28]" style={{ lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
-          <thead className="bg-slate-100 text-slate-900">
+          <thead style={tableHeaderStyle}>
             <tr>
-              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-center align-top font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}><span className="block leading-[1.1]">S.<br />NO.</span></th>
-              <th className="w-auto border border-slate-800 bg-slate-100 px-2.5 py-1.5 text-center font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>ITEMS</th>
-              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}><span className="block leading-[1.1]">SQ.FT<br />/ QTY</span></th>
-              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>RATE</th>
-              <th className="w-[1%] whitespace-nowrap border border-slate-800 bg-slate-100 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider text-slate-900" style={documentPreviewCellStyle()}>AMOUNT</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 px-1.5 py-1.5 text-center align-top font-semibold uppercase tracking-wider" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}><span className="block leading-[1.1]">S.<br />NO.</span></th>
+              <th className="w-auto border border-slate-800 px-2.5 py-1.5 text-center font-semibold uppercase tracking-wider" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>ITEMS</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}><span className="block leading-[1.1]">SQ.FT<br />/ QTY</span></th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>RATE</th>
+              <th className="w-[1%] whitespace-nowrap border border-slate-800 px-1.5 py-1.5 text-right font-semibold uppercase tracking-wider" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>AMOUNT</th>
             </tr>
           </thead>
           <tbody>
@@ -843,10 +849,10 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1.5 py-1.5";
   return <div className="w-full max-w-full box-border py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
     <table className={`w-full max-w-full table-auto border border-slate-400 border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
-      <thead className="bg-[#1e293b] text-white" style={{ backgroundColor: "#1e293b", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+      <thead style={tableHeaderStyle}>
         <tr className="text-[10.5px] font-bold uppercase tracking-wide text-white">
-          <th className="w-[1%] whitespace-nowrap border-r border-b border-slate-600 px-1.5 py-2 text-center align-top leading-[1.1] font-bold text-white" style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>S.<br />NO.</th>
-          {visibleColumns.map((column) => <th key={column.id} className={`border-r border-b border-slate-600 ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 last:border-r-0 ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
+          <th className="w-[1%] whitespace-nowrap border-r border-b border-slate-600 px-1.5 py-2 text-center align-top leading-[1.1] font-bold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>S.<br />NO.</th>
+          {visibleColumns.map((column) => <th key={column.id} className={`border-r border-b border-slate-600 ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 last:border-r-0 ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
         </tr>
       </thead>
       <tbody>{items.map((item, index) => <tr key={index} className="border-b border-slate-300 text-slate-700 odd:bg-white even:bg-slate-50/70" style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>

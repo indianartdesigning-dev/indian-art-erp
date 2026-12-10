@@ -1,6 +1,10 @@
 import fs from "fs";
 import path from "path";
-import type { CompanyProfile, QuotationSettings } from "./company-types";
+import {
+  isDocumentColor,
+  type CompanyProfile,
+  type QuotationSettings,
+} from "./company-types";
 
 export type { CompanyProfile, CompanySnapshot, QuotationSettings } from "./company-types";
 
@@ -105,6 +109,8 @@ function normalizeCompany(entry: unknown): CompanyProfile {
     showSealOnLetterhead: company.showSealOnLetterhead === true,
     letterheadSealPosition: company.letterheadSealPosition === "bottom-left" ? "bottom-left" : "bottom-right",
     contentScalePercent: Number(company.contentScalePercent ?? 100),
+    tableHeaderBgColor: isDocumentColor(company.tableHeaderBgColor) ? company.tableHeaderBgColor : undefined,
+    tableHeaderTextColor: isDocumentColor(company.tableHeaderTextColor) ? company.tableHeaderTextColor : undefined,
     businessType: String(company.businessType ?? company.taglineBusinessType ?? ""),
     taglineBusinessType: String(company.taglineBusinessType ?? company.businessType ?? ""),
     officeAddress: String(company.officeAddress ?? ""),

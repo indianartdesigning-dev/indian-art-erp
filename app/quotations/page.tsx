@@ -37,6 +37,7 @@ import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreview
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
+import { compressAnnexurePhotos } from "@/lib/annexure-photos";
 import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
 import { buildCompanyFilterOptions, matchesCompanyFilter, normalizeCompanyName } from "@/lib/company-filter";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
@@ -99,6 +100,16 @@ type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
 type PaymentStatus = "Unpaid" | "Paid";
 type QuoteTemplateCategory = "LED Screen" | "Signage Board" | "AMC" | "General";
 const quoteTemplateCategories: QuoteTemplateCategory[] = ["LED Screen", "Signage Board", "AMC", "General"];
+
+function quoteTemplatePdfFilename(templateName: string) {
+  const safeName = templateName
+    .trim()
+    .replace(/[<>:"\/\\|?*\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .slice(0, 100);
+  return `${safeName || "Quotation-Template"}.pdf`;
+}
 
 function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
   return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst"].includes(templateId);
@@ -236,42 +247,6 @@ function today() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-async function compressAnnexurePhoto(file: File): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const image = new window.Image();
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error(`Could not read image ${file.name}.`));
-      image.src = objectUrl;
-    });
-    const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Image compression is unavailable in this browser.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((result) => result
-        ? resolve(result)
-        : reject(new Error(`Could not compress image ${file.name}.`)), "image/jpeg", 0.78);
-    });
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error(`Could not encode image ${file.name}.`));
-      reader.onerror = () => reject(reader.error ?? new Error(`Could not encode image ${file.name}.`));
-      reader.readAsDataURL(blob);
-    });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 function nextQuotationNumber(quotations: Quotation[], company: CompanyProfile, date: string) {
   const parsedDate = new Date(`${date}T00:00:00`);
   const year = parsedDate.getMonth() >= 3 ? parsedDate.getFullYear() : parsedDate.getFullYear() - 1;
@@ -374,6 +349,8 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     showSealOnLetterhead: company.showSealOnLetterhead,
     letterheadSealPosition: company.letterheadSealPosition,
     contentScalePercent: company.contentScalePercent ?? 100,
+    tableHeaderBgColor: company.tableHeaderBgColor,
+    tableHeaderTextColor: company.tableHeaderTextColor,
   } : {};
   return customLetterheadActive
     ? customLetterheadDocumentSettings({
@@ -468,6 +445,14 @@ export default function QuotationsPage() {
   const [quoteTemplateSearch, setQuoteTemplateSearch] = useState("");
   const [quoteTemplateCategory, setQuoteTemplateCategory] = useState<"All" | QuoteTemplateCategory>("All");
   const [quoteTemplateError, setQuoteTemplateError] = useState("");
+  const [quoteTemplateNotice, setQuoteTemplateNotice] = useState("");
+  const [templatePdfRequest, setTemplatePdfRequest] = useState<{
+    requestId: string;
+    quotationNumber: string;
+    filename: string;
+    printWindow: Window;
+  } | null>(null);
+  const templatePdfPrintStartedRef = useRef<string | null>(null);
   const [quotationToTemplate, setQuotationToTemplate] = useState<Quotation | null>(null);
   const [templateNameDraft, setTemplateNameDraft] = useState("");
   const [templateCategoryDraft, setTemplateCategoryDraft] = useState<QuoteTemplateCategory>("General");
@@ -475,6 +460,8 @@ export default function QuotationsPage() {
   const [savingQuoteTemplate, setSavingQuoteTemplate] = useState(false);
   const [annexureUploadBusy, setAnnexureUploadBusy] = useState(false);
   const [annexureUploadError, setAnnexureUploadError] = useState("");
+  const [isAnnexureOpen, setIsAnnexureOpen] = useState(false);
+  const annexureFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingRemarkId, setEditingRemarkId] = useState<number | null>(null);
   const [remarkDraft, setRemarkDraft] = useState("");
   const [savingRemarkId, setSavingRemarkId] = useState<number | null>(null);
@@ -494,6 +481,12 @@ export default function QuotationsPage() {
     measurementVersion: number;
   } | null>(null);
   const quotationCalibrationApiRef = useRef<DocumentPreviewCalibrationApi | null>(null);
+
+  useEffect(() => {
+    if (!quoteTemplateNotice) return;
+    const timeout = window.setTimeout(() => setQuoteTemplateNotice(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [quoteTemplateNotice]);
   const isDraggingQuotationCalibrationRef = useRef(false);
   const [fittingQuotationToOnePage, setFittingQuotationToOnePage] = useState(false);
   const [showCompanyWizard, setShowCompanyWizard] = useState(false);
@@ -596,7 +589,7 @@ export default function QuotationsPage() {
   };
 
   const updateQuotationPageNumberSetting = async (showPageNumbers: boolean) => {
-    if (!selectedQuotation || savingPageNumberSetting) return;
+    if (!selectedQuotation || selectedQuotation.id < 0 || savingPageNumberSetting) return;
     const previous = selectedQuotation;
     setSelectedQuotation({ ...previous, showPageNumbers });
     setQuotations((current) => current.map((quotation) => quotation.id === previous.id
@@ -845,7 +838,7 @@ export default function QuotationsPage() {
       selectedQuotationCompanyDetails.upi,
     ].filter(Boolean).join(" · ")
     : "";
-  const selectedQuotationSavedLetterheadSettings = selectedQuotation?.templateId === "custom-letterhead"
+  const selectedQuotationSavedLetterheadSettingsBase = selectedQuotation?.templateId === "custom-letterhead"
     ? customLetterheadDocumentSettings({
       ...(selectedQuotation.letterheadSettings ?? letterheadSettingsForCompany(selectedQuotationCompany, true)),
       ...(selectedQuotationCompany ? {
@@ -872,8 +865,19 @@ export default function QuotationsPage() {
         showSealOnLetterhead: selectedQuotationCompany.showSealOnLetterhead,
         letterheadSealPosition: selectedQuotationCompany.letterheadSealPosition,
         contentScalePercent: selectedQuotationCompany.contentScalePercent ?? 100,
+        tableHeaderBgColor: selectedQuotationCompany.tableHeaderBgColor,
+        tableHeaderTextColor: selectedQuotationCompany.tableHeaderTextColor,
       })
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
+  const selectedQuotationSavedLetterheadSettings = {
+    ...selectedQuotationSavedLetterheadSettingsBase,
+    tableHeaderBgColor: selectedQuotation?.tableHeaderBgColor
+      ?? selectedQuotation?.letterheadSettings?.tableHeaderBgColor
+      ?? selectedQuotationSavedLetterheadSettingsBase.tableHeaderBgColor,
+    tableHeaderTextColor: selectedQuotation?.tableHeaderTextColor
+      ?? selectedQuotation?.letterheadSettings?.tableHeaderTextColor
+      ?? selectedQuotationSavedLetterheadSettingsBase.tableHeaderTextColor,
+  };
   const selectedQuotationLiveCalibration = liveQuotationCalibration?.documentNumber === selectedQuotation?.quotationNumber
     ? liveQuotationCalibration?.settings ?? {}
     : {};
@@ -882,7 +886,7 @@ export default function QuotationsPage() {
     ...selectedQuotationLiveCalibration,
   };
   const updateQuotationSealSettings = (updates: Partial<Pick<DocumentLetterheadSettings, "showSealOnLetterhead" | "letterheadSealPosition">>) => {
-    if (!selectedQuotation) return;
+    if (!selectedQuotation || selectedQuotation.id < 0) return;
     setLiveQuotationCalibration({
       documentNumber: selectedQuotation.quotationNumber,
       settings: { ...selectedQuotationLetterheadSettings, ...updates },
@@ -896,6 +900,7 @@ export default function QuotationsPage() {
     ? selectedQuotationPreviewPagination.pageCount
     : null;
   const selectedQuotationLetterheadMode = selectedQuotation?.templateId === "custom-letterhead";
+  const isTemporaryTemplatePreview = selectedQuotation !== null && selectedQuotation.id < 0;
   const selectedQuotationHorizontalMarginMm = selectedQuotationLetterheadSettings.letterheadLeftPaddingMm;
   const selectedQuotationRightMarginMm = selectedQuotationLetterheadSettings.letterheadRightPaddingMm;
   const quotationForPdf = (quotation: Quotation) => {
@@ -1201,6 +1206,8 @@ export default function QuotationsPage() {
           status: "Draft",
           templateId: fullQuotation.templateId,
           letterheadSettings: fullQuotation.letterheadSettings,
+          annexurePhotos: (fullQuotation.annexurePhotos ?? []).map((photo) => ({ ...photo })),
+          useLetterheadOnAnnexure: fullQuotation.useLetterheadOnAnnexure,
         }),
       });
       const invoiceData = await response.json();
@@ -1372,11 +1379,134 @@ export default function QuotationsPage() {
         annexurePhotos: (template.annexurePhotos ?? []).map((photo) => ({ ...photo })),
         useLetterheadOnAnnexure: template.useLetterheadOnAnnexure ?? Boolean(letterheadSettings.letterheadImage),
       });
+      setIsAnnexureOpen((template.annexurePhotos?.length ?? 0) > 0);
+      setAnnexureUploadError("");
       setShowQuoteTemplates(false);
       setShowForm(true);
       setError("");
     } catch (templateError) {
       setQuoteTemplateError(templateError instanceof Error ? templateError.message : "Quote template could not be opened.");
+    }
+  };
+
+  const exportQuoteTemplatePdf = async (
+    template: QuoteTemplateRecord<QuotationItem>,
+    shareOnWhatsApp = false,
+  ) => {
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("The PDF preview window was blocked. Allow pop-ups and try again.");
+      return;
+    }
+
+    const companyName = template.companyName
+      || companies.find((entry) => entry.id === template.companyId)?.companyName
+      || "Company";
+    const templateTotal = calculateTotals(
+      template.items,
+      String(template.discountPercent),
+      template.taxMode,
+    ).grandTotal;
+    const whatsappMessage = [
+      `Company: ${companyName}`,
+      `Proposal / Template: ${template.templateName}`,
+      `Item count: ${template.items.length}`,
+      `Grand Total: ${formatCurrency(templateTotal)}`,
+      "Please find the attached quotation PDF.",
+    ].join("\n");
+
+    if (shareOnWhatsApp) {
+      window.open(`https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`, "_blank", "noopener,noreferrer");
+    }
+
+    try {
+      const company = await loadCompanyAssets(template.companyId);
+      const templateId = isQuotationTemplateId(template.templateId) ? template.templateId : "classic";
+      const savedSettings = template.letterheadSettings
+        ?? letterheadSettingsForCompany(company, templateId === "custom-letterhead");
+      const settingsWithColors = {
+        ...savedSettings,
+        tableHeaderBgColor: template.tableHeaderBgColor
+          ?? savedSettings.tableHeaderBgColor
+          ?? company.tableHeaderBgColor,
+        tableHeaderTextColor: template.tableHeaderTextColor
+          ?? savedSettings.tableHeaderTextColor
+          ?? company.tableHeaderTextColor,
+      };
+      const letterheadSettings = templateId === "custom-letterhead"
+        ? customLetterheadDocumentSettings(settingsWithColors)
+        : defaultDocumentLetterheadSettings(settingsWithColors);
+      const items = template.items.map((item, index) => ({
+        ...item,
+        id: Date.now() + index,
+        amount: grossItemAmount(Number(item.quantity || 0), Number(item.rate || 0)),
+        customValues: { ...(item.customValues ?? {}) },
+      }));
+      const totals = calculateTotals(items, String(template.discountPercent), template.taxMode);
+      const previewQuotation: Quotation = {
+        id: -Math.max(1, template.id),
+        quotationNumber: `TEMPLATE-${template.id}`,
+        quotationDate: today(),
+        validUntil: "",
+        clientId: 0,
+        clientName: "",
+        companyName: "",
+        contactPerson: "",
+        mobile: "",
+        email: "",
+        billingAddress: "",
+        city: "",
+        state: "",
+        pincode: "",
+        gstin: "",
+        shipToSameAsBillTo: true,
+        shipTo: normalizeShipToDetails({}),
+        companyId: company.id,
+        companySnapshot: snapshotCompany(company),
+        company,
+        templateId,
+        letterheadSettings,
+        items,
+        discountPercent: Number(template.discountPercent) || 0,
+        showGstInPrint: template.showGstInPrint ?? true,
+        repeatPartyOnAllPages: template.repeatPartyOnAllPages ?? false,
+        showPageNumbers: template.showPageNumbers ?? true,
+        tableHeaderBgColor: settingsWithColors.tableHeaderBgColor,
+        tableHeaderTextColor: settingsWithColors.tableHeaderTextColor,
+        taxMode: template.taxMode,
+        ...totals,
+        description: template.description ?? "",
+        notes: template.notes ?? "",
+        terms: template.terms ?? "",
+        termsFontSize: normalizeDocumentTermsFontSize(template.termsFontSize),
+        status: "Draft",
+        convertedInvoiceId: null,
+        convertedInvoiceNumber: "",
+        annexurePhotos: (template.annexurePhotos ?? []).map((photo) => ({ ...photo })),
+        useLetterheadOnAnnexure: template.useLetterheadOnAnnexure
+          ?? Boolean(letterheadSettings.letterheadImage),
+      };
+
+      setError("");
+      setQuoteTemplateError("");
+      setTemplatePdfRequest({
+        requestId: `${template.id}-${Date.now()}`,
+        quotationNumber: previewQuotation.quotationNumber,
+        filename: quoteTemplatePdfFilename(template.templateName),
+        printWindow,
+      });
+      setSelectedQuotation(previewQuotation);
+      setShowQuoteTemplates(false);
+      if (shareOnWhatsApp) {
+        setQuoteTemplateNotice("PDF downloaded — attach it in WhatsApp to send!");
+      }
+    } catch (templateError) {
+      if (!printWindow.closed) printWindow.close();
+      const message = templateError instanceof Error
+        ? templateError.message
+        : "Quote template PDF could not be prepared.";
+      setError(message);
+      setQuoteTemplateError(message);
     }
   };
 
@@ -1453,6 +1583,8 @@ export default function QuotationsPage() {
           useLetterheadOnAnnexure: Boolean(letterheadSettings.letterheadImage),
         });
       }
+      setIsAnnexureOpen(wizardReturnToForm && (form.annexurePhotos?.length ?? 0) > 0);
+      setAnnexureUploadError("");
       setShowCompanyWizard(false);
       setShowForm(true);
       setError("");
@@ -1466,7 +1598,16 @@ export default function QuotationsPage() {
       const fullQuotation = await loadQuotationDetails(quotation.id);
       const company = await loadCompanyAssets(fullQuotation.companyId);
       setEditingId(fullQuotation.id);
-      const storedLetterheadSettings = fullQuotation.letterheadSettings ?? letterheadSettingsForCompany(company, fullQuotation.templateId === "custom-letterhead");
+      const baseLetterheadSettings = fullQuotation.letterheadSettings ?? letterheadSettingsForCompany(company, fullQuotation.templateId === "custom-letterhead");
+      const storedLetterheadSettings = {
+        ...baseLetterheadSettings,
+        tableHeaderBgColor: fullQuotation.tableHeaderBgColor
+          ?? fullQuotation.letterheadSettings?.tableHeaderBgColor
+          ?? baseLetterheadSettings.tableHeaderBgColor,
+        tableHeaderTextColor: fullQuotation.tableHeaderTextColor
+          ?? fullQuotation.letterheadSettings?.tableHeaderTextColor
+          ?? baseLetterheadSettings.tableHeaderTextColor,
+      };
       const letterheadSettings = fullQuotation.templateId === "custom-letterhead"
         ? customLetterheadDocumentSettings(storedLetterheadSettings)
         : storedLetterheadSettings;
@@ -1515,6 +1656,8 @@ export default function QuotationsPage() {
         convertedInvoiceId: fullQuotation.convertedInvoiceId ?? null,
         convertedInvoiceNumber: fullQuotation.convertedInvoiceNumber ?? "",
       });
+      setIsAnnexureOpen((fullQuotation.annexurePhotos?.length ?? 0) > 0);
+      setAnnexureUploadError("");
       setSelectedQuotation(null);
       setLiveQuotationCalibration(null);
       setError("");
@@ -1704,7 +1847,7 @@ export default function QuotationsPage() {
   };
 
   const updateQuotationGstVisibility = async (showGstInPrint: boolean) => {
-    if (!selectedQuotation || savingGstVisibility) return;
+    if (!selectedQuotation || selectedQuotation.id < 0 || savingGstVisibility) return;
     const previous = selectedQuotation;
     setSelectedQuotation({ ...previous, showGstInPrint });
     try {
@@ -1732,7 +1875,7 @@ export default function QuotationsPage() {
   };
 
   const updateQuotationPartyRepeatSetting = async (repeatPartyOnAllPages: boolean) => {
-    if (!selectedQuotation || savingPartyRepeatSetting) return;
+    if (!selectedQuotation || selectedQuotation.id < 0 || savingPartyRepeatSetting) return;
     const previous = selectedQuotation;
     setSelectedQuotation({ ...previous, repeatPartyOnAllPages });
     setQuotations((current) => current.map((quotation) => quotation.id === previous.id
@@ -1881,32 +2024,29 @@ export default function QuotationsPage() {
   };
 
   const uploadAnnexurePhotos = async (files: FileList | null) => {
-    const selectedFiles = Array.from(files ?? []);
-    if (selectedFiles.length === 0) return;
-    const existingCount = form.annexurePhotos?.length ?? 0;
-    if (existingCount + selectedFiles.length > 6) {
-      setAnnexureUploadError("A quotation can have up to 6 reference photos.");
-      return;
-    }
-    if (selectedFiles.some((file) => !file.type.startsWith("image/"))) {
-      setAnnexureUploadError("Choose image files only.");
-      return;
-    }
-    setAnnexureUploadBusy(true);
-    setAnnexureUploadError("");
+    setIsAnnexureOpen(true);
     try {
-      const photos = await Promise.all(selectedFiles.map(async (file): Promise<QuotationAnnexurePhoto> => ({
-        id: `annexure-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        imageUrl: await compressAnnexurePhoto(file),
-        title: file.name.replace(/\.[^.]+$/, ""),
-        sizeText: "",
-        description: "",
-      })));
+      const selectedFiles = Array.from(files ?? []);
+      if (selectedFiles.length === 0) return;
+      if (selectedFiles.some((file) => !file.type.startsWith("image/"))) {
+        setAnnexureUploadError("Choose image files only.");
+        return;
+      }
+      const oversizedFile = selectedFiles.find((file) => file.size > 20 * 1024 * 1024);
+      if (oversizedFile) {
+        setAnnexureUploadError(`${oversizedFile.name} is larger than the 20 MB upload limit.`);
+        return;
+      }
+      setAnnexureUploadBusy(true);
+      setAnnexureUploadError("");
+      const photos = await compressAnnexurePhotos(selectedFiles);
       setForm((current) => ({
         ...current,
-        annexurePhotos: [...(current.annexurePhotos ?? []), ...photos].slice(0, 6),
+        annexurePhotos: [...(current.annexurePhotos ?? []), ...photos],
       }));
+      setIsAnnexureOpen(true);
     } catch (uploadError) {
+      console.error("Could not upload quotation annexure photos:", uploadError);
       setAnnexureUploadError(uploadError instanceof Error ? uploadError.message : "Reference photos could not be compressed.");
     } finally {
       setAnnexureUploadBusy(false);
@@ -1976,6 +2116,10 @@ export default function QuotationsPage() {
 
   const saveQuotation = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (annexureUploadBusy) {
+      setError("Wait for the reference photos to finish uploading before saving.");
+      return;
+    }
     if (form.templateId === "custom-letterhead") {
       const letterheadError = validateDocumentLetterheadSettings(form.letterheadSettings, true);
       if (letterheadError) {
@@ -2002,6 +2146,8 @@ export default function QuotationsPage() {
         companyId: Number(form.companyId),
         templateId: form.templateId,
         letterheadSettings: form.templateId === "custom-letterhead" ? form.letterheadSettings : undefined,
+        tableHeaderBgColor: form.letterheadSettings.tableHeaderBgColor,
+        tableHeaderTextColor: form.letterheadSettings.tableHeaderTextColor,
         discountPercent: Number(form.discountPercent || 0),
         items: validItems.map((item) => ({
           ...item,
@@ -2069,6 +2215,48 @@ export default function QuotationsPage() {
     }
   };
 
+  useEffect(() => {
+    if (!templatePdfRequest || !selectedQuotation
+      || selectedQuotation.quotationNumber !== templatePdfRequest.quotationNumber
+      || selectedColumnSettings.loading
+      || (selectedColumnSettings.settings?.companyId !== selectedQuotation.companyId
+        && !selectedColumnSettings.error)) {
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      if (templatePdfPrintStartedRef.current === templatePdfRequest.requestId) return;
+      templatePdfPrintStartedRef.current = templatePdfRequest.requestId;
+      void import("@/lib/quotation-pdf")
+        .then(({ downloadQuotationPdf }) => {
+          downloadQuotationPdf(
+            { ...quotationForPdf(selectedQuotation), items: selectedQuotationDocumentItems },
+            templatePdfRequest.filename,
+            templatePdfRequest.printWindow,
+          );
+        })
+        .catch((printError: unknown) => {
+          if (!templatePdfRequest.printWindow.closed) templatePdfRequest.printWindow.close();
+          setError(printError instanceof Error
+            ? printError.message
+            : "Quote template PDF could not be prepared.");
+        })
+        .finally(() => {
+          templatePdfPrintStartedRef.current = null;
+          setTemplatePdfRequest((current) => current?.requestId === templatePdfRequest.requestId ? null : current);
+        });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    templatePdfRequest,
+    selectedQuotation,
+    selectedColumnSettings.loading,
+    selectedColumnSettings.settings,
+    selectedColumnSettings.error,
+    selectedQuotationDocumentItems,
+  ]);
+
   const filteredQuoteTemplates = useMemo(() => quoteTemplates
     .filter((template) => quoteTemplateCategory === "All" || template.templateCategory === quoteTemplateCategory)
     .filter((template) => `${template.templateName} ${template.templateCategory} ${template.description} ${template.items.map((item) => item.productName).join(" ")}`
@@ -2088,6 +2276,11 @@ export default function QuotationsPage() {
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-900">
+      {quoteTemplateNotice && (
+        <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-[80] max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl">
+          {quoteTemplateNotice}
+        </div>
+      )}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-5 md:px-8">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Quotation Builder</h1>
@@ -2409,14 +2602,19 @@ export default function QuotationsPage() {
       )}
 
       {showForm && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-2 sm:p-5">
-          <form onSubmit={saveQuotation} className="flex max-h-[92dvh] w-[96vw] max-w-7xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-2 sm:p-5"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !saving && !annexureUploadBusy) setShowForm(false);
+          }}
+        >
+          <form onSubmit={saveQuotation} onClick={(event) => event.stopPropagation()} className="flex max-h-[92dvh] w-[96vw] max-w-7xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New document" : "Update document"}</p>
                 <h2 className="mt-0.5 text-xl font-bold">{editingId === null ? "Create Quotation" : `Edit ${form.quotationNumber}`}</h2>
               </div>
-              <button type="button" onClick={() => setShowForm(false)} aria-label="Close quotation form" className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-900">×</button>
+              <button type="button" onClick={() => setShowForm(false)} disabled={saving || annexureUploadBusy} aria-label="Close quotation form" className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50">×</button>
             </div>
 
             <div className="space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
@@ -2708,25 +2906,53 @@ export default function QuotationsPage() {
                       placeholder="Add terms and conditions..."
                     />
                   </label>
-                  <details className="rounded-lg border border-slate-200 bg-white p-3" open={(form.annexurePhotos?.length ?? 0) > 0}>
-                    <summary className="cursor-pointer text-sm font-semibold text-slate-800">Product Photos / Reference Annexure <span className="font-normal text-slate-500">(Optional — Prints as Last Page)</span></summary>
-                    <div className="mt-3 space-y-3">
-                      <p className="text-xs text-slate-500">Add up to 6 compressed product or project images. They appear only on a separate final annexure page.</p>
-                      <label className="inline-flex cursor-pointer items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
-                        {annexureUploadBusy ? "Compressing photos..." : "Add photos"}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          disabled={annexureUploadBusy || (form.annexurePhotos?.length ?? 0) >= 6}
-                          onChange={(event) => {
-                            void uploadAnnexurePhotos(event.currentTarget.files);
-                            event.currentTarget.value = "";
+                  <section className="rounded-lg border border-slate-200 bg-white p-3" aria-labelledby="quotation-annexure-title">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        aria-expanded={isAnnexureOpen}
+                        aria-controls="quotation-annexure-content"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setIsAnnexureOpen((open) => !open);
+                        }}
+                        className="text-left text-sm font-semibold text-slate-800"
+                      >
+                        <span id="quotation-annexure-title">Product Photos / Reference Annexure</span>{" "}
+                        <span className="font-normal text-slate-500">(Optional — Prints as Last Pages)</span>
+                      </button>
+                      {isAnnexureOpen && (
+                        <button
+                          type="button"
+                          disabled={annexureUploadBusy}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            annexureFileInputRef.current?.click();
                           }}
-                          className="sr-only"
-                        />
-                      </label>
-                      <span className="ml-2 text-xs text-slate-500">{form.annexurePhotos?.length ?? 0} / 6 photos</span>
+                          className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {annexureUploadBusy ? "Compressing photos..." : "Upload Photos"}
+                        </button>
+                      )}
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{form.annexurePhotos?.length ?? 0} photos attached</span>
+                    </div>
+                    <div id="quotation-annexure-content" hidden={!isAnnexureOpen} className="mt-3 space-y-3">
+                      <p className="text-xs text-slate-500">Upload as many product or site work photos as needed (auto-compressed for crisp multi-page A4 PDF).</p>
+                      <input
+                        ref={annexureFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={annexureUploadBusy}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => {
+                          void uploadAnnexurePhotos(event.currentTarget.files);
+                          event.currentTarget.value = "";
+                        }}
+                        className="sr-only"
+                      />
                       {annexureUploadError && <p role="alert" className="text-xs text-red-700">{annexureUploadError}</p>}
                       {(form.annexurePhotos ?? []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">
                         {(form.annexurePhotos ?? []).map((photo, index) => (
@@ -2742,7 +2968,17 @@ export default function QuotationsPage() {
                               <label className="block text-[11px] font-semibold text-slate-600">Short Description
                                 <textarea rows={2} value={photo.description ?? ""} onChange={(event) => updateAnnexurePhoto(photo.id, "description", event.target.value)} className="mt-1 w-full resize-y rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
                               </label>
-                              <button type="button" onClick={() => removeAnnexurePhoto(photo.id)} className="rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50">Remove</button>
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  removeAnnexurePhoto(photo.id);
+                                }}
+                                className="rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                Remove
+                              </button>
                             </div>
                           </article>
                         ))}
@@ -2752,13 +2988,14 @@ export default function QuotationsPage() {
                           type="checkbox"
                           checked={form.useLetterheadOnAnnexure === true}
                           disabled={!form.letterheadSettings?.letterheadImage}
+                          onClick={(event) => event.stopPropagation()}
                           onChange={(event) => setForm((current) => ({ ...current, useLetterheadOnAnnexure: event.target.checked }))}
                           className="mt-0.5 h-4 w-4 accent-amber-500"
                         />
                         <span>Apply Company Letterhead background on Photo Annexure page{!form.letterheadSettings?.letterheadImage && <span className="block font-normal text-slate-500">Select a company with a letterhead image to enable this option.</span>}</span>
                       </label>
                     </div>
-                  </details>
+                  </section>
                 </div>
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
                   {renderSummaryRow("Subtotal", totals.subtotal)}
@@ -2777,8 +3014,8 @@ export default function QuotationsPage() {
             </div>
 
             <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
-              <button type="button" onClick={() => setShowForm(false)} disabled={saving} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-              <button type="submit" disabled={saving} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : editingId === null ? "Save Quotation" : "Update Quotation"}</button>
+              <button type="button" onClick={() => setShowForm(false)} disabled={saving || annexureUploadBusy} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+              <button type="submit" disabled={saving || annexureUploadBusy} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : annexureUploadBusy ? "Compressing photos..." : editingId === null ? "Save Quotation" : "Update Quotation"}</button>
             </footer>
           </form>
         </div>
@@ -2812,8 +3049,22 @@ export default function QuotationsPage() {
                       <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-slate-900">{template.templateName}</h3><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{template.templateCategory}</span></div>
                       <p className="mt-1 text-xs text-slate-500">{template.items.length} {template.items.length === 1 ? "item" : "items"} · Default total {formatCurrency(templateTotal)} · {template.companyName || "Company"}</p>
                     </div>
-                    <div className="flex shrink-0 gap-2">
+                    <div className="flex shrink-0 flex-wrap gap-2">
                       <button type="button" onClick={() => void useQuoteTemplate(template)} className="rounded-md bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300">Use Template</button>
+                      <button type="button" title={`Download PDF for ${template.templateName}`} onClick={() => void exportQuoteTemplatePdf(template)} className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-50">
+                        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+                          <path d="M5 2.75h6l4 4v10.5H5z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                          <path d="M11 2.75v4h4M10 9v5m0 0-2-2m2 2 2-2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        Download PDF
+                      </button>
+                      <button type="button" title={`Share ${template.templateName} on WhatsApp`} onClick={() => void exportQuoteTemplatePdf(template, true)} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+                        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+                          <path d="M3 16.8 4 13.5A7.2 7.2 0 1 1 6.7 16z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                          <path d="M7.4 7.2c.2-.4.4-.4.7-.4h.3c.2 0 .3.1.4.4l.5 1.2c.1.2 0 .4-.1.6l-.4.5c-.1.1-.2.3 0 .5.3.5.8 1 1.3 1.3.2.1.4.1.5 0l.6-.7c.1-.2.3-.2.5-.1l1.2.6c.2.1.3.2.3.4 0 .3-.2.8-.5 1.1-.4.4-.9.6-1.4.5-1-.2-2.2-.8-3.2-1.8-1-1-1.6-2.2-1.8-3.2-.1-.4.2-.9.6-1.3z" fill="currentColor" />
+                        </svg>
+                        Share on WhatsApp
+                      </button>
                       <button type="button" onClick={() => void deleteQuoteTemplate(template)} className="rounded-md border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50">Delete Template</button>
                     </div>
                   </article>
@@ -2865,6 +3116,7 @@ export default function QuotationsPage() {
               annexureQuotationNumber={selectedQuotation.quotationNumber}
               annexureClientName={selectedQuotation.clientName}
               annexureLetterheadImage={selectedQuotationLetterheadSettings.letterheadImage}
+              annexureLetterheadSettings={selectedQuotationLetterheadSettings}
               useLetterheadOnAnnexure={selectedQuotation.useLetterheadOnAnnexure ?? Boolean(selectedQuotationLetterheadSettings.letterheadImage)}
               forcePaginationMeasurement={fittingQuotationToOnePage}
               calibrationApiRef={quotationCalibrationApiRef}
@@ -3095,7 +3347,7 @@ export default function QuotationsPage() {
                   selectedQuotationTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                   "rounded-lg bg-slate-50"
                 }`} style={{ borderColor: selectedQuotationTemplate.accent, gap: 6, padding: 8 }}>
-                  <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide text-white" style={{ backgroundColor: "#1e293b", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                  <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #1e293b)", color: "var(--doc-table-header-text, #ffffff)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
                   {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout, true)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout, true)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout, true))}
@@ -3123,10 +3375,12 @@ export default function QuotationsPage() {
               </div>
             </div>}
             </DocumentPreviewPaper>
-            <div data-print-exclude className="px-5 pb-5 sm:px-7">
+            {!isTemporaryTemplatePreview && <div data-print-exclude className="px-5 pb-5 sm:px-7">
               <LetterheadCalibrationPanel
                 key={`${selectedQuotationCompany?.id ?? "no-company"}:${selectedQuotation.templateId}:${selectedQuotation.id}`}
                 company={selectedQuotationCompany}
+                documentHeaderBgColor={selectedQuotationLetterheadSettings.tableHeaderBgColor}
+                documentHeaderTextColor={selectedQuotationLetterheadSettings.tableHeaderTextColor}
                 activeLetterheadUrl={selectedQuotationLetterheadSettings.letterheadImage}
                 showSealOnLetterhead={selectedQuotationLetterheadSettings.showSealOnLetterhead === true}
                 letterheadSealPosition={selectedQuotationLetterheadSettings.letterheadSealPosition ?? "bottom-right"}
@@ -3159,12 +3413,11 @@ export default function QuotationsPage() {
                 })}
                 onSaved={(updatedCompany) => {
                   setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company));
-                  setLiveQuotationCalibration(null);
                 }}
               />
-            </div>
+            </div>}
             <footer data-print-exclude className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
-              <div className="mr-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+              {!isTemporaryTemplatePreview && <div className="mr-auto flex flex-wrap items-center gap-x-4 gap-y-2">
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.showGstInPrint !== false} disabled={savingGstVisibility} onChange={(event) => void updateQuotationGstVisibility(event.target.checked)} className="h-4 w-4 accent-amber-500" />Show Subtotal, GST &amp; Grand Total in Print / PDF</label>
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.repeatPartyOnAllPages === true} disabled={savingPartyRepeatSetting} onChange={(event) => void updateQuotationPartyRepeatSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Bill/Ship To: {selectedQuotation.repeatPartyOnAllPages === true ? "All Pages" : "1st Page Only"}</span></label>
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedQuotation.showPageNumbers !== false} disabled={savingPageNumberSetting} onChange={(event) => void updateQuotationPageNumberSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Page Numbers</span></label>
@@ -3197,14 +3450,14 @@ export default function QuotationsPage() {
                     )}
                   </div>
                 )}
-              </div>
-              {!isConvertedOrLinked(selectedQuotation) && selectedQuotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
-              {selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
-              {(selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
-              {isConvertedOrLinked(selectedQuotation) && <button type="button" onClick={() => void revertQuotation(selectedQuotation)} disabled={revertingQuotationId === selectedQuotation.id} className="rounded-lg border border-amber-200 px-4 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">{revertingQuotationId === selectedQuotation.id ? "Reverting..." : "Revert to Accepted"}</button>}
+              </div>}
+              {!isTemporaryTemplatePreview && !isConvertedOrLinked(selectedQuotation) && selectedQuotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
+              {!isTemporaryTemplatePreview && selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
+              {!isTemporaryTemplatePreview && (selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
+              {!isTemporaryTemplatePreview && isConvertedOrLinked(selectedQuotation) && <button type="button" onClick={() => void revertQuotation(selectedQuotation)} disabled={revertingQuotationId === selectedQuotation.id} className="rounded-lg border border-amber-200 px-4 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">{revertingQuotationId === selectedQuotation.id ? "Reverting..." : "Revert to Accepted"}</button>}
               <button type="button" onClick={() => void downloadQuotationDocument(selectedQuotation)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button>
               <button type="button" onClick={() => void printQuotationDocument(selectedQuotation)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Print</button>
-              <button type="button" onClick={() => openEditQuotation(selectedQuotation)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Quotation</button>
+              {!isTemporaryTemplatePreview && <button type="button" onClick={() => openEditQuotation(selectedQuotation)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Edit Quotation</button>}
               <button type="button" onClick={() => { setSelectedQuotation(null); setLiveQuotationCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Close</button>
             </footer>
           </article>

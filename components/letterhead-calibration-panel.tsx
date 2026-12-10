@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
-import type { CompanyProfile } from "@/lib/company-types";
+import {
+  DEFAULT_TABLE_HEADER_BG_COLOR,
+  DEFAULT_TABLE_HEADER_TEXT_COLOR,
+  contrastingTableHeaderTextColor,
+  normalizeTableHeaderBgColor,
+  normalizeTableHeaderTextColor,
+  type CompanyProfile,
+} from "@/lib/company-types";
 
 type LetterheadSettings = Required<Pick<
   CompanyProfile,
@@ -15,6 +22,8 @@ type LetterheadSettings = Required<Pick<
   | "showSealOnLetterhead"
   | "letterheadSealPosition"
   | "contentScalePercent"
+  | "tableHeaderBgColor"
+  | "tableHeaderTextColor"
 >>;
 
 const defaultSettings: LetterheadSettings = {
@@ -28,7 +37,20 @@ const defaultSettings: LetterheadSettings = {
   showSealOnLetterhead: false,
   letterheadSealPosition: "bottom-right",
   contentScalePercent: 100,
+  tableHeaderBgColor: DEFAULT_TABLE_HEADER_BG_COLOR,
+  tableHeaderTextColor: DEFAULT_TABLE_HEADER_TEXT_COLOR,
 };
+
+const headerColorSwatches = [
+  { name: "Executive Navy", background: "#1e293b" },
+  { name: "Indian Art Maroon", background: "#7f1d1d" },
+  { name: "Royal Bank Blue", background: "#1d4ed8" },
+  { name: "Teal / Emerald", background: "#0f766e" },
+  { name: "Rich Gold / Amber", background: "#92400e" },
+  { name: "Charcoal Black", background: "#111827" },
+  { name: "Soft Slate Light", background: "#e2e8f0" },
+  { name: "Warm Cream / Sand", background: "#fef3c7" },
+];
 
 const controlClass = "w-full accent-amber-500";
 const numberClass = "w-20 rounded-md border border-slate-300 px-2 py-1.5 text-sm tabular-nums";
@@ -37,11 +59,20 @@ function settingsForCompany(
   company: CompanyProfile | null,
   customLetterheadActive: boolean,
   activeLetterheadUrl: string,
+  documentHeaderBgColor?: string,
+  documentHeaderTextColor?: string,
 ): LetterheadSettings {
+  const tableHeaderBgColor = normalizeTableHeaderBgColor(
+    documentHeaderBgColor ?? company?.tableHeaderBgColor ?? DEFAULT_TABLE_HEADER_BG_COLOR,
+  );
+  const tableHeaderTextColor = normalizeTableHeaderTextColor(
+    documentHeaderTextColor ?? company?.tableHeaderTextColor,
+    tableHeaderBgColor,
+  );
   if (!company) {
     return customLetterheadActive
-      ? { ...defaultSettings, letterheadImage: activeLetterheadUrl, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
-      : defaultSettings;
+      ? { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor, letterheadImage: activeLetterheadUrl, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
+      : { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor };
   }
   const topMarginMm = customLetterheadActive
     ? company.letterheadTopMarginMm ?? 38
@@ -59,6 +90,8 @@ function settingsForCompany(
     showSealOnLetterhead: company.showSealOnLetterhead === true,
     letterheadSealPosition: company.letterheadSealPosition === "bottom-left" ? "bottom-left" as const : "bottom-right" as const,
     contentScalePercent: company.contentScalePercent ?? 100,
+    tableHeaderBgColor,
+    tableHeaderTextColor,
   };
   return settings;
 }
@@ -81,6 +114,8 @@ export default function LetterheadCalibrationPanel({
   onRequestPaginationMeasurement,
   isDraggingCalibrationRef,
   customLetterheadActive,
+  documentHeaderBgColor,
+  documentHeaderTextColor,
 }: {
   company: CompanyProfile | null;
   activeLetterheadUrl: string;
@@ -99,10 +134,13 @@ export default function LetterheadCalibrationPanel({
   onRequestPaginationMeasurement: () => void;
   isDraggingCalibrationRef: { current: boolean };
   customLetterheadActive: boolean;
+  documentHeaderBgColor?: string;
+  documentHeaderTextColor?: string;
 }) {
   const [settings, setSettings] = useState<LetterheadSettings>(() =>
-    settingsForCompany(company, customLetterheadActive, activeLetterheadUrl)
+    settingsForCompany(company, customLetterheadActive, activeLetterheadUrl, documentHeaderBgColor, documentHeaderTextColor)
   );
+  const [headerTextColorMode, setHeaderTextColorMode] = useState<"auto" | "light" | "dark">("auto");
   const [scaleInputDraft, setScaleInputDraft] = useState(String(settings.contentScalePercent));
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -202,6 +240,35 @@ export default function LetterheadCalibrationPanel({
 
   const updateSealSetting = (updates: Partial<Pick<LetterheadSettings, "showSealOnLetterhead" | "letterheadSealPosition">>) => {
     applySettings({ ...settingsRef.current, ...updates }, true);
+    setNotice("");
+  };
+
+  const updateHeaderBackground = (backgroundColor: string) => {
+    applySettings({
+      ...settingsRef.current,
+      tableHeaderBgColor: backgroundColor,
+      tableHeaderTextColor: contrastingTableHeaderTextColor(backgroundColor),
+    }, true);
+    setHeaderTextColorMode("auto");
+    setNotice("");
+  };
+
+  const updateHeaderText = (mode: "auto" | "light" | "dark") => {
+    const textColor = mode === "auto"
+      ? contrastingTableHeaderTextColor(settingsRef.current.tableHeaderBgColor)
+      : mode === "light" ? "#ffffff" : "#0f172a";
+    applySettings({ ...settingsRef.current, tableHeaderTextColor: textColor }, true);
+    setHeaderTextColorMode(mode);
+    setNotice("");
+  };
+
+  const resetHeaderColors = () => {
+    applySettings({
+      ...settingsRef.current,
+      tableHeaderBgColor: DEFAULT_TABLE_HEADER_BG_COLOR,
+      tableHeaderTextColor: DEFAULT_TABLE_HEADER_TEXT_COLOR,
+    }, true);
+    setHeaderTextColorMode("auto");
     setNotice("");
   };
 
@@ -367,6 +434,53 @@ export default function LetterheadCalibrationPanel({
             onLetterheadImageChange("");
           }} className="text-xs font-semibold text-red-700 hover:underline disabled:opacity-50">Remove letterhead image</button>}
 
+          <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-xs font-semibold text-slate-700">Table &amp; Totals Header Color</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {headerColorSwatches.map((swatch) => (
+                <button
+                  key={swatch.name}
+                  type="button"
+                  title={swatch.name}
+                  aria-label={swatch.name}
+                  aria-pressed={settings.tableHeaderBgColor.toLowerCase() === swatch.background}
+                  onClick={() => updateHeaderBackground(swatch.background)}
+                  className="h-7 w-7 rounded border border-slate-300 ring-offset-1 focus-visible:ring-2 focus-visible:ring-amber-500"
+                  style={{ backgroundColor: swatch.background }}
+                />
+              ))}
+              <label title="Choose a custom header color" className="flex h-7 items-center gap-1 rounded border border-slate-300 px-1.5 text-[10px] font-medium text-slate-600">
+                Custom
+                <input
+                  type="color"
+                  aria-label="Custom table header color"
+                  value={settings.tableHeaderBgColor}
+                  onChange={(event) => updateHeaderBackground(event.target.value)}
+                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                />
+              </label>
+              <button type="button" onClick={resetHeaderColors} className="rounded border border-slate-300 px-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Reset</button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[10px] font-medium text-slate-600">Text contrast:</span>
+              {([
+                ["auto", "Auto"],
+                ["light", "White"],
+                ["dark", "Dark"],
+              ] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={headerTextColorMode === mode}
+                  onClick={() => updateHeaderText(mode)}
+                  className={`rounded border px-2 py-1 text-[10px] font-semibold ${headerTextColorMode === mode ? "border-amber-500 bg-amber-50 text-slate-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
           <Control label="Top margin" value={settings.letterheadTopMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadTopMarginMm", value)} />
           <Control label="Page 2+ Top margin" value={settings.continuationTopMarginMm} min={44} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("continuationTopMarginMm", value)} />
           <Control label="Bottom margin" value={settings.letterheadBottomMarginMm} min={0} max={90} suffix="mm" disabled={fitting} onDragStart={beginCalibrationDrag} onChange={(value) => update("letterheadBottomMarginMm", value)} />
@@ -470,7 +584,7 @@ export default function LetterheadCalibrationPanel({
                 <div className="h-5 border-b border-slate-300 bg-white/80 p-1 text-slate-600">BILL TO</div>
                 <div className="h-5 border-b border-slate-300 bg-white/80 p-1 text-slate-600">SHIP TO</div>
               </div>
-              <div className="h-3 bg-slate-800 p-1 text-white">ITEMS &amp; TAX</div>
+              <div className="h-3 p-1" style={{ backgroundColor: settings.tableHeaderBgColor, color: settings.tableHeaderTextColor }}>ITEMS &amp; TAX</div>
               <div className="space-y-1 bg-white/80 p-1"><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /><div className="h-1 bg-slate-200" /></div>
               <div className="ml-auto h-6 w-2/5 border-t border-slate-400 bg-white/80" />
             </div>

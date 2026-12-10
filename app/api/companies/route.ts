@@ -9,7 +9,12 @@ import {
   writeCompanies,
   writeQuotationSettings,
 } from "@/lib/company-data";
-import { isSupportedLetterheadImageReference } from "@/lib/company-types";
+import {
+  isDocumentColor,
+  isSupportedLetterheadImageReference,
+  normalizeTableHeaderBgColor,
+  normalizeTableHeaderTextColor,
+} from "@/lib/company-types";
 import { readRecords } from "@/lib/accounting-store";
 
 type CompanyInput = Partial<CompanyProfile>;
@@ -41,6 +46,11 @@ function normalizeCompany(data: CompanyInput, id: number, code: string): Company
     showSealOnLetterhead: data.showSealOnLetterhead === true,
     letterheadSealPosition: data.letterheadSealPosition === "bottom-left" ? "bottom-left" : "bottom-right",
     contentScalePercent: Number(data.contentScalePercent ?? 100),
+    tableHeaderBgColor: normalizeTableHeaderBgColor(data.tableHeaderBgColor),
+    tableHeaderTextColor: normalizeTableHeaderTextColor(
+      data.tableHeaderTextColor,
+      normalizeTableHeaderBgColor(data.tableHeaderBgColor),
+    ),
     businessType: String(data.businessType ?? data.taglineBusinessType ?? "").trim(),
     taglineBusinessType: String(data.taglineBusinessType ?? data.businessType ?? "").trim(),
     officeAddress: String(data.officeAddress ?? "").trim(),
@@ -116,6 +126,12 @@ function validateCompany(data: CompanyInput) {
   const rightPadding = Number(data.letterheadRightPaddingMm ?? 15);
   const contentScale = Number(data.letterheadContentScalePercent ?? 100);
   const tableScale = Number(data.contentScalePercent ?? 100);
+  if (data.tableHeaderBgColor !== undefined && !isDocumentColor(data.tableHeaderBgColor)) {
+    return "Table header background color must be a valid hex color.";
+  }
+  if (data.tableHeaderTextColor !== undefined && !isDocumentColor(data.tableHeaderTextColor)) {
+    return "Table header text color must be a valid hex color.";
+  }
   if (!Number.isFinite(topMargin) || topMargin < 0 || topMargin > 90) return "Letterhead top margin must be between 0 and 90 mm.";
   if (!Number.isFinite(continuationTopMargin) || continuationTopMargin < 44 || continuationTopMargin > 90) return "Page 2+ top margin must be between 44 and 90 mm.";
   if (!Number.isFinite(bottomMargin) || bottomMargin < 0 || bottomMargin > 90) return "Letterhead bottom margin must be between 0 and 90 mm.";

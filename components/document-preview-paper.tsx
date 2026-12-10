@@ -24,9 +24,14 @@ import {
 } from "@/components/tally-gst-standard-document";
 import {
   calibratedTableScale,
+  DEFAULT_TABLE_HEADER_BG_COLOR,
+  normalizeTableHeaderBgColor,
+  normalizeTableHeaderTextColor,
   type DocumentLetterheadSettings,
   type QuotationAnnexurePhoto,
 } from "@/lib/company-types";
+
+const annexurePhotosPerPage = 6;
 
 type DocumentPreviewPaperProps = {
   kind: "invoice" | "quotation";
@@ -45,6 +50,7 @@ type DocumentPreviewPaperProps = {
   annexureQuotationNumber?: string;
   annexureClientName?: string;
   annexureLetterheadImage?: string;
+  annexureLetterheadSettings?: DocumentLetterheadSettings;
   useLetterheadOnAnnexure?: boolean;
   calibrationApiRef?: { current: DocumentPreviewCalibrationApi | null };
   isDraggingCalibrationRef?: { current: boolean };
@@ -137,6 +143,7 @@ export default function DocumentPreviewPaper({
   annexureQuotationNumber = "",
   annexureClientName = "",
   annexureLetterheadImage,
+  annexureLetterheadSettings,
   useLetterheadOnAnnexure = false,
   calibrationApiRef,
   isDraggingCalibrationRef,
@@ -164,6 +171,8 @@ export default function DocumentPreviewPaper({
     "--doc-right-padding-mm": string;
     "--doc-top-margin-mm": string;
     "--doc-bottom-margin-mm": string;
+    "--doc-table-header-bg": string;
+    "--doc-table-header-text": string;
     width: string;
   } = {
     "--doc-density": String(contentDensity),
@@ -175,6 +184,11 @@ export default function DocumentPreviewPaper({
     "--doc-right-padding-mm": "0mm",
     "--doc-top-margin-mm": `${topMarginMm}mm`,
     "--doc-bottom-margin-mm": `${bottomMarginMm}mm`,
+    "--doc-table-header-bg": normalizeTableHeaderBgColor(letterheadSettings.tableHeaderBgColor ?? DEFAULT_TABLE_HEADER_BG_COLOR),
+    "--doc-table-header-text": normalizeTableHeaderTextColor(
+      letterheadSettings.tableHeaderTextColor,
+      normalizeTableHeaderBgColor(letterheadSettings.tableHeaderBgColor ?? DEFAULT_TABLE_HEADER_BG_COLOR),
+    ),
     width: "100%",
     lineHeight: "var(--doc-line-height)",
     fontSize: "calc(8.5pt * var(--doc-scale, 1))",
@@ -211,7 +225,7 @@ export default function DocumentPreviewPaper({
   ]));
   const hasAnySize = hasAnyDocumentItemSize(items);
   const itemCount = items.length;
-  const annexurePageCount = kind === "quotation" && annexurePhotos.length > 0 ? 1 : 0;
+  const annexurePageCount = Math.ceil(annexurePhotos.length / annexurePhotosPerPage);
   const allAfterTable = tableIndex >= 0 ? childElements.slice(tableIndex + 1) : [];
   const repeatedFooterChild = tallyGSTStandard
     ? allAfterTable.find((child) => hasDataAttribute(child, "data-document-repeated-footer"))
@@ -312,6 +326,12 @@ export default function DocumentPreviewPaper({
       element.style.setProperty("--doc-right-padding-mm", "0mm");
       element.style.setProperty("--doc-top-margin-mm", `${pageTopMarginMm}mm`);
       element.style.setProperty("--doc-bottom-margin-mm", `${settings.letterheadBottomMarginMm}mm`);
+      const headerBackground = normalizeTableHeaderBgColor(settings.tableHeaderBgColor);
+      element.style.setProperty("--doc-table-header-bg", headerBackground);
+      element.style.setProperty(
+        "--doc-table-header-text",
+        normalizeTableHeaderTextColor(settings.tableHeaderTextColor, headerBackground),
+      );
     });
     contentAreaRefs.current.forEach((element, index) => {
       if (!element) return;
@@ -868,16 +888,23 @@ export default function DocumentPreviewPaper({
           </div>
         );
       })}
-      {annexurePageCount > 0 && (
+      {Array.from({ length: annexurePageCount }, (_, pageIndex) => (
         <TallyGSTStandardAnnexurePage
-          photos={annexurePhotos}
-          quotationNumber={annexureQuotationNumber || documentNumber}
+          key={`${documentNumber}-annexure-${pageIndex}`}
+          photos={annexurePhotos.slice(
+            pageIndex * annexurePhotosPerPage,
+            (pageIndex + 1) * annexurePhotosPerPage,
+          )}
+          documentKind={kind}
+          documentNumber={annexureQuotationNumber || documentNumber}
           clientName={annexureClientName}
+          pageNumber={pageIndex + 1}
+          pageCount={annexurePageCount}
           letterheadImage={annexureLetterheadImage ?? letterheadSettings.letterheadImage}
           useLetterhead={useLetterheadOnAnnexure}
-          letterheadSettings={letterheadSettings}
+          letterheadSettings={annexureLetterheadSettings ?? letterheadSettings}
         />
-      )}
+      ))}
     </div>
     </div>
   );

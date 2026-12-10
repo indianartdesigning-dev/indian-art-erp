@@ -139,6 +139,8 @@ export function printDocumentPreview(
   kind: DocumentPreviewKind,
   documentNumber: string,
   productDescriptions: Array<string | undefined>,
+  filename?: string,
+  targetWindow?: Window,
 ) {
   const preview = Array.from(document.querySelectorAll<HTMLElement>("[data-document-preview]"))
     .find((element) => element.dataset.documentPreview === kind
@@ -148,14 +150,14 @@ export function printDocumentPreview(
     throw new Error(`The open ${kind} preview for ${documentNumber} could not be found.`);
   }
 
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) {
+  const printWindow = targetWindow ?? window.open("", "_blank");
+  if (!printWindow || printWindow.closed) {
     throw new Error("The print window was blocked. Allow pop-ups and try again.");
   }
 
   const printDocument = printWindow.document;
   printDocument.documentElement.lang = document.documentElement.lang;
-  printDocument.title = `${documentNumber}.pdf`;
+  printDocument.title = filename ?? `${documentNumber}.pdf`;
 
   const base = printDocument.createElement("base");
   base.href = `${window.location.origin}/`;

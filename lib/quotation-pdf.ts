@@ -39,11 +39,13 @@ type PdfQuotation = {
   templateId: string;
 };
 
-export function downloadQuotationPdf(quotation: PdfQuotation) {
+export function downloadQuotationPdf(quotation: PdfQuotation, filename?: string, targetWindow?: Window) {
   printDocumentPreview(
     "quotation",
     quotation.quotationNumber,
     quotation.items.map((item) => item.productDescription),
+    filename,
+    targetWindow,
   );
 }
 

@@ -6,6 +6,13 @@ import type { DocumentItemValues, DocumentTaxMode } from "@/lib/document-columns
 import { renderProductDescriptionHtml } from "@/lib/product-description";
 import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
 
+const tableHeaderStyle: CSSProperties = {
+  backgroundColor: "var(--doc-table-header-bg, #1e293b)",
+  color: "var(--doc-table-header-text, #ffffff)",
+  WebkitPrintColorAdjust: "exact",
+  printColorAdjust: "exact",
+};
+
 export type TallyGSTStandardCompany = Partial<Pick<
   CompanySnapshot,
   | "companyName"
@@ -71,15 +78,21 @@ export function TallyGSTStandardContinuation({
 
 export function TallyGSTStandardAnnexurePage({
   photos,
-  quotationNumber,
+  documentKind,
+  documentNumber,
   clientName,
+  pageNumber,
+  pageCount,
   letterheadImage,
   useLetterhead,
   letterheadSettings,
 }: {
   photos: QuotationAnnexurePhoto[];
-  quotationNumber: string;
+  documentKind: "invoice" | "quotation";
+  documentNumber: string;
   clientName: string;
+  pageNumber: number;
+  pageCount: number;
   letterheadImage: string;
   useLetterhead: boolean;
   letterheadSettings: {
@@ -96,9 +109,7 @@ export function TallyGSTStandardAnnexurePage({
     ? "grid-cols-1 place-items-center"
     : isDense
       ? "grid-cols-3 grid-rows-2"
-      : photos.length === 2
-        ? "grid-cols-2 grid-rows-1"
-        : "grid-cols-2 grid-rows-2";
+      : "grid-cols-2 grid-rows-2";
   const top = Math.max(12, letterheadSettings.letterheadTopMarginMm);
   const bottom = Math.max(12, letterheadSettings.letterheadBottomMarginMm);
   const left = Math.max(12, letterheadSettings.letterheadLeftPaddingMm);
@@ -108,6 +119,7 @@ export function TallyGSTStandardAnnexurePage({
     <section
       data-document-preview-page
       data-document-annexure-page
+      data-document-annexure-index={pageNumber}
       className="document-preview-page relative box-border flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white"
       style={{
         width: "210mm",
@@ -124,9 +136,12 @@ export function TallyGSTStandardAnnexurePage({
         style={{ padding: `${top}mm ${right}mm ${bottom}mm ${left}mm` }}
       >
         <header className="mb-5 flex shrink-0 items-start justify-between gap-5 border-b border-slate-300 pb-3">
-          <h1 className="text-base font-extrabold tracking-[0.12em] text-slate-900">PRODUCT VISUALS &amp; REFERENCE ANNEXURE</h1>
+          <div className="min-w-0">
+            <h1 className="text-base font-extrabold tracking-[0.12em] text-slate-900">PRODUCT VISUALS &amp; REFERENCE ANNEXURE</h1>
+            {pageCount > 1 && <p className="mt-1 text-[10px] font-semibold text-slate-500">(Page {pageNumber} of {pageCount})</p>}
+          </div>
           <div className="max-w-[45%] text-right text-xs leading-relaxed text-slate-700">
-            <p><span className="font-semibold">Quotation No.:</span> {quotationNumber || "-"}</p>
+            <p><span className="font-semibold">{documentKind === "invoice" ? "Invoice No.:" : "Quotation No.:"}</span> {documentNumber || "-"}</p>
             <p className="break-words"><span className="font-semibold">Client:</span> {clientName || "-"}</p>
           </div>
         </header>
@@ -168,7 +183,7 @@ export function TallyGSTStandardHeader({
   isInvoice,
 }: TallyGSTStandardHeaderProps) {
   return (
-    <div className="relative mb-1.5 text-center text-[13px] font-extrabold tracking-[0.14em] uppercase text-slate-900" style={{ fontSize: "calc(13px * var(--doc-scale, 1))" }}>
+    <div className="relative mt-2 mb-2 pt-3 text-center text-[13px] font-extrabold tracking-[0.14em] uppercase text-slate-900" style={{ fontSize: "calc(13px * var(--doc-scale, 1))" }}>
       {title}
       {isInvoice && (
         <span className="absolute right-0 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={{ ...densityPadding(4), fontSize: "calc(8px * var(--doc-scale, 1))" }}>
@@ -451,7 +466,7 @@ export function TallyGSTStandardSummary({
           {summaryRows.map(([label, amount, isGrandTotal]) => (
             <tr key={label} className={isGrandTotal ? "font-bold" : ""}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={4} className="border border-black px-2 py-0.5 text-right uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{label}</th>
+                <th colSpan={4} className="border border-black px-2 py-0.5 text-right uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
@@ -459,7 +474,7 @@ export function TallyGSTStandardSummary({
                   <td className="border-b border-slate-300 px-2 py-0.5 text-right" style={documentPreviewCellStyle()}>-</td>
                 </>
               )}
-              <td className={`whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "font-bold" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" } : documentPreviewCellStyle()}>
+              <td className={`whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "font-bold" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...documentPreviewCellStyle(), ...tableHeaderStyle } : documentPreviewCellStyle()}>
                 {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
               </td>
             </tr>
@@ -504,15 +519,15 @@ export function TallyGSTStandardTaxSummary({
         </colgroup>
         <thead>
           <tr>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>HSN/SAC</th>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>Taxable Value</th>
-            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
-            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>SGST</th>
-            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>Total Tax Amount</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>HSN/SAC</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>Taxable Value</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{taxMode === "interstate" ? "IGST" : "CGST"}</th>
+            <th colSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>SGST</th>
+            <th rowSpan={2} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>Total Tax Amount</th>
           </tr>
           <tr>
             {["Rate", "Amount", "Rate", "Amount"].map((label, index) => (
-              <th key={`${label}-${index}`} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), backgroundColor: "#dce8d3" }}>{label}</th>
+              <th key={`${label}-${index}`} className="border border-black px-2 py-0.5 text-center align-middle font-semibold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{label}</th>
             ))}
           </tr>
         </thead>

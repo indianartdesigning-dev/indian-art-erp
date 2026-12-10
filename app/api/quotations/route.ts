@@ -13,6 +13,9 @@ import {
   readQuotationSettings,
 } from "@/lib/company-data";
 import {
+  isDocumentColor,
+  normalizeTableHeaderBgColor,
+  normalizeTableHeaderTextColor,
   snapshotCompany,
   type CompanySnapshot,
   type DocumentLetterheadSettings,
@@ -215,7 +218,7 @@ function writeQuoteTemplates(templates: QuoteTemplateRecord<QuotationItem>[]) {
 
 function normalizeAnnexurePhotos(photos: QuotationAnnexurePhoto[] | undefined): QuotationAnnexurePhoto[] {
   if (!Array.isArray(photos)) return [];
-  return photos.slice(0, 6).map((photo) => ({
+  return photos.map((photo) => ({
     id: String(photo.id ?? ""),
     imageUrl: String(photo.imageUrl ?? ""),
     title: String(photo.title ?? "").trim(),
@@ -296,6 +299,13 @@ function normalizeQuotation(
   const status = allowedStatuses.includes(data.status as QuotationStatus)
     ? (data.status as QuotationStatus)
     : "Draft";
+  const tableHeaderBgColor = normalizeTableHeaderBgColor(
+    data.tableHeaderBgColor ?? data.letterheadSettings?.tableHeaderBgColor,
+  );
+  const tableHeaderTextColor = normalizeTableHeaderTextColor(
+    data.tableHeaderTextColor ?? data.letterheadSettings?.tableHeaderTextColor,
+    tableHeaderBgColor,
+  );
   const billTo = {
     clientName: String(data.clientName ?? ""),
     companyName: String(data.companyName ?? ""),
@@ -317,6 +327,8 @@ function normalizeQuotation(
     companySnapshot,
     templateId,
     letterheadSettings: data.letterheadSettings,
+    tableHeaderBgColor,
+    tableHeaderTextColor,
     quotationDate: String(data.quotationDate ?? ""),
     validUntil: String(data.validUntil ?? ""),
     clientId: Number(data.clientId),
@@ -361,12 +373,18 @@ function normalizeQuotation(
 }
 
 function validateQuotation(data: QuotationInput) {
+  if (data.tableHeaderBgColor !== undefined && !isDocumentColor(data.tableHeaderBgColor)) {
+    return "Table header background color must be a valid hex color.";
+  }
+  if (data.tableHeaderTextColor !== undefined && !isDocumentColor(data.tableHeaderTextColor)) {
+    return "Table header text color must be a valid hex color.";
+  }
   if (data.internalRemark !== undefined && typeof data.internalRemark !== "string") {
     return "Internal remark must be text.";
   }
   if (data.annexurePhotos !== undefined) {
-    if (!Array.isArray(data.annexurePhotos) || data.annexurePhotos.length > 6) {
-      return "A quotation can have up to 6 annexure photos.";
+    if (!Array.isArray(data.annexurePhotos)) {
+      return "Annexure photos must be a list.";
     }
     if (data.annexurePhotos.some((photo) =>
       !photo || typeof photo.id !== "string" || !photo.id.trim()
@@ -491,6 +509,11 @@ export async function POST(request: Request) {
         terms: String(source.terms ?? ""),
         termsFontSize: source.termsFontSize,
         defaultTotal: Number(source.grandTotal) || 0,
+        showGstInPrint: source.showGstInPrint,
+        repeatPartyOnAllPages: source.repeatPartyOnAllPages,
+        showPageNumbers: source.showPageNumbers,
+        tableHeaderBgColor: source.tableHeaderBgColor,
+        tableHeaderTextColor: source.tableHeaderTextColor,
         annexurePhotos: normalizeAnnexurePhotos(source.annexurePhotos),
         useLetterheadOnAnnexure: source.useLetterheadOnAnnexure
           ?? (source.templateId === "custom-letterhead" && Boolean(source.letterheadSettings?.letterheadImage)),

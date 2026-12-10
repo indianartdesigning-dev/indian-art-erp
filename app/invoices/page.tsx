@@ -16,11 +16,12 @@ import {
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type InvoiceAnnexureFields, type QuotationAnnexurePhoto, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
+import { compressAnnexurePhotos } from "@/lib/annexure-photos";
 import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
 import { buildCompanyFilterOptions, matchesCompanyFilter, normalizeCompanyName } from "@/lib/company-filter";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
@@ -161,7 +162,7 @@ type InvoiceItem = {
   amount: number;
   customValues?: Record<string, string>;
 };
-type Invoice = DocumentPartyRepeatSettings & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -225,6 +226,8 @@ type InvoiceForm = {
   repeatPartyOnAllPages: boolean;
   showPageNumbers: boolean;
   letterheadSettings: DocumentLetterheadSettings;
+  annexurePhotos: QuotationAnnexurePhoto[];
+  useLetterheadOnAnnexure: boolean;
 };
 type Totals = {
   subtotal: number;
@@ -338,6 +341,8 @@ function blankForm(): InvoiceForm {
     repeatPartyOnAllPages: false,
     showPageNumbers: true,
     letterheadSettings: defaultDocumentLetterheadSettings(),
+    annexurePhotos: [],
+    useLetterheadOnAnnexure: false,
   };
 }
 
@@ -353,6 +358,8 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     showSealOnLetterhead: company.showSealOnLetterhead,
     letterheadSealPosition: company.letterheadSealPosition,
     contentScalePercent: company.contentScalePercent ?? 100,
+    tableHeaderBgColor: company.tableHeaderBgColor,
+    tableHeaderTextColor: company.tableHeaderTextColor,
   } : {};
   return customLetterheadActive
     ? customLetterheadDocumentSettings({
@@ -480,6 +487,10 @@ export default function InvoicesPage() {
   const [fittingInvoiceToOnePage, setFittingInvoiceToOnePage] = useState(false);
   const [previewingDraft, setPreviewingDraft] = useState(false);
   const [form, setForm] = useState<InvoiceForm>(blankForm);
+  const [annexureUploadBusy, setAnnexureUploadBusy] = useState(false);
+  const [annexureUploadError, setAnnexureUploadError] = useState("");
+  const [isAnnexureOpen, setIsAnnexureOpen] = useState(false);
+  const annexureFileInputRef = useRef<HTMLInputElement | null>(null);
   const [shipToSuggestionQuery, setShipToSuggestionQuery] = useState("");
   const columnSettings = useDocumentColumnSettings(Number(form.companyId) || 0, "invoice");
   const selectedColumnSettings = useDocumentColumnSettings(selectedInvoice?.companyId ?? (Number(form.companyId) || 0), "invoice");
@@ -706,7 +717,15 @@ export default function InvoicesPage() {
             termsFontSize: normalizeDocumentTermsFontSize(quotation.termsFontSize),
             status: "Draft",
             templateId: quotation.templateId,
-            letterheadSettings: quotation.letterheadSettings ?? letterheadSettingsForCompany(company),
+            letterheadSettings: {
+              ...(quotation.letterheadSettings ?? letterheadSettingsForCompany(company)),
+              tableHeaderBgColor: quotation.tableHeaderBgColor
+                ?? quotation.letterheadSettings?.tableHeaderBgColor
+                ?? company.tableHeaderBgColor,
+              tableHeaderTextColor: quotation.tableHeaderTextColor
+                ?? quotation.letterheadSettings?.tableHeaderTextColor
+                ?? company.tableHeaderTextColor,
+            },
             quotationId: quotation.id,
             quotationNumber: quotation.quotationNumber,
           });
@@ -961,7 +980,10 @@ export default function InvoicesPage() {
         letterheadSettings: templateId === "custom-letterhead"
           ? customLetterheadDocumentSettings(companyLetterheadSettings)
           : companyLetterheadSettings,
+        useLetterheadOnAnnexure: Boolean(companyLetterheadSettings.letterheadImage),
       });
+      setIsAnnexureOpen(false);
+      setAnnexureUploadError("");
       setError("");
       setShowForm(true);
     } catch (companyError) {
@@ -1004,13 +1026,35 @@ export default function InvoicesPage() {
       showGstInPrint: invoice.showGstInPrint !== false,
       repeatPartyOnAllPages: invoice.repeatPartyOnAllPages === true,
       showPageNumbers: invoice.showPageNumbers !== false,
+      annexurePhotos: (invoice.annexurePhotos ?? []).map((photo, index) => ({
+        ...photo,
+        id: duplicate ? `annexure-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}` : photo.id,
+      })),
+      useLetterheadOnAnnexure: invoice.useLetterheadOnAnnexure
+        ?? Boolean(invoice.letterheadSettings?.letterheadImage),
       letterheadSettings: invoice.templateId === "custom-letterhead"
         ? customLetterheadDocumentSettings({
           ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company, true)),
+          tableHeaderBgColor: invoice.tableHeaderBgColor
+            ?? invoice.letterheadSettings?.tableHeaderBgColor
+            ?? company.tableHeaderBgColor,
+          tableHeaderTextColor: invoice.tableHeaderTextColor
+            ?? invoice.letterheadSettings?.tableHeaderTextColor
+            ?? company.tableHeaderTextColor,
           letterheadTopMarginMm: invoice.letterheadSettings?.letterheadTopMarginMm ?? company.letterheadTopMarginMm ?? 38,
         })
-        : invoice.letterheadSettings ?? letterheadSettingsForCompany(company),
+        : {
+          ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company)),
+          tableHeaderBgColor: invoice.tableHeaderBgColor
+            ?? invoice.letterheadSettings?.tableHeaderBgColor
+            ?? company.tableHeaderBgColor,
+          tableHeaderTextColor: invoice.tableHeaderTextColor
+            ?? invoice.letterheadSettings?.tableHeaderTextColor
+            ?? company.tableHeaderTextColor,
+        },
     });
+    setIsAnnexureOpen((invoice.annexurePhotos?.length ?? 0) > 0);
+    setAnnexureUploadError("");
     setSelectedInvoice(null);
     setLiveInvoiceCalibration(null);
     setError("");
@@ -1148,7 +1192,11 @@ export default function InvoicesPage() {
       showGstInPrint: form.showGstInPrint,
       repeatPartyOnAllPages: form.repeatPartyOnAllPages,
       showPageNumbers: form.showPageNumbers,
+      tableHeaderBgColor: form.letterheadSettings.tableHeaderBgColor,
+      tableHeaderTextColor: form.letterheadSettings.tableHeaderTextColor,
       letterheadSettings: form.letterheadSettings,
+      annexurePhotos: form.annexurePhotos.map((photo) => ({ ...photo })),
+      useLetterheadOnAnnexure: form.useLetterheadOnAnnexure,
     };
     setLiveInvoiceCalibration(null);
     setPreviewingDraft(true);
@@ -1425,6 +1473,9 @@ export default function InvoicesPage() {
         letterheadSettings: current.companyId === companyId
           ? current.letterheadSettings
           : letterheadSettingsForCompany(company),
+        useLetterheadOnAnnexure: current.companyId === companyId
+          ? current.useLetterheadOnAnnexure
+          : Boolean(company.letterheadImage),
       }));
       setError("");
     } catch (companyError) {
@@ -1551,6 +1602,58 @@ export default function InvoicesPage() {
     }));
   };
 
+  const uploadAnnexurePhotos = async (files: FileList | null) => {
+    setIsAnnexureOpen(true);
+    try {
+      const selectedFiles = Array.from(files ?? []);
+      if (selectedFiles.length === 0) return;
+      if (selectedFiles.some((file) => !file.type.startsWith("image/"))) {
+        setAnnexureUploadError("Choose image files only.");
+        return;
+      }
+      const oversizedFile = selectedFiles.find((file) => file.size > 20 * 1024 * 1024);
+      if (oversizedFile) {
+        setAnnexureUploadError(`${oversizedFile.name} is larger than the 20 MB upload limit.`);
+        return;
+      }
+      setAnnexureUploadBusy(true);
+      setAnnexureUploadError("");
+      const photos = await compressAnnexurePhotos(selectedFiles);
+      setForm((current) => ({
+        ...current,
+        annexurePhotos: [...current.annexurePhotos, ...photos],
+      }));
+      setIsAnnexureOpen(true);
+    } catch (uploadError) {
+      console.error("Could not upload invoice annexure photos:", uploadError);
+      setAnnexureUploadError(uploadError instanceof Error
+        ? uploadError.message
+        : "Reference photos could not be compressed.");
+    } finally {
+      setAnnexureUploadBusy(false);
+    }
+  };
+
+  const updateAnnexurePhoto = (
+    photoId: string,
+    field: "title" | "sizeText" | "description",
+    value: string,
+  ) => {
+    setForm((current) => ({
+      ...current,
+      annexurePhotos: current.annexurePhotos.map((photo) => photo.id === photoId
+        ? { ...photo, [field]: value }
+        : photo),
+    }));
+  };
+
+  const removeAnnexurePhoto = (photoId: string) => {
+    setForm((current) => ({
+      ...current,
+      annexurePhotos: current.annexurePhotos.filter((photo) => photo.id !== photoId),
+    }));
+  };
+
   const updateCustomValue = (itemId: number, columnId: string, value: string) => {
     setForm((current) => ({
       ...current,
@@ -1562,6 +1665,10 @@ export default function InvoicesPage() {
 
   const saveInvoice = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (annexureUploadBusy) {
+      setError("Wait for the reference photos to finish uploading before saving.");
+      return;
+    }
     if (form.templateId === "custom-letterhead") {
       const letterheadError = validateDocumentLetterheadSettings(form.letterheadSettings, true);
       if (letterheadError) {
@@ -1590,6 +1697,8 @@ export default function InvoicesPage() {
           clientId: Number(form.clientId),
           paymentReceived: Number(form.paymentReceived || 0),
           letterheadSettings: form.templateId === "custom-letterhead" ? form.letterheadSettings : undefined,
+          tableHeaderBgColor: form.letterheadSettings.tableHeaderBgColor,
+          tableHeaderTextColor: form.letterheadSettings.tableHeaderTextColor,
           items: form.items.filter((item) => item.productName && item.quantity > 0),
         }),
       });
@@ -1671,7 +1780,7 @@ export default function InvoicesPage() {
       selectedInvoiceCompanyDetails.upi,
     ].filter(Boolean).join(" · ")
     : "";
-  const selectedInvoiceSavedLetterheadSettings = selectedInvoice?.templateId === "custom-letterhead"
+  const selectedInvoiceSavedLetterheadSettingsBase = selectedInvoice?.templateId === "custom-letterhead"
     ? customLetterheadDocumentSettings({
       ...(selectedInvoice.letterheadSettings ?? letterheadSettingsForCompany(selectedInvoiceCompany, true)),
       ...(selectedInvoiceCompany ? {
@@ -1698,8 +1807,19 @@ export default function InvoicesPage() {
         showSealOnLetterhead: selectedInvoiceCompany.showSealOnLetterhead,
         letterheadSealPosition: selectedInvoiceCompany.letterheadSealPosition,
         contentScalePercent: selectedInvoiceCompany.contentScalePercent ?? 100,
+        tableHeaderBgColor: selectedInvoiceCompany.tableHeaderBgColor,
+        tableHeaderTextColor: selectedInvoiceCompany.tableHeaderTextColor,
       })
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
+  const selectedInvoiceSavedLetterheadSettings = {
+    ...selectedInvoiceSavedLetterheadSettingsBase,
+    tableHeaderBgColor: selectedInvoice?.tableHeaderBgColor
+      ?? selectedInvoice?.letterheadSettings?.tableHeaderBgColor
+      ?? selectedInvoiceSavedLetterheadSettingsBase.tableHeaderBgColor,
+    tableHeaderTextColor: selectedInvoice?.tableHeaderTextColor
+      ?? selectedInvoice?.letterheadSettings?.tableHeaderTextColor
+      ?? selectedInvoiceSavedLetterheadSettingsBase.tableHeaderTextColor,
+  };
   const selectedInvoiceLiveCalibration = liveInvoiceCalibration?.documentNumber === selectedInvoice?.invoiceNumber
     ? liveInvoiceCalibration?.settings ?? {}
     : {};
@@ -1960,7 +2080,7 @@ export default function InvoicesPage() {
 
       {showForm && <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-2 sm:p-5">
         <form onSubmit={saveInvoice} className="flex max-h-[92dvh] w-[96vw] max-w-7xl flex-col overflow-hidden overscroll-contain rounded-xl bg-white shadow-2xl">
-          <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7"><div><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New invoice" : "Edit invoice"}</p><h2 className="mt-0.5 text-xl font-bold">{editingId === null ? "Create Invoice" : form.invoiceNumber}</h2></div><button type="button" aria-label="Close invoice form" onClick={() => setShowForm(false)} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></header>
+          <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7"><div><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">{editingId === null ? "New invoice" : "Edit invoice"}</p><h2 className="mt-0.5 text-xl font-bold">{editingId === null ? "Create Invoice" : form.invoiceNumber}</h2></div><button type="button" aria-label="Close invoice form" disabled={saving || annexureUploadBusy} onClick={() => setShowForm(false)} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50">×</button></header>
           <div className="space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
             {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4"><div className="flex items-center gap-3">{form.companySnapshot?.logo ? <Image src={form.companySnapshot.logo} alt="" width={64} height={44} unoptimized className="h-11 w-16 object-contain" /> : <span className="flex h-11 w-16 items-center justify-center rounded border border-slate-200 bg-white text-xs font-bold text-slate-500">{form.companySnapshot?.code || "CO"}</span>}<div><p className="text-sm font-semibold">{form.companySnapshot?.companyName || "Select a company"}</p><p className="text-xs text-slate-500">Invoice number can be changed before saving</p></div></div>
@@ -2159,6 +2279,96 @@ export default function InvoicesPage() {
                   <label className="flex items-start gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={form.repeatPartyOnAllPages} onChange={(event) => setForm((current) => ({ ...current, repeatPartyOnAllPages: event.target.checked }))} className="mt-0.5 h-4 w-4 accent-amber-500" /><span><span className="block">Repeat Bill To &amp; Ship To on all pages</span><span className="block text-xs font-normal text-slate-500">Unchecked = 1st page only</span></span></label>
                 </div>
                 <label className="block"><span className="mb-1 block text-xs font-semibold">Terms &amp; Conditions</span><ItemDescriptionEditor value={form.terms} onChange={(terms) => setForm((current) => ({ ...current, terms }))} descriptionFontSize={form.termsFontSize} onDescriptionFontSizeChange={(termsFontSize) => setForm((current) => ({ ...current, termsFontSize }))} fontSizeMin={7} fontSizeMax={12} editorLabel="Terms & Conditions" placeholder="Add terms and conditions..." /></label>
+                <section className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-3" aria-labelledby="invoice-annexure-title">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      aria-expanded={isAnnexureOpen}
+                      aria-controls="invoice-annexure-content"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setIsAnnexureOpen((open) => !open);
+                      }}
+                      className="text-left text-sm font-semibold text-slate-800"
+                    >
+                      <span id="invoice-annexure-title">Product / Work Photos Annexure</span>{" "}
+                      <span className="font-normal text-slate-500">(Optional — Prints as Last Pages)</span>
+                    </button>
+                    {isAnnexureOpen && (
+                      <button
+                        type="button"
+                        disabled={annexureUploadBusy}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          annexureFileInputRef.current?.click();
+                        }}
+                        className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {annexureUploadBusy ? "Compressing photos..." : "Upload Photos"}
+                      </button>
+                    )}
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{form.annexurePhotos.length} photos attached</span>
+                  </div>
+                  <div id="invoice-annexure-content" hidden={!isAnnexureOpen} className="mt-3 space-y-3">
+                    <p className="text-xs text-slate-500">Upload as many product or site work photos as needed (auto-compressed for crisp multi-page A4 PDF).</p>
+                    <input
+                      ref={annexureFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={annexureUploadBusy}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={(event) => {
+                        void uploadAnnexurePhotos(event.currentTarget.files);
+                        event.currentTarget.value = "";
+                      }}
+                      className="sr-only"
+                    />
+                    {annexureUploadError && <p role="alert" className="text-xs text-red-700">{annexureUploadError}</p>}
+                    {form.annexurePhotos.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
+                      {form.annexurePhotos.map((photo, index) => (
+                        <article key={photo.id} className="flex min-w-0 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                          <Image src={photo.imageUrl} alt={photo.title || `Reference photo ${index + 1}`} width={104} height={104} unoptimized className="h-24 w-24 shrink-0 rounded border border-slate-200 bg-white object-contain" />
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <label className="block text-[11px] font-semibold text-slate-600">Photo Title / Caption
+                              <input value={photo.title ?? ""} onChange={(event) => updateAnnexurePhoto(photo.id, "title", event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                            </label>
+                            <label className="block text-[11px] font-semibold text-slate-600">Size / Dimension
+                              <input value={photo.sizeText ?? ""} placeholder="15 x 4.2 Ft" onChange={(event) => updateAnnexurePhoto(photo.id, "sizeText", event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                            </label>
+                            <label className="block text-[11px] font-semibold text-slate-600">Short Description
+                              <textarea rows={2} value={photo.description ?? ""} onChange={(event) => updateAnnexurePhoto(photo.id, "description", event.target.value)} className="mt-1 w-full resize-y rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                removeAnnexurePhoto(photo.id);
+                              }}
+                              className="rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>}
+                    <label className="flex items-start gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={form.useLetterheadOnAnnexure}
+                        disabled={!form.letterheadSettings.letterheadImage}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setForm((current) => ({ ...current, useLetterheadOnAnnexure: event.target.checked }))}
+                        className="mt-0.5 h-4 w-4 accent-amber-500"
+                      />
+                      Apply Company Letterhead background on Photo Annexure page
+                    </label>
+                  </div>
+                </section>
                 <div className="sm:col-span-2">
                   <h3 className="mb-2 text-xs font-semibold">Invoice Design</h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{templateCards()}</div>
@@ -2173,7 +2383,7 @@ export default function InvoicesPage() {
               <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{renderSummary("Subtotal", totals.subtotal)}{totals.discountAmount > 0 && renderSummary("Discount", -totals.discountAmount)}{form.taxMode !== "without-gst" && <div className="space-y-2 border-t border-slate-200 pt-3">{form.taxMode === "local" ? <>{renderSummary("CGST", totals.cgst)}{renderSummary("SGST", totals.sgst)}</> : renderSummary("IGST", totals.igst)}</div>}{renderSummary("Grand Total", totals.grandTotal, true)}{renderSummary("Payment Received", totals.paymentReceived)}{renderSummary("Balance Due", totals.balanceDue, true)}</div>
             </section>
           </div>
-          <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={openDraftPreview} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Preview</button><button type="button" onClick={() => setShowForm(false)} disabled={saving} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : editingId === null ? "Save Invoice" : "Update Invoice"}</button></footer>
+          <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={openDraftPreview} disabled={annexureUploadBusy} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">Preview</button><button type="button" onClick={() => setShowForm(false)} disabled={saving || annexureUploadBusy} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">Cancel</button><button type="submit" disabled={saving || annexureUploadBusy} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : annexureUploadBusy ? "Compressing photos..." : editingId === null ? "Save Invoice" : "Update Invoice"}</button></footer>
         </form>
       </div>}
 
@@ -2191,6 +2401,13 @@ export default function InvoicesPage() {
             repeatPartyOnAllPages={selectedInvoice.repeatPartyOnAllPages === true}
             flattenPageOneOnlyFragments={isSelectedInvoiceStandardTemplate}
             showPageNumbers={selectedInvoice.showPageNumbers !== false}
+            annexurePhotos={selectedInvoice.annexurePhotos ?? []}
+            annexureQuotationNumber={selectedInvoice.invoiceNumber}
+            annexureClientName={selectedInvoice.billTo.name}
+            annexureLetterheadImage={selectedInvoiceLetterheadSettings.letterheadImage}
+            annexureLetterheadSettings={selectedInvoiceLetterheadSettings}
+            useLetterheadOnAnnexure={selectedInvoice.useLetterheadOnAnnexure
+              ?? Boolean(selectedInvoiceLetterheadSettings.letterheadImage)}
             forcePaginationMeasurement={fittingInvoiceToOnePage}
             calibrationApiRef={invoiceCalibrationApiRef}
             isDraggingCalibrationRef={isDraggingInvoiceCalibrationRef}
@@ -2418,7 +2635,7 @@ export default function InvoicesPage() {
                 selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                 "rounded-lg bg-slate-50"
               }`} style={{ borderColor: selectedInvoiceTemplate.accent, gap: 6, padding: 8 }}>
-                <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide text-white" style={{ backgroundColor: "#1e293b", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #1e293b)", color: "var(--doc-table-header-text, #ffffff)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
                 {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout, true)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout, true)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout, true))}
@@ -2452,6 +2669,8 @@ export default function InvoicesPage() {
             <LetterheadCalibrationPanel
               key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.templateId}:${selectedInvoice.id}`}
               company={selectedInvoiceCompany}
+              documentHeaderBgColor={selectedInvoiceLetterheadSettings.tableHeaderBgColor}
+              documentHeaderTextColor={selectedInvoiceLetterheadSettings.tableHeaderTextColor}
               activeLetterheadUrl={selectedInvoiceLetterheadSettings.letterheadImage}
               showSealOnLetterhead={selectedInvoiceLetterheadSettings.showSealOnLetterhead === true}
               letterheadSealPosition={selectedInvoiceLetterheadSettings.letterheadSealPosition ?? "bottom-right"}
@@ -2485,7 +2704,6 @@ export default function InvoicesPage() {
               onSaved={(updatedCompany) => {
                 companyAssetCache.current.set(updatedCompany.id, updatedCompany);
                 setCompanies((current) => current.map((company) => company.id === updatedCompany.id ? updatedCompany : company));
-                setLiveInvoiceCalibration(null);
               }}
             />
           </div>

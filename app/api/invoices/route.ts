@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
 import { readCompanies } from "@/lib/company-data";
@@ -6,7 +7,18 @@ import { readRecords } from "@/lib/accounting-store";
 import type { Payment } from "@/lib/accounting-types";
 import { financialYearForDate } from "@/lib/accounting-math";
 import { nextDocumentNumber } from "@/lib/document-numbering";
-import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import {
+  isDocumentColor,
+  normalizeTableHeaderBgColor,
+  normalizeTableHeaderTextColor,
+  snapshotCompany,
+  type CompanySnapshot,
+  type DocumentLetterheadSettings,
+  type DocumentPartyRepeatSettings,
+  type InvoiceAnnexureFields,
+  type QuotationAnnexurePhoto,
+  validateDocumentLetterheadSettings,
+} from "@/lib/company-types";
 import { normalizeCustomColumnValues, normalizeDocumentItemFontSize } from "@/lib/document-columns";
 import { documentItemSearchText } from "@/lib/document-item-search";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
@@ -60,7 +72,7 @@ type InvoiceItem = {
   customValues?: Record<string, string>;
 };
 
-type Invoice = DocumentPartyRepeatSettings & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
   id: number;
   invoiceNumber: string;
   quotationId: number | null;
@@ -131,6 +143,10 @@ type QuoteConversionRecord = {
   templateId?: string;
   letterheadSettings?: DocumentLetterheadSettings;
   showPageNumbers?: boolean;
+  tableHeaderBgColor?: string;
+  tableHeaderTextColor?: string;
+  annexurePhotos?: QuotationAnnexurePhoto[];
+  useLetterheadOnAnnexure?: boolean;
 };
 type InvoiceItemInput = Partial<InvoiceItem>;
 
@@ -155,6 +171,17 @@ function readInvoices(): Invoice[] {
 function writeInvoices(invoices: Invoice[]) {
   ensureDataFile();
   fs.writeFileSync(dataFile, JSON.stringify(invoices, null, 2), "utf-8");
+}
+
+function normalizeAnnexurePhotos(photos: QuotationAnnexurePhoto[] | undefined): QuotationAnnexurePhoto[] {
+  if (!Array.isArray(photos)) return [];
+  return photos.map((photo) => ({
+    id: String(photo.id ?? ""),
+    imageUrl: String(photo.imageUrl ?? ""),
+    title: String(photo.title ?? "").trim(),
+    sizeText: String(photo.sizeText ?? "").trim(),
+    description: String(photo.description ?? "").trim(),
+  }));
 }
 
 function readQuotationRecords(): QuoteConversionRecord[] {
@@ -311,6 +338,13 @@ function normalizeInvoice(
         ? "Partially Paid"
         : requestedStatus
     : requestedStatus;
+  const tableHeaderBgColor = normalizeTableHeaderBgColor(
+    data.tableHeaderBgColor ?? data.letterheadSettings?.tableHeaderBgColor,
+  );
+  const tableHeaderTextColor = normalizeTableHeaderTextColor(
+    data.tableHeaderTextColor ?? data.letterheadSettings?.tableHeaderTextColor,
+    tableHeaderBgColor,
+  );
 
   return {
     id,
@@ -348,10 +382,36 @@ function normalizeInvoice(
     internalRemark: String(data.internalRemark ?? "").trim(),
     templateId: String(data.templateId ?? "classic"),
     letterheadSettings: data.letterheadSettings,
+    tableHeaderBgColor,
+    tableHeaderTextColor,
+    annexurePhotos: normalizeAnnexurePhotos(data.annexurePhotos),
+    useLetterheadOnAnnexure: data.useLetterheadOnAnnexure
+      ?? Boolean(data.letterheadSettings?.letterheadImage),
   };
 }
 
 function validateInvoice(data: InvoiceInput) {
+  if (data.tableHeaderBgColor !== undefined && !isDocumentColor(data.tableHeaderBgColor)) {
+    return "Table header background color must be a valid hex color.";
+  }
+  if (data.tableHeaderTextColor !== undefined && !isDocumentColor(data.tableHeaderTextColor)) {
+    return "Table header text color must be a valid hex color.";
+  }
+  if (data.annexurePhotos !== undefined) {
+    if (!Array.isArray(data.annexurePhotos)) return "Annexure photos must be a list.";
+    if (data.annexurePhotos.some((photo) =>
+      !photo || typeof photo.id !== "string" || !photo.id.trim()
+      || typeof photo.imageUrl !== "string" || !photo.imageUrl.trim()
+      || (photo.title !== undefined && typeof photo.title !== "string")
+      || (photo.sizeText !== undefined && typeof photo.sizeText !== "string")
+      || (photo.description !== undefined && typeof photo.description !== "string")
+    )) {
+      return "Annexure photos contain invalid data.";
+    }
+  }
+  if (data.useLetterheadOnAnnexure !== undefined && typeof data.useLetterheadOnAnnexure !== "boolean") {
+    return "Annexure letterhead setting must be a boolean.";
+  }
   if (data.internalRemark !== undefined && typeof data.internalRemark !== "string") return "Internal remark must be text.";
   if (!Number(data.companyId)) return "Select a company.";
   if (data.taxMode !== undefined && !["local", "interstate", "without-gst"].includes(data.taxMode)) return "Choose a valid tax treatment.";
@@ -470,12 +530,20 @@ export async function POST(request: Request) {
       description: String(quotation.description ?? ""),
       status: "Draft",
       templateId: String(quotation.templateId ?? data.templateId ?? "classic"),
+      tableHeaderBgColor: quotation.tableHeaderBgColor,
+      tableHeaderTextColor: quotation.tableHeaderTextColor,
       letterheadSettings: quotation.templateId === "custom-letterhead" && quotation.letterheadSettings
         ? {
           ...quotation.letterheadSettings,
           letterheadTopMarginMm: Math.max(50, quotation.letterheadSettings.letterheadTopMarginMm),
         }
         : quotation.letterheadSettings,
+      annexurePhotos: (quotation.annexurePhotos ?? []).map((photo) => ({
+        ...photo,
+        id: `annexure-${randomUUID()}`,
+      })),
+      useLetterheadOnAnnexure: quotation.useLetterheadOnAnnexure
+        ?? Boolean(quotation.letterheadSettings?.letterheadImage),
     } : data;
     const fiscalYear = financialYearForDate(String(data.invoiceDate)).replace("FY ", "").slice(0, 4);
     const invoice = normalizeInvoice(invoiceData, id, requestedNumber || nextInvoiceNumber(invoices, Number(fiscalYear), company.invoicePrefix || `${company.code}-INV`, company.id), company.id, companySnapshot ?? snapshotCompany(company));
@@ -563,6 +631,10 @@ export async function PUT(request: Request) {
         internalRemark: String(data.internalRemark ?? existing.internalRemark ?? "").trim(),
         paymentReceived: unlinkedPaymentTotal + linkedPaymentTotal,
         showPageNumbers: data.showPageNumbers ?? existing.showPageNumbers,
+        annexurePhotos: data.annexurePhotos ?? existing.annexurePhotos ?? [],
+        useLetterheadOnAnnexure: data.useLetterheadOnAnnexure
+          ?? existing.useLetterheadOnAnnexure
+          ?? Boolean(existing.letterheadSettings?.letterheadImage),
       },
       id,
       requestedNumber,
