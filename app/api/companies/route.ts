@@ -144,16 +144,10 @@ export async function GET(request: Request) {
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(companies.map((company) => ({
         ...company,
-        logo: "",
-        logoUrl: "",
-        companySealSignature: "",
         letterheadImage: "",
       })));
     }
-    return NextResponse.json(companies.map((company) => ({
-      ...company,
-      companySealSignature: "",
-    })));
+    return NextResponse.json(companies);
   } catch (error) {
     console.error("Companies GET error:", error);
     return NextResponse.json({ error: "Companies could not be loaded." }, { status: 500 });

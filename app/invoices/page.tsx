@@ -22,6 +22,7 @@ import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
+import { buildCompanyFilterOptions, matchesCompanyFilter, normalizeCompanyName } from "@/lib/company-filter";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
 import { documentUnitOptions } from "@/lib/document-units";
 import { itemDescriptionForDocument, normalizeDocumentTermsFontSize, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
@@ -172,6 +173,7 @@ type Invoice = DocumentPartyRepeatSettings & {
   dueDate: string;
   companyId: number;
   companySnapshot: CompanySnapshot;
+  company?: Partial<CompanyProfile> & { name?: string };
   clientId: number;
   billTo: PartyDetails;
   shipToSameAsBillTo: boolean;
@@ -446,10 +448,14 @@ export default function InvoicesPage() {
   const [savingPartyRepeatSetting, setSavingPartyRepeatSetting] = useState(false);
   const [savingPageNumberSetting, setSavingPageNumberSetting] = useState(false);
   const [duplicatingInvoiceId, setDuplicatingInvoiceId] = useState<number | null>(null);
+  const [editingRemarkId, setEditingRemarkId] = useState<number | null>(null);
+  const [remarkDraft, setRemarkDraft] = useState("");
+  const [savingRemarkId, setSavingRemarkId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
   const [dateSortOrder, setDateSortOrder] = useState<"latest" | "oldest">("latest");
+  const [selectedCompanyFilter, setSelectedCompanyFilter] = useState("ALL");
   const [selectedClientFilter, setSelectedClientFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "All">("All");
   const [paymentFilter, setPaymentFilter] = useState<InvoicePaymentFilter>("All");
@@ -485,7 +491,12 @@ export default function InvoicesPage() {
 
   const loadCompanyAssets = useCallback((companyId: number) => {
     const company = companyAssetCache.current.get(companyId);
-    if (company) return Promise.resolve(company);
+    if (company) {
+      setCompanies((current) => current.some((entry) => entry.id === companyId)
+        ? current.map((entry) => entry.id === companyId ? company : entry)
+        : [...current, company]);
+      return Promise.resolve(company);
+    }
     const pending = companyAssetRequests.current.get(companyId);
     if (pending) return pending;
 
@@ -507,7 +518,9 @@ export default function InvoicesPage() {
         }
         const fullCompany = data as CompanyProfile;
         companyAssetCache.current.set(companyId, fullCompany);
-        setCompanies((current) => current.map((entry) => entry.id === companyId ? fullCompany : entry));
+        setCompanies((current) => current.some((entry) => entry.id === companyId)
+          ? current.map((entry) => entry.id === companyId ? fullCompany : entry)
+          : [...current, fullCompany]);
         return fullCompany;
       })
       .finally(() => companyAssetRequests.current.delete(companyId));
@@ -729,15 +742,26 @@ export default function InvoicesPage() {
       `${branch.name} ${branch.companyName} ${branch.address} ${branch.city} ${branch.state}`.toLocaleLowerCase().includes(query)
     );
   }, [shipToBranchHints, shipToSuggestionQuery]);
+  const companyFilterOptions = useMemo(
+    () => buildCompanyFilterOptions(companies, invoices),
+    [companies, invoices]
+  );
+  const selectedCompanyOption = companyFilterOptions.find((option) => option.key === selectedCompanyFilter);
+  const companyScopedInvoices = useMemo(
+    () => selectedCompanyOption
+      ? invoices.filter((invoice) => matchesCompanyFilter(invoice, selectedCompanyOption, companies))
+      : invoices,
+    [companies, invoices, selectedCompanyOption]
+  );
   const clientFilterOptions = useMemo(
-    () => buildClientFilterOptions(invoices.map((invoice) => invoice.billTo.name)),
-    [invoices]
+    () => buildClientFilterOptions(companyScopedInvoices.map((invoice) => invoice.billTo.name)),
+    [companyScopedInvoices]
   );
   const selectedClientOption = clientFilterOptions.find((option) => option.key === selectedClientFilter);
   const filteredInvoiceBase = useMemo(() => {
     const query = search.trim().toLowerCase();
     const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
-    return invoices.filter((invoice) => {
+    return companyScopedInvoices.filter((invoice) => {
       const matchesStatus = statusFilter === "All" || invoice.status === statusFilter;
       const matchesClient = !selectedClientFilter || clientFilterKey(invoice.billTo.name) === selectedClientFilter;
       const company = invoice.companySnapshot;
@@ -759,13 +783,14 @@ export default function InvoicesPage() {
         billTo.pincode,
         shipToSearchText(invoice.shipTo),
         invoice.itemSearchText,
+        invoice.internalRemark,
       ].filter(Boolean).join(" ").toLowerCase().includes(query);
       const matchesDateRange = !invalidDateRange
         && (!fromDate || invoice.invoiceDate >= fromDate)
         && (!toDate || invoice.invoiceDate <= toDate);
       return matchesStatus && matchesClient && matchesQuery && matchesDateRange;
     });
-  }, [fromDate, invoices, search, selectedClientFilter, statusFilter, toDate]);
+  }, [companyScopedInvoices, fromDate, search, selectedClientFilter, statusFilter, toDate]);
   const filteredInvoices = useMemo(() => filteredInvoiceBase
     .filter((invoice) => {
       const paymentCategory = invoicePaymentCategory(invoice);
@@ -858,16 +883,70 @@ export default function InvoicesPage() {
     setInvoices(Array.isArray(data) ? data : []);
   };
 
+  const saveInvoiceRemark = async (invoice: Invoice) => {
+    if (savingRemarkId !== null) return;
+    const internalRemark = remarkDraft.trim();
+    const previousRemark = invoice.internalRemark ?? "";
+    setSavingRemarkId(invoice.id);
+    setError("");
+    setInvoices((current) => current.map((entry) => entry.id === invoice.id ? { ...entry, internalRemark } : entry));
+    setSelectedInvoice((current) => current?.id === invoice.id ? { ...current, internalRemark } : current);
+    try {
+      const response = await fetch("/api/invoices", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: invoice.id, internalRemark }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Internal remark could not be saved.";
+        throw new Error(message);
+      }
+      setEditingRemarkId((current) => current === invoice.id ? null : current);
+      setRemarkDraft("");
+    } catch (saveError) {
+      setInvoices((current) => current.map((entry) => entry.id === invoice.id ? { ...entry, internalRemark: previousRemark } : entry));
+      setSelectedInvoice((current) => current?.id === invoice.id ? { ...current, internalRemark: previousRemark } : current);
+      setError(saveError instanceof Error ? saveError.message : "Internal remark could not be saved.");
+    } finally {
+      setSavingRemarkId(null);
+    }
+  };
+
+  const beginInvoiceRemarkEdit = (invoice: Invoice) => {
+    if (savingRemarkId !== null) return;
+    setEditingRemarkId(invoice.id);
+    setRemarkDraft(invoice.internalRemark ?? "");
+  };
+
+  const cancelInvoiceRemarkEdit = () => {
+    if (savingRemarkId !== null) return;
+    setEditingRemarkId(null);
+    setRemarkDraft("");
+  };
+
   const openNewInvoice = async () => {
+    const selectedCompany = selectedCompanyFilter !== "ALL"
+      ? companies.find((company) => company.active && selectedCompanyOption?.ids.includes(company.id))
+        ?? companies.find((company) => company.active && normalizeCompanyName(company.companyName) === selectedCompanyFilter)
+        ?? null
+      : null;
+    if (selectedCompanyFilter !== "ALL" && !selectedCompany) {
+      setError("The selected company is not active and cannot issue a new invoice.");
+      return;
+    }
     const companySummary = companies.find((entry) => entry.id === settings.defaultCompanyId && entry.active)
       ?? companies.find((entry) => entry.active)
       ?? null;
-    if (!companySummary) {
+    const preferredCompany = selectedCompany ?? companySummary;
+    if (!preferredCompany) {
       setError("Create or activate an issuing company before creating an invoice.");
       return;
     }
     try {
-      const company = await loadCompanyAssets(companySummary.id);
+      const company = await loadCompanyAssets(preferredCompany.id);
       const templateId = settings.defaultTemplateId;
       const companyLetterheadSettings = letterheadSettingsForCompany(company, templateId === "custom-letterhead");
       setEditingId(null);
@@ -1016,8 +1095,9 @@ export default function InvoicesPage() {
       setError("Select a company before previewing this invoice.");
       return;
     }
+    let company: CompanyProfile;
     try {
-      await loadCompanyAssets(Number(form.companyId));
+      company = await loadCompanyAssets(Number(form.companyId));
     } catch (companyError) {
       setError(companyError instanceof Error ? companyError.message : "Company branding could not be loaded.");
       return;
@@ -1042,6 +1122,7 @@ export default function InvoicesPage() {
       dueDate: form.dueDate,
       companyId: Number(form.companyId),
       companySnapshot: form.companySnapshot,
+      company,
       clientId: Number(form.clientId),
       billTo: { ...form.billTo },
       shipToSameAsBillTo: form.shipToSameAsBillTo,
@@ -1552,19 +1633,34 @@ export default function InvoicesPage() {
   const selectedInvoiceTemplate = getQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
   const isSelectedInvoiceTallyGST = selectedInvoiceTemplate.layout === "tally-gst-standard";
   const isSelectedInvoiceStandardTemplate = hasStandardDocumentHeader(selectedInvoiceTemplate.id);
-  const selectedInvoiceCompanyName = selectedInvoice?.companySnapshot?.companyName?.trim().toLowerCase() ?? "";
+  const selectedInvoiceCompanyName = (selectedInvoice?.company?.companyName
+    || selectedInvoice?.companySnapshot?.companyName)?.trim().toLowerCase() ?? "";
   const selectedInvoiceCompany = selectedInvoice
-    ? companies.find((company) => String(company.id) === String(selectedInvoice.companyId)
-      || (Boolean(selectedInvoiceCompanyName)
-        && company.companyName?.trim().toLowerCase() === selectedInvoiceCompanyName)) ?? null
+    ? companies.find((company) => String(company.id) === String(selectedInvoice.companyId))
+      ?? companies.find((company) => Boolean(selectedInvoiceCompanyName)
+        && company.companyName?.trim().toLowerCase() === selectedInvoiceCompanyName)
+      ?? null
     : null;
   const selectedInvoiceCompanyDetails = selectedInvoiceCompany
-    ? { ...(selectedInvoice?.companySnapshot ?? {}), ...selectedInvoiceCompany }
-    : selectedInvoice?.companySnapshot ?? null;
-  const selectedInvoiceCompanyLogo = selectedInvoice?.companySnapshot?.logoUrl
-    || selectedInvoice?.companySnapshot?.logo
+    ? { ...(selectedInvoice?.companySnapshot ?? {}), ...(selectedInvoice?.company ?? {}), ...selectedInvoiceCompany }
+    : selectedInvoice
+      ? { ...selectedInvoice.companySnapshot, ...selectedInvoice.company }
+      : null;
+  const resolvedLogoUrl = selectedInvoice?.company?.logoUrl
+    || selectedInvoice?.company?.logo
     || selectedInvoiceCompany?.logoUrl
     || selectedInvoiceCompany?.logo
+    || selectedInvoice?.companySnapshot?.logoUrl
+    || selectedInvoice?.companySnapshot?.logo
+    || "";
+  const resolvedSealUrl = selectedInvoice?.company?.sealUrl
+    || selectedInvoice?.company?.stampUrl
+    || selectedInvoice?.company?.signatureUrl
+    || selectedInvoice?.company?.companySealSignature
+    || selectedInvoiceCompany?.sealUrl
+    || selectedInvoiceCompany?.stampUrl
+    || selectedInvoiceCompany?.signatureUrl
+    || selectedInvoiceCompany?.companySealSignature
     || "";
   const selectedInvoiceBankDetails = selectedInvoiceCompanyDetails
     ? [
@@ -1724,16 +1820,35 @@ export default function InvoicesPage() {
         {error && !showForm && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            ["Invoices", invoices.length],
-            ["Awaiting payment", invoices.filter((invoice) => invoice.balanceDue > 0 && invoice.status !== "Cancelled").length],
-            ["Paid", invoices.filter((invoice) => invoice.status === "Paid").length],
-            ["Outstanding", currency(invoices.reduce((sum, invoice) => sum + invoice.balanceDue, 0))],
+            ["Invoices", companyScopedInvoices.length],
+            ["Awaiting payment", companyScopedInvoices.filter((invoice) => invoice.balanceDue > 0 && invoice.status !== "Cancelled").length],
+            ["Paid", companyScopedInvoices.filter((invoice) => invoice.status === "Paid").length],
+            ["Outstanding", currency(companyScopedInvoices.reduce((sum, invoice) => sum + invoice.balanceDue, 0))],
           ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-xl font-bold tabular-nums">{loading ? "..." : value}</p></div>)}
         </div>
 
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
           <div><h2 className="font-semibold">Invoice register</h2><p className="mt-0.5 text-sm text-slate-500">{filteredInvoices.length} shown · {invoices.length} saved {invoices.length === 1 ? "invoice" : "invoices"}</p></div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(240px,1fr)_180px]">
+            <div className="flex max-w-full flex-wrap gap-2 sm:col-span-2" role="group" aria-label="Filter invoices by company">
+              <button type="button" aria-pressed={selectedCompanyFilter === "ALL"} onClick={() => {
+                setSelectedCompanyFilter("ALL");
+                setSelectedClientFilter("");
+                setListPage(1);
+              }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedCompanyFilter === "ALL" ? "border-amber-500 bg-amber-500 text-slate-950" : "border-slate-200 bg-white text-slate-700 hover:bg-amber-50"}`}>
+                All Companies ({invoices.length})
+              </button>
+              {companyFilterOptions.map((option) => {
+                const count = invoices.filter((invoice) => matchesCompanyFilter(invoice, option, companies)).length;
+                return <button key={option.key} type="button" aria-pressed={selectedCompanyFilter === option.key} onClick={() => {
+                  setSelectedCompanyFilter(option.key);
+                  setSelectedClientFilter("");
+                  setListPage(1);
+                }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedCompanyFilter === option.key ? "border-amber-500 bg-amber-500 text-slate-950" : "border-slate-200 bg-white text-slate-700 hover:bg-amber-50"}`}>
+                  {option.name} ({count})
+                </button>;
+              })}
+            </div>
             <input type="search" aria-label="Search invoices" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search invoice no., client, ship-to, or product..." className={inputClass} />
             <select aria-label="Filter invoice status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as InvoiceStatus | "All"); setListPage(1); }} className={inputClass}><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
             <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
@@ -1751,7 +1866,7 @@ export default function InvoicesPage() {
                     setSelectedClientFilter(event.target.value);
                     setListPage(1);
                   }} className="max-w-56 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                    <option value="">All Clients ({invoices.length})</option>
+                    <option value="">All Clients ({companyScopedInvoices.length})</option>
                     {clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}
                   </select>
                 </label>
@@ -1770,10 +1885,10 @@ export default function InvoicesPage() {
         </div>
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto"><table className="w-full min-w-[1250px]">
-            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5">Company</th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Client / Bank filter</span><select aria-label="Choose Client / Bank filter" value={selectedClientFilter || "__header__"} onChange={(event) => { const value = event.target.value; setSelectedClientFilter(value.startsWith("client:") ? value : ""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="__header__">CLIENT ▾</option><option value="__all_clients__">All Clients ({invoices.length})</option>{clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}</select></label>{selectedClientOption && <button type="button" title={`Clear Client filter: ${selectedClientOption.name}`} onClick={() => { setSelectedClientFilter(""); setListPage(1); }} className="max-w-52 truncate rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-200">CLIENT: {selectedClientOption.name} ×</button>}</div></th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full min-w-[1450px]">
+            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Company filter</span><select aria-label="Choose Company filter" value={selectedCompanyFilter} onChange={(event) => { setSelectedCompanyFilter(event.target.value); setSelectedClientFilter(""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="ALL">COMPANY ▾</option>{companyFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}</select></label>{selectedCompanyOption && <button type="button" title={`Clear Company filter: ${selectedCompanyOption.name}`} onClick={() => { setSelectedCompanyFilter("ALL"); setListPage(1); }} className="max-w-52 truncate rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">COMPANY: {selectedCompanyOption.name} ✕</button>}</div></th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Client / Bank filter</span><select aria-label="Choose Client / Bank filter" value={selectedClientFilter || "__header__"} onChange={(event) => { const value = event.target.value; setSelectedClientFilter(value.startsWith("client:") ? value : ""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="__header__">CLIENT ▾</option><option value="__all_clients__">All Clients ({companyScopedInvoices.length})</option>{clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}</select></label>{selectedClientOption && <button type="button" title={`Clear Client filter: ${selectedClientOption.name}`} onClick={() => { setSelectedClientFilter(""); setListPage(1); }} className="max-w-52 truncate rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-200">CLIENT: {selectedClientOption.name} ×</button>}</div></th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5">Remark</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
             <tbody>
-              {loading ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={10} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || paymentFilter !== "All" || fromDate || toDate || selectedClientFilter ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
+              {loading ? <tr><td colSpan={11} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={11} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || paymentFilter !== "All" || fromDate || toDate || selectedClientFilter || selectedCompanyFilter !== "ALL" ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
                 const shipTo = shipToRegisterDetails(invoice.shipTo);
                 return (
                 <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
@@ -1787,6 +1902,41 @@ export default function InvoicesPage() {
                       <p className="text-sm font-semibold text-slate-900">{shipTo.primary}</p>
                       {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
                     </> : <p className="text-sm font-semibold text-slate-400">-</p>}
+                  </td>
+                  <td className="max-w-[190px] px-4 py-3">
+                    {editingRemarkId === invoice.id ? (
+                      <div className="space-y-1.5">
+                        <textarea
+                          autoFocus
+                          rows={2}
+                          value={remarkDraft}
+                          disabled={savingRemarkId === invoice.id}
+                          placeholder="Internal note (not printed)..."
+                          onChange={(event) => setRemarkDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              void saveInvoiceRemark(invoice);
+                            } else if (event.key === "Escape") {
+                              event.preventDefault();
+                              cancelInvoiceRemarkEdit();
+                            }
+                          }}
+                          className="w-full resize-y rounded border border-amber-300 px-2 py-1.5 text-xs text-slate-800 focus:border-amber-500 focus:outline-none"
+                        />
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={() => void saveInvoiceRemark(invoice)} disabled={savingRemarkId !== null} className="rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50">{savingRemarkId === invoice.id ? "Saving..." : "Save"}</button>
+                          <button type="button" onClick={cancelInvoiceRemarkEdit} disabled={savingRemarkId !== null} aria-label="Cancel remark editing" title="Cancel" className="rounded border border-slate-300 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-50">✕</button>
+                        </div>
+                      </div>
+                    ) : invoice.internalRemark?.trim() ? (
+                      <button type="button" disabled={savingRemarkId !== null} onClick={() => beginInvoiceRemarkEdit(invoice)} title="Click to edit internal remark (not shown in Print/PDF)" className="group flex max-w-[190px] cursor-pointer items-start gap-1.5 rounded border border-amber-200/80 bg-amber-50/70 px-2 py-1 text-left text-xs text-slate-700 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-60">
+                        <span className="line-clamp-2 min-w-0 flex-1">{invoice.internalRemark}</span>
+                        <span aria-hidden="true" className="shrink-0 text-[11px] text-amber-700 opacity-70 group-hover:opacity-100">✎</span>
+                      </button>
+                    ) : (
+                      <button type="button" disabled={savingRemarkId !== null} onClick={() => beginInvoiceRemarkEdit(invoice)} className="cursor-pointer text-xs text-slate-400 hover:text-amber-700 hover:underline disabled:cursor-not-allowed disabled:opacity-60">+ Add remark</button>
+                    )}
                   </td>
                   <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><div className="flex flex-wrap items-center gap-1.5"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span>{invoicePaymentCategory(invoice) === "Unpaid" && <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${invoice.status === "Overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>Unpaid</span>}</div></td>
                   <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
@@ -2095,7 +2245,7 @@ export default function InvoicesPage() {
             {isSelectedInvoiceStandardTemplate ? (
               <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
                 <div className="flex min-w-0 items-center gap-3.5">
-                  {selectedInvoiceCompanyLogo && <img src={selectedInvoiceCompanyLogo} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
+                  {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
                   <div className="min-w-0 flex-1">
                     <h1 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900">{selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</h1>
                     <div className="mt-1 space-y-0.5 text-[9px] leading-[1.4] text-slate-700">
@@ -2167,7 +2317,7 @@ export default function InvoicesPage() {
             selectedInvoiceTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             ""
           }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
-            {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{selectedInvoiceCompanyLogo && <Image src={selectedInvoiceCompanyLogo} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
+            {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
             <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
             <PartyPreview title="Ship To" party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
             {selectedInvoice.paymentTerms && <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms}</div>}
@@ -2283,16 +2433,16 @@ export default function InvoicesPage() {
                     className={`mt-3 flex w-full ${selectedInvoiceLetterheadSettings.letterheadSealPosition === "bottom-left" ? "justify-start text-left" : "justify-end text-right"}`}
                   >
                     <div className={`flex flex-col ${selectedInvoiceLetterheadSettings.letterheadSealPosition === "bottom-left" ? "items-start" : "items-end"}`}>
-                      {selectedInvoiceCompany?.companySealSignature
-                        ? <Image src={selectedInvoiceCompany.companySealSignature} alt="Company seal and signature" width={320} height={160} unoptimized loading="eager" className="h-16 w-auto object-contain" />
+                      {resolvedSealUrl
+                        ? <Image src={resolvedSealUrl} alt="Company seal and signature" width={320} height={160} unoptimized loading="eager" decoding="sync" className="h-16 w-auto object-contain" />
                         : <div aria-hidden="true" className="flex h-16 w-40 items-center justify-center rounded-sm border border-dashed border-slate-400 text-[8px] uppercase tracking-wide text-slate-500">Authorized Signatory</div>}
                       <p className="mt-0.5 text-[9.5px] font-semibold text-slate-800">For {selectedInvoiceCompany?.companyName || selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</p>
                     </div>
                   </div>
                 )
-                : selectedInvoiceCompany?.companySealSignature && (
+                : resolvedSealUrl && (
                   <div data-document-company-seal className="mt-2 flex min-h-20 justify-end">
-                    <Image src={selectedInvoiceCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />
+                    <Image src={resolvedSealUrl} alt="" width={320} height={160} unoptimized loading="eager" decoding="sync" className="h-16 w-40 object-contain" />
                   </div>
                 )}
             </div>

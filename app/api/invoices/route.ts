@@ -345,12 +345,14 @@ function normalizeInvoice(
     showGstInPrint: data.showGstInPrint !== false,
     repeatPartyOnAllPages: data.repeatPartyOnAllPages === true,
     showPageNumbers: data.showPageNumbers !== false,
+    internalRemark: String(data.internalRemark ?? "").trim(),
     templateId: String(data.templateId ?? "classic"),
     letterheadSettings: data.letterheadSettings,
   };
 }
 
 function validateInvoice(data: InvoiceInput) {
+  if (data.internalRemark !== undefined && typeof data.internalRemark !== "string") return "Internal remark must be text.";
   if (!Number(data.companyId)) return "Select a company.";
   if (data.taxMode !== undefined && !["local", "interstate", "without-gst"].includes(data.taxMode)) return "Choose a valid tax treatment.";
   if (data.templateId === "custom-letterhead") {
@@ -383,7 +385,11 @@ export async function GET(request: Request) {
         && invoice.status !== "Draft"
         && invoice.status !== "Cancelled"
         && invoice.status !== "Paid";
-      return overdue && invoice.status !== "Overdue" ? { ...invoice, status: "Overdue" as const } : invoice;
+      return {
+        ...invoice,
+        internalRemark: invoice.internalRemark ?? "",
+        ...(overdue && invoice.status !== "Overdue" ? { status: "Overdue" as const } : {}),
+      };
     });
     const id = Number(url.searchParams.get("id"));
     if (Number.isInteger(id) && id > 0) {
@@ -492,6 +498,15 @@ export async function PUT(request: Request) {
     const data = await request.json() as InvoiceInput;
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid invoice ID is required." }, { status: 400 });
+    if (Object.keys(data).length === 2 && Object.hasOwn(data, "internalRemark")) {
+      if (typeof data.internalRemark !== "string") return NextResponse.json({ error: "Internal remark must be text." }, { status: 400 });
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      invoices[index] = { ...invoices[index], internalRemark: data.internalRemark.trim() };
+      writeInvoices(invoices);
+      return NextResponse.json(invoices[index]);
+    }
     if (Object.keys(data).length === 2
       && Object.hasOwn(data, "showGstInPrint")
       && typeof data.showGstInPrint === "boolean") {
@@ -545,6 +560,7 @@ export async function PUT(request: Request) {
     const updated = normalizeInvoice(
       {
         ...data,
+        internalRemark: String(data.internalRemark ?? existing.internalRemark ?? "").trim(),
         paymentReceived: unlinkedPaymentTotal + linkedPaymentTotal,
         showPageNumbers: data.showPageNumbers ?? existing.showPageNumbers,
       },

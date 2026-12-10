@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { financialYearForDate } from "@/lib/accounting-math";
 import type { PaymentFollowUp } from "@/lib/accounting-types";
 import type { CompanyProfile } from "@/lib/company-types";
+import { buildCompanyFilterOptions, matchesCompanyFilter, type CompanyFilterRecord } from "@/lib/company-filter";
 import { ERP_MODULES } from "@/lib/worker-modules";
 
 type Summary = {
@@ -18,6 +19,12 @@ type Summary = {
 
 type ReportData = {
   summary: Summary;
+};
+
+type InvoiceCompanyReference = {
+  invoiceNumber: string;
+  companyId: number;
+  companySnapshot?: { companyName?: string };
 };
 
 const moduleOrder = [
@@ -70,8 +77,11 @@ export default function AccountsFinancePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [followUps, setFollowUps] = useState<PaymentFollowUp[]>([]);
+  const [invoiceReferences, setInvoiceReferences] = useState<InvoiceCompanyReference[]>([]);
   const [followUpError, setFollowUpError] = useState("");
+  const [followUpCompanyError, setFollowUpCompanyError] = useState("");
   const [followUpLoading, setFollowUpLoading] = useState(true);
+  const [selectedFollowUpCompany, setSelectedFollowUpCompany] = useState("ALL");
   const [followUpDialogOpen, setFollowUpDialogOpen] = useState(false);
   const [editingFollowUpId, setEditingFollowUpId] = useState<number | null>(null);
   const [followUpStatusFilter, setFollowUpStatusFilter] = useState<"All" | "Unpaid" | "Paid">("All");
@@ -165,6 +175,34 @@ export default function AccountsFinancePage() {
         if (active) setFollowUpError(loadError instanceof Error ? loadError.message : "Payment follow-ups could not be loaded.");
       } finally {
         if (active) setFollowUpLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/invoices?compact=1", { cache: "no-store" });
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+            ? data.error
+            : "Invoice company details could not be loaded.";
+          throw new Error(message);
+        }
+        if (!Array.isArray(data) || data.some((entry) => typeof entry !== "object" || entry === null
+          || !("invoiceNumber" in entry) || typeof entry.invoiceNumber !== "string"
+          || !("companyId" in entry) || typeof entry.companyId !== "number")) {
+          throw new Error("Invoice company details returned an invalid response.");
+        }
+        if (active) {
+          setInvoiceReferences(data as InvoiceCompanyReference[]);
+          setFollowUpCompanyError("");
+        }
+      } catch (loadError) {
+        if (active) setFollowUpCompanyError(loadError instanceof Error ? loadError.message : "Invoice company details could not be loaded.");
       }
     })();
     return () => { active = false; };
@@ -385,11 +423,34 @@ export default function AccountsFinancePage() {
     await updateFollowUp(id, { newRemark });
   };
 
-  const unpaidFollowUpCount = followUps.filter((followUp) => followUp.status === "Unpaid").length;
-  const paidFollowUpCount = followUps.filter((followUp) => followUp.status === "Paid").length;
-  const totalPaidAmount = followUps.reduce((total, followUp) => total + (followUp.status === "Paid" ? followUp.totalAmount : 0), 0);
-  const totalPendingAmount = followUps.reduce((total, followUp) => total + (followUp.status === "Unpaid" ? followUp.totalAmount : 0), 0);
-  const visibleFollowUps = followUps.filter((entry) => {
+  const followUpCompanyRecord = useCallback((entry: PaymentFollowUp): CompanyFilterRecord => {
+    const metadata = entry as PaymentFollowUp & CompanyFilterRecord;
+    const matchingInvoices = invoiceReferences.filter((reference) => reference.invoiceNumber.trim().toLocaleLowerCase() === entry.invoiceNumber.trim().toLocaleLowerCase());
+    const invoiceCompanyIds = new Set(matchingInvoices.map((reference) => reference.companyId));
+    const invoice = invoiceCompanyIds.size === 1 ? matchingInvoices[0] : undefined;
+    return {
+      companyId: metadata.companyId ?? invoice?.companyId,
+      companyName: metadata.companyName ?? metadata.company?.name ?? invoice?.companySnapshot?.companyName,
+      companySnapshot: metadata.companySnapshot ?? invoice?.companySnapshot,
+      company: metadata.company,
+    };
+  }, [invoiceReferences]);
+  const followUpCompanyOptions = useMemo(
+    () => buildCompanyFilterOptions(companies, followUps.map(followUpCompanyRecord)),
+    [companies, followUps, followUpCompanyRecord]
+  );
+  const selectedFollowUpCompanyOption = followUpCompanyOptions.find((option) => option.key === selectedFollowUpCompany);
+  const companyScopedFollowUps = useMemo(
+    () => selectedFollowUpCompanyOption
+      ? followUps.filter((entry) => matchesCompanyFilter(followUpCompanyRecord(entry), selectedFollowUpCompanyOption, companies))
+      : followUps,
+    [companies, followUps, followUpCompanyRecord, selectedFollowUpCompanyOption]
+  );
+  const unpaidFollowUpCount = companyScopedFollowUps.filter((followUp) => followUp.status === "Unpaid").length;
+  const paidFollowUpCount = companyScopedFollowUps.filter((followUp) => followUp.status === "Paid").length;
+  const totalPaidAmount = companyScopedFollowUps.reduce((total, followUp) => total + (followUp.status === "Paid" ? followUp.totalAmount : 0), 0);
+  const totalPendingAmount = companyScopedFollowUps.reduce((total, followUp) => total + (followUp.status === "Unpaid" ? followUp.totalAmount : 0), 0);
+  const visibleFollowUps = companyScopedFollowUps.filter((entry) => {
     if (followUpStatusFilter !== "All" && entry.status !== followUpStatusFilter) return false;
     const query = followUpSearch.trim().toLocaleLowerCase();
     return !query || [entry.clientName, entry.contactNumber, entry.invoiceNumber, entry.paymentReference ?? ""]
@@ -462,7 +523,7 @@ export default function AccountsFinancePage() {
               <span className="mt-0.5 block text-xs leading-5 text-slate-500">Manage invoice reminders, client contacts, and communication history.</span>
             </span>
             <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-500 sm:inline-flex">
-              {followUpLoading ? "Loading..." : `${unpaidFollowUpCount} pending · ${followUps.length} total`}
+              {followUpLoading ? "Loading..." : `${unpaidFollowUpCount} pending · ${companyScopedFollowUps.length} total`}
             </span>
             <span className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition group-hover:bg-white group-hover:text-amber-700" aria-hidden="true">→</span>
           </button>
@@ -568,10 +629,22 @@ export default function AccountsFinancePage() {
                 {followUpError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{followUpError}</p>}
 
                 <section aria-label="Payment follow-up filters and totals" className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Filter payment follow-ups by company">
+                    <button type="button" aria-pressed={selectedFollowUpCompany === "ALL"} onClick={() => setSelectedFollowUpCompany("ALL")} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedFollowUpCompany === "ALL" ? "border-amber-500 bg-amber-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50"}`}>
+                      All Companies ({followUps.length})
+                    </button>
+                    {followUpCompanyOptions.map((option) => {
+                      const count = followUps.filter((entry) => matchesCompanyFilter(followUpCompanyRecord(entry), option, companies)).length;
+                      return <button key={option.key} type="button" aria-pressed={selectedFollowUpCompany === option.key} onClick={() => setSelectedFollowUpCompany(option.key)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedFollowUpCompany === option.key ? "border-amber-500 bg-amber-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50"}`}>
+                        {option.name} ({count})
+                      </button>;
+                    })}
+                  </div>
+                  {followUpCompanyError && <p role="alert" className="text-sm text-red-700">Company matching is incomplete: {followUpCompanyError}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by payment status">
                       {([
-                        ["All", `All (${followUps.length})`],
+                        ["All", `All (${companyScopedFollowUps.length})`],
                         ["Unpaid", `Unpaid / Pending (${unpaidFollowUpCount})`],
                         ["Paid", `Paid (${paidFollowUpCount})`],
                       ] as const).map(([status, label]) => (

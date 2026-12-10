@@ -18,8 +18,15 @@ import {
   hasAnyDocumentItemSize,
   type DocumentItemPreviewTableProps,
 } from "@/components/document-column-settings";
-import { TallyGSTStandardContinuation } from "@/components/tally-gst-standard-document";
-import { calibratedTableScale, type DocumentLetterheadSettings } from "@/lib/company-types";
+import {
+  TallyGSTStandardAnnexurePage,
+  TallyGSTStandardContinuation,
+} from "@/components/tally-gst-standard-document";
+import {
+  calibratedTableScale,
+  type DocumentLetterheadSettings,
+  type QuotationAnnexurePhoto,
+} from "@/lib/company-types";
 
 type DocumentPreviewPaperProps = {
   kind: "invoice" | "quotation";
@@ -34,6 +41,11 @@ type DocumentPreviewPaperProps = {
   flattenPageOneOnlyFragments?: boolean;
   showPageNumbers?: boolean;
   forcePaginationMeasurement?: boolean;
+  annexurePhotos?: QuotationAnnexurePhoto[];
+  annexureQuotationNumber?: string;
+  annexureClientName?: string;
+  annexureLetterheadImage?: string;
+  useLetterheadOnAnnexure?: boolean;
   calibrationApiRef?: { current: DocumentPreviewCalibrationApi | null };
   isDraggingCalibrationRef?: { current: boolean };
   onPageCountChange?: (pageCount: number, contentScalePercent: number, contentDensityPercent: number, measurementVersion: number) => void;
@@ -121,6 +133,11 @@ export default function DocumentPreviewPaper({
   flattenPageOneOnlyFragments: flattenPageOneOnlyFragmentsEnabled = false,
   showPageNumbers = true,
   forcePaginationMeasurement = false,
+  annexurePhotos = [],
+  annexureQuotationNumber = "",
+  annexureClientName = "",
+  annexureLetterheadImage,
+  useLetterheadOnAnnexure = false,
   calibrationApiRef,
   isDraggingCalibrationRef,
   onPageCountChange,
@@ -194,6 +211,7 @@ export default function DocumentPreviewPaper({
   ]));
   const hasAnySize = hasAnyDocumentItemSize(items);
   const itemCount = items.length;
+  const annexurePageCount = kind === "quotation" && annexurePhotos.length > 0 ? 1 : 0;
   const allAfterTable = tableIndex >= 0 ? childElements.slice(tableIndex + 1) : [];
   const repeatedFooterChild = tallyGSTStandard
     ? allAfterTable.find((child) => hasDataAttribute(child, "data-document-repeated-footer"))
@@ -215,7 +233,7 @@ export default function DocumentPreviewPaper({
     : null;
   const trailingSections = [summarySection, taxSummarySection, footerSection]
     .filter((section): section is ReactElement => section !== null);
-  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
+  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${annexurePageCount}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
   const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}`;
   const [pagination, setPagination] = useState({
     identityKey: paginationIdentityKey,
@@ -253,6 +271,7 @@ export default function DocumentPreviewPaper({
     pageSizes.length + (separateSummaryPage ? 1 : 0),
     sectionPageIndexes.reduce((count, pageIndex) => Math.max(count, pageIndex + 1), 0),
   );
+  const displayPageCount = pageCount + annexurePageCount;
   const beforeTable = (tableIndex >= 0 ? childElements.slice(0, tableIndex) : childElements)
     .filter((child) => child !== pageHeaderChild);
   const repeatedBeforeTable = beforeTable.filter(
@@ -609,7 +628,7 @@ export default function DocumentPreviewPaper({
         forcedMeasurementReportedRef.current = forcePaginationMeasurement;
         measurementVersionRef.current += 1;
         onPageCountChangeRef.current?.(
-          measuredPageCount,
+          measuredPageCount + annexurePageCount,
           letterheadSettings.contentScalePercent ?? 100,
           100,
           measurementVersionRef.current,
@@ -668,7 +687,7 @@ export default function DocumentPreviewPaper({
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [afterTable.length, bottomMarginMm, continuationTopMarginMm, customLetterheadOverlay, itemCount, itemTable, letterheadSettings.contentScalePercent, measurementEnabled, pageCount, paginationIdentityKey, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild, showCustomLetterheadSeal, showPageNumbers, tableScale, tallyGSTStandard, topMarginMm, isDraggingCalibrationRef]);
+  }, [afterTable.length, annexurePageCount, bottomMarginMm, continuationTopMarginMm, customLetterheadOverlay, itemCount, itemTable, letterheadSettings.contentScalePercent, measurementEnabled, pageCount, paginationIdentityKey, pageLayoutKey, repeatedFooterChild, repeatedSummaryChild, showCustomLetterheadSeal, showPageNumbers, tableScale, tallyGSTStandard, topMarginMm, isDraggingCalibrationRef]);
 
   return (
     <div
@@ -676,7 +695,7 @@ export default function DocumentPreviewPaper({
       className="shrink-0"
       style={{
         width: `${210 * previewScale}mm`,
-        height: `${(pageCount * 297 * 96 / 25.4 + Math.max(0, pageCount - 1) * 16) * previewScale}px`,
+        height: `${(displayPageCount * 297 * 96 / 25.4 + Math.max(0, displayPageCount - 1) * 16) * previewScale}px`,
       }}
     >
     <div
@@ -824,7 +843,7 @@ export default function DocumentPreviewPaper({
                 {tallyGSTStandard && !isLastPage && (
                   <TallyGSTStandardContinuation
                     pageNumber={pageIndex + 1}
-                    pageCount={pageCount}
+                    pageCount={displayPageCount}
                     showPageNumbers={showPageNumbers}
                   />
                 )}
@@ -843,12 +862,22 @@ export default function DocumentPreviewPaper({
                 className="absolute inset-x-0 mx-auto text-center text-[9px] leading-none text-slate-500"
                 style={{ bottom: `${bottomMarginMm + 2}mm` }}
               >
-                Page {pageIndex + 1} of {pageCount}
+                Page {pageIndex + 1} of {displayPageCount}
               </div>
             )}
           </div>
         );
       })}
+      {annexurePageCount > 0 && (
+        <TallyGSTStandardAnnexurePage
+          photos={annexurePhotos}
+          quotationNumber={annexureQuotationNumber || documentNumber}
+          clientName={annexureClientName}
+          letterheadImage={annexureLetterheadImage ?? letterheadSettings.letterheadImage}
+          useLetterhead={useLetterheadOnAnnexure}
+          letterheadSettings={letterheadSettings}
+        />
+      )}
     </div>
     </div>
   );

@@ -1,11 +1,12 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
 import type { CompanySnapshot } from "@/lib/company-types";
+import type { QuotationAnnexurePhoto } from "@/lib/company-types";
 import type { DocumentItemValues, DocumentTaxMode } from "@/lib/document-columns";
 import { renderProductDescriptionHtml } from "@/lib/product-description";
 import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
 
-export type TallyGSTStandardCompany = Pick<
+export type TallyGSTStandardCompany = Partial<Pick<
   CompanySnapshot,
   | "companyName"
   | "logo"
@@ -26,8 +27,11 @@ export type TallyGSTStandardCompany = Pick<
   | "termsAndConditions"
   | "authorisedSignatoryName"
   | "authorisedSignatoryDesignation"
-> & {
+>> & {
   companySealSignature?: string;
+  sealUrl?: string;
+  stampUrl?: string;
+  signatureUrl?: string;
 };
 
 export type TallyGSTStandardParty = {
@@ -62,6 +66,100 @@ export function TallyGSTStandardContinuation({
     <div className="mt-auto shrink-0 border-t border-slate-300 py-1 text-center text-[8px] leading-3 text-slate-500" style={{ fontSize: "calc(8px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
       Page {pageNumber} of {pageCount} | Continued on next page...
     </div>
+  );
+}
+
+export function TallyGSTStandardAnnexurePage({
+  photos,
+  quotationNumber,
+  clientName,
+  letterheadImage,
+  useLetterhead,
+  letterheadSettings,
+}: {
+  photos: QuotationAnnexurePhoto[];
+  quotationNumber: string;
+  clientName: string;
+  letterheadImage: string;
+  useLetterhead: boolean;
+  letterheadSettings: {
+    letterheadTopMarginMm: number;
+    letterheadBottomMarginMm: number;
+    letterheadLeftPaddingMm: number;
+    letterheadRightPaddingMm: number;
+  };
+}) {
+  if (photos.length === 0) return null;
+  const isSingle = photos.length === 1;
+  const isDense = photos.length > 4;
+  const gridLayout = isSingle
+    ? "grid-cols-1 place-items-center"
+    : isDense
+      ? "grid-cols-3 grid-rows-2"
+      : photos.length === 2
+        ? "grid-cols-2 grid-rows-1"
+        : "grid-cols-2 grid-rows-2";
+  const top = Math.max(12, letterheadSettings.letterheadTopMarginMm);
+  const bottom = Math.max(12, letterheadSettings.letterheadBottomMarginMm);
+  const left = Math.max(12, letterheadSettings.letterheadLeftPaddingMm);
+  const right = Math.max(12, letterheadSettings.letterheadRightPaddingMm);
+
+  return (
+    <section
+      data-document-preview-page
+      data-document-annexure-page
+      className="document-preview-page relative box-border flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white"
+      style={{
+        width: "210mm",
+        height: "297mm",
+        breakBefore: "page",
+        pageBreakBefore: "always",
+        backgroundImage: useLetterhead && letterheadImage ? `url("${letterheadImage}")` : undefined,
+        backgroundSize: "100% 297mm",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        style={{ padding: `${top}mm ${right}mm ${bottom}mm ${left}mm` }}
+      >
+        <header className="mb-5 flex shrink-0 items-start justify-between gap-5 border-b border-slate-300 pb-3">
+          <h1 className="text-base font-extrabold tracking-[0.12em] text-slate-900">PRODUCT VISUALS &amp; REFERENCE ANNEXURE</h1>
+          <div className="max-w-[45%] text-right text-xs leading-relaxed text-slate-700">
+            <p><span className="font-semibold">Quotation No.:</span> {quotationNumber || "-"}</p>
+            <p className="break-words"><span className="font-semibold">Client:</span> {clientName || "-"}</p>
+          </div>
+        </header>
+        <div className={`grid min-h-0 flex-1 gap-4 ${gridLayout}`}>
+          {photos.map((photo, index) => (
+            <article
+              key={photo.id || `annexure-${index}`}
+              className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded border border-slate-300 bg-white/95 p-3 ${isSingle ? "w-full max-w-[150mm]" : ""}`}
+            >
+              <div className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-white ${isSingle ? "max-h-[190mm]" : isDense ? "min-h-[35mm]" : "min-h-[55mm]"}`}>
+                <Image
+                  src={photo.imageUrl}
+                  alt={photo.title || `Reference photo ${index + 1}`}
+                  width={1200}
+                  height={900}
+                  unoptimized
+                  loading="eager"
+                  decoding="sync"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <div className="mt-2 shrink-0 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="min-w-0 flex-1 break-words text-sm font-bold text-slate-900">{photo.title || `Reference ${index + 1}`}</h2>
+                  {photo.sizeText?.trim() && <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{photo.sizeText}</span>}
+                </div>
+                {photo.description?.trim() && <p className="line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{photo.description}</p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -188,6 +286,7 @@ export function TallyGSTStandardPartyBlock({
   const companyAddress = formatCompanyAddress(company);
   const companyGstin = stripGstinPrefix(company?.gstin);
   const companyLogo = company?.logoUrl || company?.logo;
+  const companySeal = company?.companySealSignature || company?.sealUrl || company?.stampUrl || company?.signatureUrl;
   const billToGstin = stripGstinPrefix(billTo.gstin);
   const shipToGstin = stripGstinPrefix(shipTo.gstin);
   const cleanPaymentTerms = paymentTerms?.trim();
@@ -199,7 +298,7 @@ export function TallyGSTStandardPartyBlock({
       <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
         <div className="min-h-24 border-b border-slate-400 pb-1" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
           <div className="flex min-w-0 items-center gap-3.5">
-            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
+            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized loading="eager" decoding="sync" className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
             <div className="min-w-0 flex-1 leading-snug">
               <h2 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
               <p className="break-words text-[9.5px] leading-[1.35] text-slate-700" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
@@ -474,6 +573,7 @@ export function TallyGSTStandardFooter({
   const notesContent = notes?.trim() ?? "";
   const hasLegalContent = Boolean(termsContent || notesContent);
   const termsHtml = renderProductDescriptionHtml(termsContent);
+  const companySeal = company?.companySealSignature || company?.sealUrl || company?.stampUrl || company?.signatureUrl;
 
   return (
     <section
@@ -511,19 +611,21 @@ export function TallyGSTStandardFooter({
         </div>
       )}
       <div className="flex flex-col items-center p-2 text-center" style={densityPadding(8)}>
-        {company?.companySealSignature && (
+        {companySeal && (
           <>
             <Image
-              src={company.companySealSignature}
+              src={companySeal}
               alt=""
               width={320}
               height={160}
               unoptimized
+              loading="eager"
+              decoding="sync"
               className="h-20 w-full max-w-40 object-contain"
             />
             <p className="mt-1 font-semibold" style={densityMargin(4)}>Authorised Signatory</p>
-            {company.authorisedSignatoryName && <p>{company.authorisedSignatoryName}</p>}
-            {company.authorisedSignatoryDesignation && <p>{company.authorisedSignatoryDesignation}</p>}
+            {company?.authorisedSignatoryName && <p>{company.authorisedSignatoryName}</p>}
+            {company?.authorisedSignatoryDesignation && <p>{company.authorisedSignatoryDesignation}</p>}
           </>
         )}
       </div>

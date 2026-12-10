@@ -12,7 +12,17 @@ import {
   readCompanies,
   readQuotationSettings,
 } from "@/lib/company-data";
-import { snapshotCompany, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import {
+  snapshotCompany,
+  type CompanySnapshot,
+  type DocumentLetterheadSettings,
+  type DocumentPartyRepeatSettings,
+  type QuoteTemplateRecord,
+  type QuotationAnnexureFields,
+  type QuotationAnnexurePhoto,
+  type QuotationTemplateFields,
+  validateDocumentLetterheadSettings,
+} from "@/lib/company-types";
 import { isQuotationTemplateId, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/ship-to";
 import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
@@ -44,7 +54,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & {
   id: number;
   quotationNumber: string;
   companyId: number;
@@ -99,6 +109,8 @@ type QuotationItemInput = Partial<QuotationItem>;
 const dataDir = path.join(process.cwd(), "data");
 const dataFile = path.join(dataDir, "quotations.json");
 const invoicesFile = path.join(dataDir, "invoices.json");
+const quoteTemplatesFile = path.join(dataDir, "quote-templates.json");
+const quoteTemplateCategories = ["LED Screen", "Signage Board", "AMC", "General"] as const;
 
 function linkedInvoiceIsPaid(quotation: Quotation, invoices: unknown[]): boolean {
   return invoices.some((entry) => {
@@ -126,6 +138,7 @@ function withEffectivePaymentStatus(quotation: Quotation, invoices: unknown[]): 
   const paymentStatusFromInvoice = linkedInvoiceIsPaid(quotation, invoices);
   return {
     ...quotation,
+    internalRemark: quotation.internalRemark ?? "",
     paymentStatus: paymentStatusFromInvoice ? "Paid" : quotation.paymentStatus ?? "Unpaid",
     paymentStatusFromInvoice,
   };
@@ -175,6 +188,40 @@ function readQuotations(): Quotation[] {
   });
   if (changed) writeQuotations(migrated);
   return migrated;
+}
+
+function readStoredQuotations(): Quotation[] {
+  if (!fs.existsSync(dataFile)) return [];
+  const contents = fs.readFileSync(dataFile, "utf-8");
+  if (!contents.trim()) return [];
+  const quotations: unknown = JSON.parse(contents);
+  if (!Array.isArray(quotations)) throw new Error("Quotation data must be an array.");
+  return quotations as Quotation[];
+}
+
+function readQuoteTemplates(): QuoteTemplateRecord<QuotationItem>[] {
+  if (!fs.existsSync(quoteTemplatesFile)) return [];
+  const contents = fs.readFileSync(quoteTemplatesFile, "utf-8");
+  if (!contents.trim()) return [];
+  const templates: unknown = JSON.parse(contents);
+  if (!Array.isArray(templates)) throw new Error("Quote template data must be an array.");
+  return templates as QuoteTemplateRecord<QuotationItem>[];
+}
+
+function writeQuoteTemplates(templates: QuoteTemplateRecord<QuotationItem>[]) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(quoteTemplatesFile, JSON.stringify(templates, null, 2), "utf-8");
+}
+
+function normalizeAnnexurePhotos(photos: QuotationAnnexurePhoto[] | undefined): QuotationAnnexurePhoto[] {
+  if (!Array.isArray(photos)) return [];
+  return photos.slice(0, 6).map((photo) => ({
+    id: String(photo.id ?? ""),
+    imageUrl: String(photo.imageUrl ?? ""),
+    title: String(photo.title ?? "").trim(),
+    sizeText: String(photo.sizeText ?? "").trim(),
+    description: String(photo.description ?? "").trim(),
+  }));
 }
 
 function writeQuotations(quotations: Quotation[]) {
@@ -290,6 +337,10 @@ function normalizeQuotation(
     showGstInPrint: data.showGstInPrint !== false,
     repeatPartyOnAllPages: data.repeatPartyOnAllPages === true,
     showPageNumbers: data.showPageNumbers !== false,
+    internalRemark: String(data.internalRemark ?? "").trim(),
+    annexurePhotos: normalizeAnnexurePhotos(data.annexurePhotos),
+    useLetterheadOnAnnexure: data.useLetterheadOnAnnexure
+      ?? (templateId === "custom-letterhead" && Boolean(data.letterheadSettings?.letterheadImage)),
     taxMode,
     subtotal,
     discountAmount,
@@ -310,6 +361,26 @@ function normalizeQuotation(
 }
 
 function validateQuotation(data: QuotationInput) {
+  if (data.internalRemark !== undefined && typeof data.internalRemark !== "string") {
+    return "Internal remark must be text.";
+  }
+  if (data.annexurePhotos !== undefined) {
+    if (!Array.isArray(data.annexurePhotos) || data.annexurePhotos.length > 6) {
+      return "A quotation can have up to 6 annexure photos.";
+    }
+    if (data.annexurePhotos.some((photo) =>
+      !photo || typeof photo.id !== "string" || !photo.id.trim()
+      || typeof photo.imageUrl !== "string" || !photo.imageUrl.trim()
+      || (photo.title !== undefined && typeof photo.title !== "string")
+      || (photo.sizeText !== undefined && typeof photo.sizeText !== "string")
+      || (photo.description !== undefined && typeof photo.description !== "string")
+    )) {
+      return "Annexure photos contain invalid data.";
+    }
+  }
+  if (data.useLetterheadOnAnnexure !== undefined && typeof data.useLetterheadOnAnnexure !== "boolean") {
+    return "Annexure letterhead setting must be a boolean.";
+  }
   if (!Number(data.companyId) || !isQuotationTemplateId(data.templateId)) {
     return "Select a company and quotation template before saving.";
   }
@@ -350,6 +421,9 @@ function validateQuotation(data: QuotationInput) {
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
+    if (url.searchParams.get("templates") === "1") {
+      return NextResponse.json(readQuoteTemplates());
+    }
     const quotations = readQuotations();
     const invoices = readInvoicesForPaymentStatus();
     const id = Number(url.searchParams.get("id"));
@@ -378,34 +452,81 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const data = (await request.json()) as QuotationInput;
-    if (data.status === "Converted") {
+    const data = (await request.json()) as QuotationInput & {
+      action?: string;
+      quotationId?: unknown;
+      templateName?: unknown;
+      templateCategory?: unknown;
+    };
+    if (data.action === "save-template") {
+      const quotationId = Number(data.quotationId);
+      const templateName = String(data.templateName ?? "").trim();
+      const templateCategory = String(data.templateCategory ?? "General").trim() || "General";
+      if (!Number.isInteger(quotationId) || quotationId <= 0 || !templateName || templateName.length > 120) {
+        return NextResponse.json({ error: "Choose a quotation and enter a template name of up to 120 characters." }, { status: 400 });
+      }
+      if (!quoteTemplateCategories.includes(templateCategory as typeof quoteTemplateCategories[number])) {
+        return NextResponse.json({ error: "Choose a valid quote template category." }, { status: 400 });
+      }
+      const source = readStoredQuotations().find((quotation) => quotation.id === quotationId);
+      if (!source || !Array.isArray(source.items)) {
+        return NextResponse.json({ error: "Quotation was not found or has no reusable items." }, { status: 404 });
+      }
+      const templates = readQuoteTemplates();
+      const template: QuoteTemplateRecord<QuotationItem> = {
+        id: templates.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1,
+        isTemplate: true,
+        templateName,
+        templateCategory,
+        sourceQuotationId: source.id,
+        companyId: source.companyId,
+        companyName: source.companySnapshot?.companyName ?? source.companyName,
+        templateId: source.templateId,
+        letterheadSettings: source.letterheadSettings,
+        items: source.items.map((item) => ({ ...item })),
+        discountPercent: Number(source.discountPercent) || 0,
+        taxMode: source.taxMode,
+        description: String(source.description ?? ""),
+        notes: String(source.notes ?? ""),
+        terms: String(source.terms ?? ""),
+        termsFontSize: source.termsFontSize,
+        defaultTotal: Number(source.grandTotal) || 0,
+        annexurePhotos: normalizeAnnexurePhotos(source.annexurePhotos),
+        useLetterheadOnAnnexure: source.useLetterheadOnAnnexure
+          ?? (source.templateId === "custom-letterhead" && Boolean(source.letterheadSettings?.letterheadImage)),
+      };
+      templates.unshift(template);
+      writeQuoteTemplates(templates);
+      return NextResponse.json(template, { status: 201 });
+    }
+    const quotationData = data as QuotationInput;
+    if (quotationData.status === "Converted") {
       return NextResponse.json({ error: "Use Convert to Invoice to convert an accepted quotation." }, { status: 400 });
     }
-    const validationError = validateQuotation(data);
+    const validationError = validateQuotation(quotationData);
     if (validationError) {
       return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
     const quotations = readQuotations();
-    const company = readCompanies().find((entry) => entry.id === Number(data.companyId) && entry.active);
+    const company = readCompanies().find((entry) => entry.id === Number(quotationData.companyId) && entry.active);
     if (!company) {
       return NextResponse.json({ error: "Selected company is unavailable for new quotations." }, { status: 400 });
     }
-    const requestedNumber = String(data.quotationNumber ?? "").trim();
+    const requestedNumber = String(quotationData.quotationNumber ?? "").trim();
     if (requestedNumber && quotations.some((quotation) => quotation.companyId === company.id
       && quotation.quotationNumber.toLocaleLowerCase() === requestedNumber.toLocaleLowerCase())) {
       return NextResponse.json({ error: "That quotation number is already in use for this company." }, { status: 409 });
     }
     const id = quotations.reduce((highest, quotation) => Math.max(highest, quotation.id), 0) + 1;
-    const year = Number(financialYearForDate(String(data.quotationDate)).replace("FY ", "").slice(0, 4));
+    const year = Number(financialYearForDate(String(quotationData.quotationDate)).replace("FY ", "").slice(0, 4));
     const quotation = normalizeQuotation(
-      data,
+      quotationData,
       id,
       requestedNumber || nextQuotationNumber(quotations, year, company.quotationPrefix || company.code, company.id),
       company.id,
       snapshotCompany(company),
-      data.templateId as QuotationTemplateId
+      quotationData.templateId as QuotationTemplateId
     );
     quotations.unshift(quotation);
     writeQuotations(quotations);
@@ -423,6 +544,17 @@ export async function PUT(request: Request) {
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid quotation ID is required." }, { status: 400 });
+    }
+    if (Object.keys(data).length === 2 && Object.hasOwn(data, "internalRemark")) {
+      if (typeof data.internalRemark !== "string") {
+        return NextResponse.json({ error: "Internal remark must be text." }, { status: 400 });
+      }
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      quotations[index] = { ...quotations[index], internalRemark: data.internalRemark.trim() };
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
     }
     if (Object.keys(data).length === 2
       && Object.hasOwn(data, "showGstInPrint")
@@ -483,6 +615,11 @@ export async function PUT(request: Request) {
     }
     const updateData: QuotationInput = {
       ...data,
+      internalRemark: String(data.internalRemark ?? existing.internalRemark ?? "").trim(),
+      annexurePhotos: data.annexurePhotos ?? existing.annexurePhotos ?? [],
+      useLetterheadOnAnnexure: data.useLetterheadOnAnnexure
+        ?? existing.useLetterheadOnAnnexure
+        ?? (existing.templateId === "custom-letterhead" && Boolean(existing.letterheadSettings?.letterheadImage)),
       showPageNumbers: data.showPageNumbers ?? existing.showPageNumbers,
       ...(hasInvoiceLink ? {
         status: "Converted",
@@ -510,7 +647,20 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const data = (await request.json()) as { id?: unknown };
+    const data = (await request.json()) as { id?: unknown; templateId?: unknown };
+    if (Object.hasOwn(data, "templateId")) {
+      const templateId = Number(data.templateId);
+      if (!Number.isInteger(templateId) || templateId <= 0) {
+        return NextResponse.json({ error: "A valid quote template ID is required." }, { status: 400 });
+      }
+      const templates = readQuoteTemplates();
+      const remainingTemplates = templates.filter((template) => template.id !== templateId);
+      if (remainingTemplates.length === templates.length) {
+        return NextResponse.json({ error: "Quote template was not found." }, { status: 404 });
+      }
+      writeQuoteTemplates(remainingTemplates);
+      return NextResponse.json({ success: true });
+    }
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid quotation ID is required." }, { status: 400 });

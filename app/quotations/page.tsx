@@ -17,16 +17,32 @@ import {
   TallyGSTStandardSummary,
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
-import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, snapshotCompany, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import {
+  customLetterheadDocumentSettings,
+  defaultCompanyDocumentSettings,
+  defaultDocumentLetterheadSettings,
+  snapshotCompany,
+  type CompanyProfile,
+  type CompanySnapshot,
+  type DocumentLetterheadSettings,
+  type DocumentPartyRepeatSettings,
+  type QuoteTemplateRecord,
+  type QuotationAnnexureFields,
+  type QuotationAnnexurePhoto,
+  type QuotationSettings,
+  type QuotationTemplateFields,
+  validateDocumentLetterheadSettings,
+} from "@/lib/company-types";
 import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
 import { buildClientFilterOptions, clientFilterKey } from "@/lib/client-filter-options";
+import { buildCompanyFilterOptions, matchesCompanyFilter, normalizeCompanyName } from "@/lib/company-filter";
 import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
 import { documentUnitOptions } from "@/lib/document-units";
 import { itemDescriptionForDocument, normalizeDocumentTermsFontSize, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
-import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
+import { getQuotationTemplate, isQuotationTemplateId, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import {
   normalizeShipToDetails,
   shipToRegisterDetails,
@@ -81,6 +97,8 @@ type ProductDraft = {
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
 type PaymentStatus = "Unpaid" | "Paid";
+type QuoteTemplateCategory = "LED Screen" | "Signage Board" | "AMC" | "General";
+const quoteTemplateCategories: QuoteTemplateCategory[] = ["LED Screen", "Signage Board", "AMC", "General"];
 
 function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
   return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst"].includes(templateId);
@@ -109,7 +127,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -119,6 +137,7 @@ type Quotation = DocumentPartyRepeatSettings & {
   itemSearchText?: string;
   companyId: number;
   companySnapshot: CompanySnapshot;
+  company?: Partial<CompanyProfile> & { name?: string };
   templateId: QuotationTemplateId;
   letterheadSettings?: DocumentLetterheadSettings;
   quotationDate: string;
@@ -217,6 +236,42 @@ function today() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+async function compressAnnexurePhoto(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = new window.Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error(`Could not read image ${file.name}.`));
+      image.src = objectUrl;
+    });
+    const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image compression is unavailable in this browser.");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => result
+        ? resolve(result)
+        : reject(new Error(`Could not compress image ${file.name}.`)), "image/jpeg", 0.78);
+    });
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => typeof reader.result === "string"
+        ? resolve(reader.result)
+        : reject(new Error(`Could not encode image ${file.name}.`));
+      reader.onerror = () => reject(reader.error ?? new Error(`Could not encode image ${file.name}.`));
+      reader.readAsDataURL(blob);
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function nextQuotationNumber(quotations: Quotation[], company: CompanyProfile, date: string) {
   const parsedDate = new Date(`${date}T00:00:00`);
   const year = parsedDate.getMonth() >= 3 ? parsedDate.getFullYear() : parsedDate.getFullYear() - 1;
@@ -302,6 +357,8 @@ function createEmptyForm(): QuotationForm {
     status: "Draft",
     convertedInvoiceId: null,
     convertedInvoiceNumber: "",
+    annexurePhotos: [],
+    useLetterheadOnAnnexure: false,
   };
 }
 
@@ -382,6 +439,7 @@ export default function QuotationsPage() {
   const [search, setSearch] = useState("");
   const [listPage, setListPage] = useState(1);
   const [dateSortOrder, setDateSortOrder] = useState<"latest" | "oldest">("latest");
+  const [selectedCompanyFilter, setSelectedCompanyFilter] = useState("ALL");
   const [selectedClientFilter, setSelectedClientFilter] = useState("");
   const [workflowFilter, setWorkflowFilter] = useState<"All" | "Draft" | "Sent" | "Accepted">("All");
   const [paymentFilter, setPaymentFilter] = useState<"All" | PaymentStatus>("All");
@@ -405,6 +463,21 @@ export default function QuotationsPage() {
   const [acceptingQuotationId, setAcceptingQuotationId] = useState<number | null>(null);
   const [updatingPaymentQuotationId, setUpdatingPaymentQuotationId] = useState<number | null>(null);
   const [duplicatingQuotationId, setDuplicatingQuotationId] = useState<number | null>(null);
+  const [quoteTemplates, setQuoteTemplates] = useState<QuoteTemplateRecord<QuotationItem>[]>([]);
+  const [showQuoteTemplates, setShowQuoteTemplates] = useState(false);
+  const [quoteTemplateSearch, setQuoteTemplateSearch] = useState("");
+  const [quoteTemplateCategory, setQuoteTemplateCategory] = useState<"All" | QuoteTemplateCategory>("All");
+  const [quoteTemplateError, setQuoteTemplateError] = useState("");
+  const [quotationToTemplate, setQuotationToTemplate] = useState<Quotation | null>(null);
+  const [templateNameDraft, setTemplateNameDraft] = useState("");
+  const [templateCategoryDraft, setTemplateCategoryDraft] = useState<QuoteTemplateCategory>("General");
+  const [loadingTemplateSourceId, setLoadingTemplateSourceId] = useState<number | null>(null);
+  const [savingQuoteTemplate, setSavingQuoteTemplate] = useState(false);
+  const [annexureUploadBusy, setAnnexureUploadBusy] = useState(false);
+  const [annexureUploadError, setAnnexureUploadError] = useState("");
+  const [editingRemarkId, setEditingRemarkId] = useState<number | null>(null);
+  const [remarkDraft, setRemarkDraft] = useState("");
+  const [savingRemarkId, setSavingRemarkId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -441,7 +514,12 @@ export default function QuotationsPage() {
 
   const loadCompanyAssets = (companyId: number) => {
     const company = companies.find((entry) => entry.id === companyId);
-    if (company && companyAssetsLoaded.current.has(companyId)) return Promise.resolve(company);
+    if (company && companyAssetsLoaded.current.has(companyId)) {
+      setCompanies((current) => current.some((entry) => entry.id === companyId)
+        ? current.map((entry) => entry.id === companyId ? company : entry)
+        : [...current, company]);
+      return Promise.resolve(company);
+    }
     const pending = companyAssetRequests.current.get(companyId);
     if (pending) return pending;
 
@@ -463,7 +541,9 @@ export default function QuotationsPage() {
         }
         const fullCompany = data as CompanyProfile;
         companyAssetsLoaded.current.add(companyId);
-        setCompanies((current) => current.map((entry) => entry.id === companyId ? fullCompany : entry));
+        setCompanies((current) => current.some((entry) => entry.id === companyId)
+          ? current.map((entry) => entry.id === companyId ? fullCompany : entry)
+          : [...current, fullCompany]);
         return fullCompany;
       })
       .finally(() => companyAssetRequests.current.delete(companyId));
@@ -652,6 +732,28 @@ export default function QuotationsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/quotations?templates=1", { cache: "no-store" })
+      .then(async (response) => {
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+            ? data.error
+            : "Quote templates could not be loaded.";
+          throw new Error(message);
+        }
+        if (!Array.isArray(data)) throw new Error("Quote template data is invalid.");
+        if (active) setQuoteTemplates(data as QuoteTemplateRecord<QuotationItem>[]);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setQuoteTemplateError(loadError instanceof Error ? loadError.message : "Quote templates could not be loaded.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const totals = useMemo(
     () => calculateTotals(form.items, form.discountPercent, form.taxMode),
     [form.items, form.discountPercent, form.taxMode]
@@ -705,19 +807,34 @@ export default function QuotationsPage() {
   const selectedQuotationTemplate = getQuotationTemplate(selectedQuotation?.templateId ?? form.templateId);
   const isSelectedQuotationTallyGST = selectedQuotationTemplate.layout === "tally-gst-standard";
   const isSelectedQuotationStandardTemplate = hasStandardDocumentHeader(selectedQuotationTemplate.id);
-  const selectedQuotationCompanyName = selectedQuotation?.companySnapshot?.companyName?.trim().toLowerCase() ?? "";
+  const selectedQuotationCompanyName = (selectedQuotation?.company?.companyName
+    || selectedQuotation?.companySnapshot?.companyName)?.trim().toLowerCase() ?? "";
   const selectedQuotationCompany = selectedQuotation
-    ? companies.find((company) => String(company.id) === String(selectedQuotation.companyId)
-      || (Boolean(selectedQuotationCompanyName)
-        && company.companyName?.trim().toLowerCase() === selectedQuotationCompanyName)) ?? null
+    ? companies.find((company) => String(company.id) === String(selectedQuotation.companyId))
+      ?? companies.find((company) => Boolean(selectedQuotationCompanyName)
+        && company.companyName?.trim().toLowerCase() === selectedQuotationCompanyName)
+      ?? null
     : null;
   const selectedQuotationCompanyDetails = selectedQuotationCompany
-    ? { ...(selectedQuotation?.companySnapshot ?? {}), ...selectedQuotationCompany }
-    : selectedQuotation?.companySnapshot ?? null;
-  const selectedQuotationCompanyLogo = selectedQuotation?.companySnapshot?.logoUrl
-    || selectedQuotation?.companySnapshot?.logo
+    ? { ...(selectedQuotation?.companySnapshot ?? {}), ...(selectedQuotation?.company ?? {}), ...selectedQuotationCompany }
+    : selectedQuotation
+      ? { ...selectedQuotation.companySnapshot, ...selectedQuotation.company }
+      : null;
+  const resolvedLogoUrl = selectedQuotation?.company?.logoUrl
+    || selectedQuotation?.company?.logo
     || selectedQuotationCompany?.logoUrl
     || selectedQuotationCompany?.logo
+    || selectedQuotation?.companySnapshot?.logoUrl
+    || selectedQuotation?.companySnapshot?.logo
+    || "";
+  const resolvedSealUrl = selectedQuotation?.company?.sealUrl
+    || selectedQuotation?.company?.stampUrl
+    || selectedQuotation?.company?.signatureUrl
+    || selectedQuotation?.company?.companySealSignature
+    || selectedQuotationCompany?.sealUrl
+    || selectedQuotationCompany?.stampUrl
+    || selectedQuotationCompany?.signatureUrl
+    || selectedQuotationCompany?.companySealSignature
     || "";
   const selectedQuotationBankDetails = selectedQuotationCompanyDetails
     ? [
@@ -815,14 +932,25 @@ export default function QuotationsPage() {
     };
   };
 
+  const companyFilterOptions = useMemo(
+    () => buildCompanyFilterOptions(companies, quotations),
+    [companies, quotations]
+  );
+  const selectedCompanyOption = companyFilterOptions.find((option) => option.key === selectedCompanyFilter);
+  const companyScopedQuotations = useMemo(
+    () => selectedCompanyOption
+      ? quotations.filter((quotation) => matchesCompanyFilter(quotation, selectedCompanyOption, companies))
+      : quotations,
+    [companies, quotations, selectedCompanyOption]
+  );
   const clientFilterOptions = useMemo(
-    () => buildClientFilterOptions(quotations.map((quotation) => quotation.clientName)),
-    [quotations]
+    () => buildClientFilterOptions(companyScopedQuotations.map((quotation) => quotation.clientName)),
+    [companyScopedQuotations]
   );
   const selectedClientOption = clientFilterOptions.find((option) => option.key === selectedClientFilter);
   const filteredQuotationBase = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return quotations.filter((quotation) => {
+    return companyScopedQuotations.filter((quotation) => {
       const matchesWorkflow = workflowFilter === "All" || quotation.status === workflowFilter;
       const matchesClient = !selectedClientFilter || clientFilterKey(quotation.clientName) === selectedClientFilter;
       const company = quotation.companySnapshot;
@@ -847,10 +975,11 @@ export default function QuotationsPage() {
         quotation.status,
         shipToSearchText(quotation.shipTo),
         quotation.itemSearchText,
+        quotation.internalRemark,
       ].filter(Boolean).join(" ").toLowerCase().includes(query);
       return matchesWorkflow && matchesClient && matchesQuery;
     });
-  }, [quotations, search, selectedClientFilter, workflowFilter]);
+  }, [companyScopedQuotations, search, selectedClientFilter, workflowFilter]);
   const filteredQuotations = useMemo(
     () => filteredQuotationBase
       .filter((quotation) => paymentFilter === "All" || (quotation.paymentStatus ?? "Unpaid") === paymentFilter)
@@ -889,6 +1018,50 @@ export default function QuotationsPage() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
     setQuotations(Array.isArray(data) ? data : []);
+  };
+
+  const saveQuotationRemark = async (quotation: Quotation) => {
+    if (savingRemarkId !== null) return;
+    const internalRemark = remarkDraft.trim();
+    const previousRemark = quotation.internalRemark ?? "";
+    setSavingRemarkId(quotation.id);
+    setError("");
+    setQuotations((current) => current.map((entry) => entry.id === quotation.id ? { ...entry, internalRemark } : entry));
+    setSelectedQuotation((current) => current?.id === quotation.id ? { ...current, internalRemark } : current);
+    try {
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: quotation.id, internalRemark }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Internal remark could not be saved.";
+        throw new Error(message);
+      }
+      setEditingRemarkId((current) => current === quotation.id ? null : current);
+      setRemarkDraft("");
+    } catch (saveError) {
+      setQuotations((current) => current.map((entry) => entry.id === quotation.id ? { ...entry, internalRemark: previousRemark } : entry));
+      setSelectedQuotation((current) => current?.id === quotation.id ? { ...current, internalRemark: previousRemark } : current);
+      setError(saveError instanceof Error ? saveError.message : "Internal remark could not be saved.");
+    } finally {
+      setSavingRemarkId(null);
+    }
+  };
+
+  const beginQuotationRemarkEdit = (quotation: Quotation) => {
+    if (savingRemarkId !== null) return;
+    setEditingRemarkId(quotation.id);
+    setRemarkDraft(quotation.internalRemark ?? "");
+  };
+
+  const cancelQuotationRemarkEdit = () => {
+    if (savingRemarkId !== null) return;
+    setEditingRemarkId(null);
+    setRemarkDraft("");
   };
 
   const toggleQuotationPaymentStatus = async (quotation: Quotation) => {
@@ -1060,13 +1233,23 @@ export default function QuotationsPage() {
   };
 
   const openNewQuotation = () => {
+    const selectedCompany = selectedCompanyFilter !== "ALL"
+      ? companies.find((company) => company.active && selectedCompanyOption?.ids.includes(company.id))
+        ?? companies.find((company) => company.active && normalizeCompanyName(company.companyName) === selectedCompanyFilter)
+        ?? null
+      : null;
+    if (selectedCompanyFilter !== "ALL" && !selectedCompany) {
+      setError("The selected company is not active and cannot issue a new quotation.");
+      return;
+    }
     const defaultCompany = companies.find((company) => company.id === settings.defaultCompanyId && company.active)
       ?? companies.find((company) => company.active)
       ?? null;
+    const preferredCompany = selectedCompany ?? defaultCompany;
     setEditingId(null);
-    setWizardCompanyId(defaultCompany ? String(defaultCompany.id) : "");
+    setWizardCompanyId(preferredCompany ? String(preferredCompany.id) : "");
     setWizardTemplateId(settings.defaultTemplateId);
-    const companyLetterheadSettings = letterheadSettingsForCompany(defaultCompany, settings.defaultTemplateId === "custom-letterhead");
+    const companyLetterheadSettings = letterheadSettingsForCompany(preferredCompany, settings.defaultTemplateId === "custom-letterhead");
     setWizardLetterheadSettings(settings.defaultTemplateId === "custom-letterhead"
       ? customLetterheadDocumentSettings(companyLetterheadSettings)
       : companyLetterheadSettings);
@@ -1074,6 +1257,127 @@ export default function QuotationsPage() {
     setWizardReturnToForm(false);
     setError("");
     setShowCompanyWizard(true);
+  };
+
+  const beginSaveQuotationAsTemplate = async (quotation: Quotation) => {
+    try {
+      setLoadingTemplateSourceId(quotation.id);
+      setQuoteTemplateError("");
+      const fullQuotation = await loadQuotationDetails(quotation.id);
+      setQuotationToTemplate(fullQuotation);
+      setTemplateNameDraft(
+        fullQuotation.description?.replace(/^\s*subject\s*:\s*/i, "").trim()
+        || fullQuotation.items[0]?.productName
+        || "",
+      );
+      setTemplateCategoryDraft("General");
+    } catch (loadError) {
+      setQuoteTemplateError(loadError instanceof Error ? loadError.message : "Quotation could not be loaded as a template.");
+    } finally {
+      setLoadingTemplateSourceId(null);
+    }
+  };
+
+  const saveQuotationTemplate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!quotationToTemplate || !templateNameDraft.trim()) return;
+    try {
+      setSavingQuoteTemplate(true);
+      setQuoteTemplateError("");
+      const response = await fetch("/api/quotations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save-template",
+          quotationId: quotationToTemplate.id,
+          templateName: templateNameDraft.trim(),
+          templateCategory: templateCategoryDraft,
+        }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Quote template could not be saved.";
+        throw new Error(message);
+      }
+      if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "number") {
+        throw new Error("The saved quote template could not be loaded.");
+      }
+      setQuoteTemplates((current) => [data as QuoteTemplateRecord<QuotationItem>, ...current]);
+      setQuotationToTemplate(null);
+      setQuoteTemplateError("");
+    } catch (saveError) {
+      setQuoteTemplateError(saveError instanceof Error ? saveError.message : "Quote template could not be saved.");
+    } finally {
+      setSavingQuoteTemplate(false);
+    }
+  };
+
+  const deleteQuoteTemplate = async (template: QuoteTemplateRecord<QuotationItem>) => {
+    if (!window.confirm(`Delete quote template "${template.templateName}"?`)) return;
+    try {
+      setQuoteTemplateError("");
+      const response = await fetch("/api/quotations", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ templateId: template.id }),
+      });
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
+          ? data.error
+          : "Quote template could not be deleted.";
+        throw new Error(message);
+      }
+      setQuoteTemplates((current) => current.filter((entry) => entry.id !== template.id));
+    } catch (deleteError) {
+      setQuoteTemplateError(deleteError instanceof Error ? deleteError.message : "Quote template could not be deleted.");
+    }
+  };
+
+  const useQuoteTemplate = async (template: QuoteTemplateRecord<QuotationItem>) => {
+    try {
+      const company = await loadCompanyAssets(template.companyId);
+      if (!company.active) {
+        throw new Error("The template company is inactive. Choose an active company to create a quotation.");
+      }
+      const templateId = isQuotationTemplateId(template.templateId) ? template.templateId : "classic";
+      const savedLetterheadSettings = template.letterheadSettings
+        ?? letterheadSettingsForCompany(company, templateId === "custom-letterhead");
+      const letterheadSettings = templateId === "custom-letterhead"
+        ? customLetterheadDocumentSettings(savedLetterheadSettings)
+        : savedLetterheadSettings;
+      const quotationDate = today();
+      setEditingId(null);
+      setForm({
+        ...createEmptyForm(),
+        quotationNumber: nextQuotationNumber(quotations, company, quotationDate),
+        quotationDate,
+        companyId: String(company.id),
+        companySnapshot: snapshotCompany(company),
+        templateId,
+        letterheadSettings,
+        description: template.description ?? "",
+        notes: template.notes ?? "",
+        terms: template.terms ?? "",
+        termsFontSize: normalizeDocumentTermsFontSize(template.termsFontSize),
+        discountPercent: String(template.discountPercent ?? 0),
+        taxMode: template.taxMode,
+        items: template.items.map((item, index) => ({
+          ...item,
+          id: Date.now() + index,
+          customValues: { ...item.customValues },
+        })),
+        annexurePhotos: (template.annexurePhotos ?? []).map((photo) => ({ ...photo })),
+        useLetterheadOnAnnexure: template.useLetterheadOnAnnexure ?? Boolean(letterheadSettings.letterheadImage),
+      });
+      setShowQuoteTemplates(false);
+      setShowForm(true);
+      setError("");
+    } catch (templateError) {
+      setQuoteTemplateError(templateError instanceof Error ? templateError.message : "Quote template could not be opened.");
+    }
   };
 
   const openCompanyWizard = () => {
@@ -1122,6 +1426,7 @@ export default function QuotationsPage() {
       if (wizardReturnToForm) {
         setForm((current) => {
           const issuerChanged = current.companyId !== String(company.id);
+          const documentDesignChanged = current.templateId !== wizardTemplateId;
           return {
             ...current,
             quotationNumber: issuerChanged ? nextQuotationNumber(quotations, company, today()) : current.quotationNumber,
@@ -1130,6 +1435,9 @@ export default function QuotationsPage() {
             templateId: wizardTemplateId,
             letterheadSettings,
             terms: issuerChanged ? company.termsAndConditions : current.terms,
+            useLetterheadOnAnnexure: issuerChanged || documentDesignChanged
+              ? wizardTemplateId === "custom-letterhead" && Boolean(letterheadSettings.letterheadImage)
+              : current.useLetterheadOnAnnexure,
           };
         });
       } else {
@@ -1142,6 +1450,7 @@ export default function QuotationsPage() {
           templateId: wizardTemplateId,
           letterheadSettings,
           terms: company.termsAndConditions,
+          useLetterheadOnAnnexure: Boolean(letterheadSettings.letterheadImage),
         });
       }
       setShowCompanyWizard(false);
@@ -1168,6 +1477,8 @@ export default function QuotationsPage() {
         companySnapshot: fullQuotation.companySnapshot,
         templateId: fullQuotation.templateId,
         letterheadSettings,
+        annexurePhotos: Array.isArray(fullQuotation.annexurePhotos) ? fullQuotation.annexurePhotos : [],
+        useLetterheadOnAnnexure: fullQuotation.useLetterheadOnAnnexure ?? Boolean(letterheadSettings.letterheadImage),
         quotationDate: fullQuotation.quotationDate,
         validUntil: fullQuotation.validUntil,
         clientId: String(fullQuotation.clientId),
@@ -1569,6 +1880,59 @@ export default function QuotationsPage() {
     }));
   };
 
+  const uploadAnnexurePhotos = async (files: FileList | null) => {
+    const selectedFiles = Array.from(files ?? []);
+    if (selectedFiles.length === 0) return;
+    const existingCount = form.annexurePhotos?.length ?? 0;
+    if (existingCount + selectedFiles.length > 6) {
+      setAnnexureUploadError("A quotation can have up to 6 reference photos.");
+      return;
+    }
+    if (selectedFiles.some((file) => !file.type.startsWith("image/"))) {
+      setAnnexureUploadError("Choose image files only.");
+      return;
+    }
+    setAnnexureUploadBusy(true);
+    setAnnexureUploadError("");
+    try {
+      const photos = await Promise.all(selectedFiles.map(async (file): Promise<QuotationAnnexurePhoto> => ({
+        id: `annexure-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        imageUrl: await compressAnnexurePhoto(file),
+        title: file.name.replace(/\.[^.]+$/, ""),
+        sizeText: "",
+        description: "",
+      })));
+      setForm((current) => ({
+        ...current,
+        annexurePhotos: [...(current.annexurePhotos ?? []), ...photos].slice(0, 6),
+      }));
+    } catch (uploadError) {
+      setAnnexureUploadError(uploadError instanceof Error ? uploadError.message : "Reference photos could not be compressed.");
+    } finally {
+      setAnnexureUploadBusy(false);
+    }
+  };
+
+  const updateAnnexurePhoto = (
+    photoId: string,
+    field: "title" | "sizeText" | "description",
+    value: string,
+  ) => {
+    setForm((current) => ({
+      ...current,
+      annexurePhotos: (current.annexurePhotos ?? []).map((photo) => photo.id === photoId
+        ? { ...photo, [field]: value }
+        : photo),
+    }));
+  };
+
+  const removeAnnexurePhoto = (photoId: string) => {
+    setForm((current) => ({
+      ...current,
+      annexurePhotos: (current.annexurePhotos ?? []).filter((photo) => photo.id !== photoId),
+    }));
+  };
+
   const updateItem = (itemId: number, field: "quantity" | "rate" | "gstRate", value: string) => {
     setForm((current) => ({
       ...current,
@@ -1705,6 +2069,17 @@ export default function QuotationsPage() {
     }
   };
 
+  const filteredQuoteTemplates = useMemo(() => quoteTemplates
+    .filter((template) => quoteTemplateCategory === "All" || template.templateCategory === quoteTemplateCategory)
+    .filter((template) => `${template.templateName} ${template.templateCategory} ${template.description} ${template.items.map((item) => item.productName).join(" ")}`
+      .toLocaleLowerCase()
+      .includes(quoteTemplateSearch.trim().toLocaleLowerCase()))
+    .sort((left, right) => left.templateName.localeCompare(right.templateName)), [
+    quoteTemplates,
+    quoteTemplateCategory,
+    quoteTemplateSearch,
+  ]);
+
   const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string, scaled = false) => (
     <div className={`flex items-center justify-between gap-6 ${emphasize ? `border-t pt-3 text-base font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}>
       <span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{formatCurrency(value)}</span>
@@ -1718,17 +2093,23 @@ export default function QuotationsPage() {
           <h1 className="text-2xl font-bold tracking-tight">Quotation Builder</h1>
           <p className="mt-1 text-sm text-slate-500">Prepare, track and manage client quotations</p>
         </div>
-        <button type="button" onClick={openNewQuotation} disabled={loading} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50">+ New Quotation</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => {
+            setShowQuoteTemplates(true);
+            setQuoteTemplateError("");
+          }} disabled={loading} className="rounded-lg border border-amber-300 bg-white px-4 py-3 text-sm font-bold text-amber-900 transition hover:bg-amber-50 disabled:opacity-50">📋 Quote Templates ({quoteTemplates.length})</button>
+          <button type="button" onClick={openNewQuotation} disabled={loading} className="rounded-lg bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50">+ New Quotation</button>
+        </div>
       </header>
 
       <section className="space-y-5 p-5 md:p-8">
         {error && !showForm && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {[
-            ["All quotations", quotations.length, "All"],
-            ["Draft", quotations.filter((quotation) => quotation.status === "Draft").length, "Draft"],
-            ["Sent", quotations.filter((quotation) => quotation.status === "Sent").length, "Sent"],
-            ["Accepted", quotations.filter((quotation) => quotation.status === "Accepted").length, "Accepted"],
+            ["All quotations", companyScopedQuotations.length, "All"],
+            ["Draft", companyScopedQuotations.filter((quotation) => quotation.status === "Draft").length, "Draft"],
+            ["Sent", companyScopedQuotations.filter((quotation) => quotation.status === "Sent").length, "Sent"],
+            ["Accepted", companyScopedQuotations.filter((quotation) => quotation.status === "Accepted").length, "Accepted"],
           ].map(([label, value, filter]) => (
             <button key={label} type="button" aria-pressed={workflowFilter === filter} onClick={() => {
               setWorkflowFilter(filter as "All" | "Draft" | "Sent" | "Accepted");
@@ -1746,6 +2127,25 @@ export default function QuotationsPage() {
             <p className="mt-0.5 text-sm text-slate-500">{filteredQuotations.length} shown · {quotations.length} saved {quotations.length === 1 ? "quotation" : "quotations"}</p>
           </div>
           <div className="flex flex-col gap-3 sm:items-end">
+            <div className="flex max-w-full flex-wrap gap-2" role="group" aria-label="Filter quotations by company">
+              <button type="button" aria-pressed={selectedCompanyFilter === "ALL"} onClick={() => {
+                setSelectedCompanyFilter("ALL");
+                setSelectedClientFilter("");
+                setListPage(1);
+              }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedCompanyFilter === "ALL" ? "border-amber-500 bg-amber-500 text-slate-950" : "border-slate-200 bg-white text-slate-700 hover:bg-amber-50"}`}>
+                All Companies ({quotations.length})
+              </button>
+              {companyFilterOptions.map((option) => {
+                const count = quotations.filter((quotation) => matchesCompanyFilter(quotation, option, companies)).length;
+                return <button key={option.key} type="button" aria-pressed={selectedCompanyFilter === option.key} onClick={() => {
+                  setSelectedCompanyFilter(option.key);
+                  setSelectedClientFilter("");
+                  setListPage(1);
+                }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selectedCompanyFilter === option.key ? "border-amber-500 bg-amber-500 text-slate-950" : "border-slate-200 bg-white text-slate-700 hover:bg-amber-50"}`}>
+                  {option.name} ({count})
+                </button>;
+              })}
+            </div>
             <label className="w-full sm:w-80">
               <span className="sr-only">Search quotations</span>
               <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setListPage(1); }} placeholder="Search quote no., client, ship-to, or product..." className={inputClassName} />
@@ -1765,7 +2165,7 @@ export default function QuotationsPage() {
                   setSelectedClientFilter(event.target.value);
                   setListPage(1);
                 }} className="max-w-56 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                  <option value="">All Clients ({quotations.length})</option>
+                  <option value="">All Clients ({companyScopedQuotations.length})</option>
                   {clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}
                 </select>
               </label>
@@ -1776,12 +2176,30 @@ export default function QuotationsPage() {
 
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px]">
+            <table className="w-full min-w-[1280px]">
               <thead className="bg-slate-50">
                 <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <th className="px-4 py-3.5">Quotation No.</th>
                   <th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th>
-                  <th className="px-4 py-3.5">Company</th>
+                  <th className="px-4 py-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="relative inline-flex">
+                        <span className="sr-only">Choose Company filter</span>
+                        <select aria-label="Choose Company filter" value={selectedCompanyFilter} onChange={(event) => {
+                          setSelectedCompanyFilter(event.target.value);
+                          setSelectedClientFilter("");
+                          setListPage(1);
+                        }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none">
+                          <option value="ALL">COMPANY ▾</option>
+                          {companyFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}
+                        </select>
+                      </label>
+                      {selectedCompanyOption && <button type="button" title={`Clear Company filter: ${selectedCompanyOption.name}`} onClick={() => {
+                        setSelectedCompanyFilter("ALL");
+                        setListPage(1);
+                      }} className="max-w-52 truncate rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">COMPANY: {selectedCompanyOption.name} ✕</button>}
+                    </div>
+                  </th>
                   <th className="px-4 py-3.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <label className="relative inline-flex">
@@ -1792,7 +2210,7 @@ export default function QuotationsPage() {
                           setListPage(1);
                         }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none">
                           <option value="__header__">CLIENT ▾</option>
-                          <option value="__all_clients__">All Clients ({quotations.length})</option>
+                          <option value="__all_clients__">All Clients ({companyScopedQuotations.length})</option>
                           {clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}
                         </select>
                       </label>
@@ -1803,6 +2221,7 @@ export default function QuotationsPage() {
                     </div>
                   </th>
                   <th className="px-4 py-3.5">Ship To</th>
+                  <th className="px-4 py-3.5">Remark</th>
                   <th className="px-4 py-3.5 text-right">Grand Total</th>
                   <th className="px-4 py-3.5">Status</th>
                   <th className="px-4 py-3.5">Actions</th>
@@ -1810,9 +2229,9 @@ export default function QuotationsPage() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">Loading quotations...</td></tr>
                 ) : filteredQuotations.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-14 text-center text-sm text-slate-500">{search || workflowFilter !== "All" || paymentFilter !== "All" || selectedClientFilter ? "No quotations match these filters." : "No quotations yet. Create a quotation to get started."}</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-14 text-center text-sm text-slate-500">{search || workflowFilter !== "All" || paymentFilter !== "All" || selectedClientFilter || selectedCompanyFilter !== "ALL" ? "No quotations match these filters." : "No quotations yet. Create a quotation to get started."}</td></tr>
                 ) : pagedQuotations.map((quotation) => {
                   const shipTo = shipToRegisterDetails(quotation.shipTo);
                   return (
@@ -1830,11 +2249,47 @@ export default function QuotationsPage() {
                         {shipTo.secondary && <p className="mt-0.5 text-xs text-slate-500">{shipTo.secondary}</p>}
                       </> : <p className="text-sm font-semibold text-slate-400">-</p>}
                     </td>
+                    <td className="max-w-[190px] px-4 py-3">
+                      {editingRemarkId === quotation.id ? (
+                        <div className="space-y-1.5">
+                          <textarea
+                            autoFocus
+                            rows={2}
+                            value={remarkDraft}
+                            disabled={savingRemarkId === quotation.id}
+                            placeholder="Internal note (not printed)..."
+                            onChange={(event) => setRemarkDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" && !event.shiftKey) {
+                                event.preventDefault();
+                                void saveQuotationRemark(quotation);
+                              } else if (event.key === "Escape") {
+                                event.preventDefault();
+                                cancelQuotationRemarkEdit();
+                              }
+                            }}
+                            className="w-full resize-y rounded border border-amber-300 px-2 py-1.5 text-xs text-slate-800 focus:border-amber-500 focus:outline-none"
+                          />
+                          <div className="flex items-center gap-1">
+                            <button type="button" onClick={() => void saveQuotationRemark(quotation)} disabled={savingRemarkId !== null} className="rounded bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50">{savingRemarkId === quotation.id ? "Saving..." : "Save"}</button>
+                            <button type="button" onClick={cancelQuotationRemarkEdit} disabled={savingRemarkId !== null} aria-label="Cancel remark editing" title="Cancel" className="rounded border border-slate-300 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-50">✕</button>
+                          </div>
+                        </div>
+                      ) : quotation.internalRemark?.trim() ? (
+                        <button type="button" disabled={savingRemarkId !== null} onClick={() => beginQuotationRemarkEdit(quotation)} title="Click to edit internal remark (not shown in Print/PDF)" className="group flex max-w-[190px] cursor-pointer items-start gap-1.5 rounded border border-amber-200/80 bg-amber-50/70 px-2 py-1 text-left text-xs text-slate-700 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-60">
+                          <span className="line-clamp-2 min-w-0 flex-1">{quotation.internalRemark}</span>
+                          <span aria-hidden="true" className="shrink-0 text-[11px] text-amber-700 opacity-70 group-hover:opacity-100">✎</span>
+                        </button>
+                      ) : (
+                        <button type="button" disabled={savingRemarkId !== null} onClick={() => beginQuotationRemarkEdit(quotation)} className="cursor-pointer text-xs text-slate-400 hover:text-amber-700 hover:underline disabled:cursor-not-allowed disabled:opacity-60">+ Add remark</button>
+                      )}
+                    </td>
                     <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{formatCurrency(quotation.grandTotal)}</td>
                     <td className="px-4 py-4"><div className="flex flex-col items-start gap-1"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(quotation.status)}`}>{quotation.status}</span><button type="button" aria-label={quotation.paymentStatusFromInvoice ? `Quotation ${quotation.quotationNumber} is paid on its linked invoice` : `Mark quotation ${quotation.quotationNumber} ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "unpaid" : "paid"}`} title={quotation.paymentStatusFromInvoice ? "Payment status follows the linked paid invoice" : undefined} onClick={() => void toggleQuotationPaymentStatus(quotation)} disabled={updatingPaymentQuotationId === quotation.id || quotation.paymentStatusFromInvoice} className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${(quotation.paymentStatus ?? "Unpaid") === "Paid" ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200" : "bg-amber-100 text-amber-800 hover:bg-amber-200"}`}>{updatingPaymentQuotationId === quotation.id ? "Updating..." : quotation.paymentStatus ?? "Unpaid"}</button>{quotation.convertedInvoiceNumber && <span className="text-xs text-slate-500">{quotation.convertedInvoiceNumber}</span>}</div></td>
                     <td className="px-4 py-4">
                       <div className="flex flex-wrap gap-1.5">
                         <button type="button" onClick={() => void openQuotationDetails(quotation)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button>
+                        <button type="button" onClick={() => void beginSaveQuotationAsTemplate(quotation)} disabled={loadingTemplateSourceId !== null} className="rounded-md border border-amber-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50">{loadingTemplateSourceId === quotation.id ? "Loading..." : "★ Save as Template"}</button>
                         <button type="button" onClick={() => void duplicateQuotation(quotation)} disabled={duplicatingQuotationId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingQuotationId === quotation.id ? "Duplicating..." : "Duplicate"}</button>
                         {quotation.status === "Accepted" && !quotation.convertedInvoiceId && !quotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(quotation)} disabled={convertingQuotationId === quotation.id} className="rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{convertingQuotationId === quotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
                         {!isConvertedOrLinked(quotation) && quotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(quotation)} disabled={acceptingQuotationId === quotation.id} className="rounded-md border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">{acceptingQuotationId === quotation.id ? "Updating..." : "Mark Accepted"}</button>}
@@ -2253,6 +2708,57 @@ export default function QuotationsPage() {
                       placeholder="Add terms and conditions..."
                     />
                   </label>
+                  <details className="rounded-lg border border-slate-200 bg-white p-3" open={(form.annexurePhotos?.length ?? 0) > 0}>
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-800">Product Photos / Reference Annexure <span className="font-normal text-slate-500">(Optional — Prints as Last Page)</span></summary>
+                    <div className="mt-3 space-y-3">
+                      <p className="text-xs text-slate-500">Add up to 6 compressed product or project images. They appear only on a separate final annexure page.</p>
+                      <label className="inline-flex cursor-pointer items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+                        {annexureUploadBusy ? "Compressing photos..." : "Add photos"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={annexureUploadBusy || (form.annexurePhotos?.length ?? 0) >= 6}
+                          onChange={(event) => {
+                            void uploadAnnexurePhotos(event.currentTarget.files);
+                            event.currentTarget.value = "";
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                      <span className="ml-2 text-xs text-slate-500">{form.annexurePhotos?.length ?? 0} / 6 photos</span>
+                      {annexureUploadError && <p role="alert" className="text-xs text-red-700">{annexureUploadError}</p>}
+                      {(form.annexurePhotos ?? []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">
+                        {(form.annexurePhotos ?? []).map((photo, index) => (
+                          <article key={photo.id} className="flex min-w-0 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                            <Image src={photo.imageUrl} alt={photo.title || `Reference photo ${index + 1}`} width={104} height={104} unoptimized className="h-24 w-24 shrink-0 rounded border border-slate-200 bg-white object-contain" />
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <label className="block text-[11px] font-semibold text-slate-600">Photo Title / Caption
+                                <input value={photo.title ?? ""} onChange={(event) => updateAnnexurePhoto(photo.id, "title", event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                              </label>
+                              <label className="block text-[11px] font-semibold text-slate-600">Size / Dimension
+                                <input value={photo.sizeText ?? ""} placeholder="15 x 4.2 Ft" onChange={(event) => updateAnnexurePhoto(photo.id, "sizeText", event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                              </label>
+                              <label className="block text-[11px] font-semibold text-slate-600">Short Description
+                                <textarea rows={2} value={photo.description ?? ""} onChange={(event) => updateAnnexurePhoto(photo.id, "description", event.target.value)} className="mt-1 w-full resize-y rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-normal text-slate-800" />
+                              </label>
+                              <button type="button" onClick={() => removeAnnexurePhoto(photo.id)} className="rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50">Remove</button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>}
+                      <label className="flex items-start gap-2 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={form.useLetterheadOnAnnexure === true}
+                          disabled={!form.letterheadSettings?.letterheadImage}
+                          onChange={(event) => setForm((current) => ({ ...current, useLetterheadOnAnnexure: event.target.checked }))}
+                          className="mt-0.5 h-4 w-4 accent-amber-500"
+                        />
+                        <span>Apply Company Letterhead background on Photo Annexure page{!form.letterheadSettings?.letterheadImage && <span className="block font-normal text-slate-500">Select a company with a letterhead image to enable this option.</span>}</span>
+                      </label>
+                    </div>
+                  </details>
                 </div>
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
                   {renderSummaryRow("Subtotal", totals.subtotal)}
@@ -2278,6 +2784,68 @@ export default function QuotationsPage() {
         </div>
       )}
 
+      {showQuoteTemplates && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowQuoteTemplates(false);
+        }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="quote-templates-heading" className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div><h2 id="quote-templates-heading" className="text-lg font-bold">Quote Templates</h2><p className="text-xs text-slate-500">{quoteTemplates.length} reusable templates</p></div>
+              <button type="button" onClick={() => setShowQuoteTemplates(false)} aria-label="Close quote templates" className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button>
+            </header>
+            <div className="flex flex-wrap gap-2 border-b border-slate-200 p-4">
+              <input aria-label="Search quote templates" value={quoteTemplateSearch} onChange={(event) => setQuoteTemplateSearch(event.target.value)} placeholder="Search templates..." className="min-w-[220px] flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <select aria-label="Filter templates by category" value={quoteTemplateCategory} onChange={(event) => setQuoteTemplateCategory(event.target.value as "All" | QuoteTemplateCategory)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+                <option value="All">All Categories</option>
+                {quoteTemplateCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+            </div>
+            {quoteTemplateError && <p role="alert" className="mx-4 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{quoteTemplateError}</p>}
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              {filteredQuoteTemplates.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-300 px-4 py-10 text-center text-sm text-slate-500">{quoteTemplateSearch || quoteTemplateCategory !== "All" ? "No templates match your filters." : "No quote templates saved yet. Use “★ Save as Template” on a quotation to create one."}</p>
+              ) : filteredQuoteTemplates.map((template) => {
+                const templateTotal = calculateTotals(template.items, String(template.discountPercent), template.taxMode).grandTotal;
+                return (
+                  <article key={template.id} className="flex flex-col gap-3 rounded-lg border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-slate-900">{template.templateName}</h3><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{template.templateCategory}</span></div>
+                      <p className="mt-1 text-xs text-slate-500">{template.items.length} {template.items.length === 1 ? "item" : "items"} · Default total {formatCurrency(templateTotal)} · {template.companyName || "Company"}</p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button type="button" onClick={() => void useQuoteTemplate(template)} className="rounded-md bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300">Use Template</button>
+                      <button type="button" onClick={() => void deleteQuoteTemplate(template)} className="rounded-md border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50">Delete Template</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <footer className="border-t border-slate-200 px-4 py-3 text-right"><button type="button" onClick={() => setShowQuoteTemplates(false)} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50">Close</button></footer>
+          </section>
+        </div>
+      )}
+
+      {quotationToTemplate && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4">
+          <form onSubmit={saveQuotationTemplate} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-2xl">
+            <div><h2 className="text-lg font-bold">Save as Quote Template</h2><p className="mt-1 text-xs text-slate-500">This creates a separate reusable copy. The original quotation will not be changed.</p></div>
+            {quoteTemplateError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{quoteTemplateError}</p>}
+            <label className="block text-xs font-semibold text-slate-700">Template Name
+              <input required maxLength={120} autoFocus value={templateNameDraft} onChange={(event) => setTemplateNameDraft(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="e.g. P4 Outdoor LED Screen Full Package" />
+            </label>
+            <label className="block text-xs font-semibold text-slate-700">Category
+              <select value={templateCategoryDraft} onChange={(event) => setTemplateCategoryDraft(event.target.value as QuoteTemplateCategory)} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+                {quoteTemplateCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={savingQuoteTemplate} onClick={() => setQuotationToTemplate(null)} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+              <button type="submit" disabled={savingQuoteTemplate || !templateNameDraft.trim()} className="rounded-md bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50">{savingQuoteTemplate ? "Saving..." : "Save Template"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {selectedQuotation && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/60 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) { setSelectedQuotation(null); setLiveQuotationCalibration(null); } }}>
           <article
@@ -2293,6 +2861,11 @@ export default function QuotationsPage() {
               repeatPartyOnAllPages={selectedQuotation.repeatPartyOnAllPages === true}
               flattenPageOneOnlyFragments={isSelectedQuotationStandardTemplate}
               showPageNumbers={selectedQuotation.showPageNumbers !== false}
+              annexurePhotos={selectedQuotation.annexurePhotos ?? []}
+              annexureQuotationNumber={selectedQuotation.quotationNumber}
+              annexureClientName={selectedQuotation.clientName}
+              annexureLetterheadImage={selectedQuotationLetterheadSettings.letterheadImage}
+              useLetterheadOnAnnexure={selectedQuotation.useLetterheadOnAnnexure ?? Boolean(selectedQuotationLetterheadSettings.letterheadImage)}
               forcePaginationMeasurement={fittingQuotationToOnePage}
               calibrationApiRef={quotationCalibrationApiRef}
               isDraggingCalibrationRef={isDraggingQuotationCalibrationRef}
@@ -2355,7 +2928,7 @@ export default function QuotationsPage() {
               {isSelectedQuotationStandardTemplate ? (
                 <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
                   <div className="flex min-w-0 items-center gap-3.5">
-                    {selectedQuotationCompanyLogo && <img src={selectedQuotationCompanyLogo} alt={selectedQuotationCompanyDetails?.companyName || "Company logo"} className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
+                    {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
                     <div className="min-w-0 flex-1">
                       <h1 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</h1>
                       <div className="mt-1 space-y-0.5 text-[9px] leading-[1.4] text-slate-700">
@@ -2431,7 +3004,7 @@ export default function QuotationsPage() {
             }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)` }}>
               {!selectedQuotationLetterheadMode && !isSelectedQuotationStandardTemplate && <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Issued by</p>
-              <div className="mt-1 flex items-start gap-3">{selectedQuotationCompanyLogo && <Image src={selectedQuotationCompanyLogo} alt={selectedQuotationCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<p className="font-semibold">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p></div>
+              <div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<p className="font-semibold">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p></div>
               {selectedQuotationCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedQuotationCompanyDetails.legalName}</p>}
               {selectedQuotationCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedQuotationCompanyDetails.taglineBusinessType}</p>}
               <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotationCompanyDetails?.officeAddress, selectedQuotationCompanyDetails?.city, selectedQuotationCompanyDetails?.state, selectedQuotationCompanyDetails?.pincode].filter(Boolean).join(", ") || ""}</p>
@@ -2535,16 +3108,16 @@ export default function QuotationsPage() {
                       className={`mt-3 flex w-full ${selectedQuotationLetterheadSettings.letterheadSealPosition === "bottom-left" ? "justify-start text-left" : "justify-end text-right"}`}
                     >
                       <div className={`flex flex-col ${selectedQuotationLetterheadSettings.letterheadSealPosition === "bottom-left" ? "items-start" : "items-end"}`}>
-                        {selectedQuotationCompany?.companySealSignature
-                          ? <Image src={selectedQuotationCompany.companySealSignature} alt="Company seal and signature" width={320} height={160} unoptimized loading="eager" className="h-16 w-auto object-contain" />
+                        {resolvedSealUrl
+                          ? <Image src={resolvedSealUrl} alt="Company seal and signature" width={320} height={160} unoptimized loading="eager" decoding="sync" className="h-16 w-auto object-contain" />
                           : <div aria-hidden="true" className="flex h-16 w-40 items-center justify-center rounded-sm border border-dashed border-slate-400 text-[8px] uppercase tracking-wide text-slate-500">Authorized Signatory</div>}
                         <p className="mt-0.5 text-[9.5px] font-semibold text-slate-800">For {selectedQuotationCompany?.companyName || selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p>
                       </div>
                     </div>
                   )
-                  : selectedQuotationCompany?.companySealSignature && (
+                  : resolvedSealUrl && (
                     <div data-document-company-seal className="mt-2 flex min-h-20 justify-end">
-                      <Image src={selectedQuotationCompany.companySealSignature} alt="" width={320} height={160} unoptimized loading="eager" className="h-16 w-40 object-contain" />
+                      <Image src={resolvedSealUrl} alt="" width={320} height={160} unoptimized loading="eager" decoding="sync" className="h-16 w-40 object-contain" />
                     </div>
                   )}
               </div>

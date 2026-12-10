@@ -5,6 +5,9 @@ export type CompanyProfile = {
   legalName: string;
   logo: string;
   logoUrl?: string;
+  sealUrl?: string;
+  stampUrl?: string;
+  signatureUrl?: string;
   companySealSignature?: string;
   letterheadImage: string;
   letterheadTopMarginMm: number;
@@ -60,8 +63,46 @@ export type DocumentLetterheadSettings = CompanyDocumentSettings;
 export type DocumentPartyRepeatSettings = {
   repeatPartyOnAllPages?: boolean;
   showPageNumbers?: boolean;
+  internalRemark?: string;
+};
+export type QuotationTemplateFields = {
+  isTemplate?: boolean;
+  templateName?: string;
+  templateCategory?: string;
+};
+export type QuotationAnnexurePhoto = {
+  id: string;
+  imageUrl: string;
+  title?: string;
+  sizeText?: string;
+  description?: string;
+};
+export type QuotationAnnexureFields = {
+  annexurePhotos?: QuotationAnnexurePhoto[];
+  useLetterheadOnAnnexure?: boolean;
 };
 export type CompanySnapshot = Omit<CompanyProfile, "active" | keyof CompanyDocumentSettings | "companySealSignature">;
+export type QuoteTemplateRecord<TItem = Record<string, unknown>> = {
+  id: number;
+  isTemplate: true;
+  templateName: string;
+  templateCategory: string;
+  sourceQuotationId: number;
+  companyId: number;
+  companyName?: string;
+  templateId: import("./quotation-templates").QuotationTemplateId;
+  letterheadSettings?: DocumentLetterheadSettings;
+  items: TItem[];
+  discountPercent: number;
+  taxMode: "local" | "interstate" | "without-gst";
+  description: string;
+  notes: string;
+  terms: string;
+  termsFontSize?: number;
+  defaultTotal: number;
+  annexurePhotos?: QuotationAnnexurePhoto[];
+  useLetterheadOnAnnexure?: boolean;
+};
 
 export type QuotationSettings = {
   defaultCompanyId: number;

@@ -525,10 +525,10 @@ export function DocumentItemTable({
   const sortedProducts = [...products].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
   const formColumnWidths: Record<string, string> = {
     size: "120px",
-    unit: "76px",
-    quantity: "60px",
-    rate: "74px",
-    gst: "48px",
+    unit: "82px",
+    quantity: "68px",
+    rate: "92px",
+    gst: "64px",
     amount: "auto",
   };
   const fixedFormWidth = columns
@@ -538,21 +538,21 @@ export function DocumentItemTable({
     ? `calc(100% - ${fixedFormWidth}px)`
     : formColumnWidths[column.id] ?? (column.custom ? "110px" : undefined);
 
-  return <div className="overflow-x-auto rounded-lg border border-slate-200"><table className="w-full min-w-[980px] table-auto"><colgroup>{columns.map((column) => <col key={column.id} style={{ width: formColumnWidth(column) }} />)}<col style={{ width: "24px" }} /></colgroup><thead className="bg-slate-50"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className={`${column.id === "quantity" || column.id === "rate" ? "leading-tight text-center" : "whitespace-nowrap"} px-1.5 py-2`}>{column.id === "quantity" ? <span className="block leading-tight text-center">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-tight text-center">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}<th className="w-6 px-1 py-2"><span className="sr-only">Actions</span></th></tr></thead><tbody>{items.map((item, index) => {
+  return <div className="rounded-lg border border-slate-200 md:overflow-x-auto"><table className="block w-full min-w-0 md:table md:min-w-[980px] md:table-auto"><colgroup className="hidden md:table-column-group">{columns.map((column) => <col key={column.id} style={{ width: formColumnWidth(column) }} />)}<col style={{ width: "24px" }} /></colgroup><thead className="hidden bg-slate-50 md:table-header-group"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className={`${column.id === "quantity" || column.id === "rate" ? "leading-tight text-center" : "whitespace-nowrap"} px-1.5 py-2`}>{column.id === "quantity" ? <span className="block leading-tight text-center">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-tight text-center">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}<th className="w-6 px-1 py-2"><span className="sr-only">Actions</span></th></tr></thead><tbody className="flex flex-col gap-2.5 md:table-row-group md:gap-0">{items.map((item, index) => {
     const amounts = calculated(item, index);
     const sizeValues = itemSizeValues(item);
     const showSizeEditor = Boolean(item.width || item.height || item.size || expandedSizeRows[item.id]);
     const showQuantityEditor = sizeValues.pieces > 1 || Boolean(item.piecesExplicit) || expandedQuantityRows[item.id] === true;
-    return <tr key={item.id} className="border-t border-slate-100 align-middle">{columns.map((column) => {
+    return <tr key={item.id} className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-100 bg-white p-2.5 align-middle md:table-row md:gap-0 md:rounded-none md:border-0 md:border-t md:bg-transparent md:p-0">{columns.map((column) => {
       if (column.custom) {
         if (["Unit", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type)) {
           const itemValues = { ...item, discountAmount: amounts.discount, taxableAmount: amounts.taxable, taxAmount: amounts.tax };
           return <td key={column.id} className="whitespace-nowrap px-3 py-2 text-right text-sm">{documentColumnValue(column, itemValues, currency)}</td>;
         }
         const numberType = ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)"].includes(column.type);
-        return <td key={column.id} className="min-w-32 px-3 py-2">{column.type === "Dropdown"
-          ? <select aria-label={column.label} className={inputClass} value={item.customValues?.[column.id] ?? ""} onChange={(event) => onCustomValueChange(item.id, column.id, event.target.value)}><option value="">Select</option>{column.options.map((option) => <option key={option}>{option}</option>)}</select>
-          : <input aria-label={column.label} className={inputClass} type={column.type === "Date" ? "date" : numberType ? "number" : "text"} step={numberType ? "0.01" : undefined} value={item.customValues?.[column.id] ?? ""} onChange={(event) => onCustomValueChange(item.id, column.id, event.target.value)} />}</td>;
+        return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:min-w-32 md:px-3 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{column.label}</span>{column.type === "Dropdown"
+          ? <select aria-label={column.label} className={`${inputClass} text-base sm:text-sm`} value={item.customValues?.[column.id] ?? ""} onChange={(event) => onCustomValueChange(item.id, column.id, event.target.value)}><option value="">Select</option>{column.options.map((option) => <option key={option}>{option}</option>)}</select>
+          : <input aria-label={column.label} className={`${inputClass} text-base sm:text-sm`} type={column.type === "Date" ? "date" : numberType ? "number" : "text"} step={numberType ? "0.01" : undefined} value={item.customValues?.[column.id] ?? ""} onChange={(event) => onCustomValueChange(item.id, column.id, event.target.value)} />}</td>;
       }
 
       switch (column.id) {
@@ -564,7 +564,8 @@ export function DocumentItemTable({
             item.productDescriptionEdited
           );
           const productDescription = renderProductDescriptionHtml(productDescriptionSource);
-          return <td key={column.id} className="min-w-0 px-2 py-2">
+          return <td key={column.id} className="col-span-2 block min-w-0 px-0 py-0 md:table-cell md:col-span-1 md:px-2 md:py-2">
+            <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">ITEM DESCRIPTION</span>
             <select ref={(element) => { productSelectRefs.current[item.id] = element; }} aria-label={column.label} value={item.productId ?? ""} onChange={(event) => {
               const productId = event.target.value;
               if (productId === "__add_new_product__") {
@@ -577,7 +578,7 @@ export function DocumentItemTable({
                 setDescriptionFocusRequests((current) => ({ ...current, [item.id]: (current[item.id] ?? 0) + 1 }));
               }
               onProductChange(item.id, productId);
-            }} style={{ fontSize: `${item.headingFontSize ?? 9.5}pt` }} className={`${inputClass} min-w-0`}>
+            }} style={{ fontSize: `${item.headingFontSize ?? 9.5}pt` }} className={`${inputClass} min-w-0 text-base sm:text-sm`}>
               <option value="">Choose product or service</option>
               {onAddProduct && <option value="__add_new_product__">+ Add New Product</option>}
               {item.productId && !products.some((product) => product.id === item.productId) && <option value={item.productId}>{item.productName} (saved snapshot)</option>}
@@ -602,7 +603,8 @@ export function DocumentItemTable({
             />
           </td>;
         }
-        case "size": return <td key={column.id} className="min-w-0 px-1.5 py-2">
+        case "size": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:px-1.5 md:py-2">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SIZE</span>
           <div className="flex flex-wrap gap-2">
             {!showSizeEditor && <button
               type="button"
@@ -627,7 +629,7 @@ export function DocumentItemTable({
                 step="0.01"
                 value={sizeValues.width}
                 onChange={(event) => onSizeFieldChange(item.id, "width", event.target.value)}
-                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-base outline-none focus:border-amber-500 sm:text-sm"
                 placeholder="W"
               />
               <span aria-hidden="true" className="text-slate-500">×</span>
@@ -638,7 +640,7 @@ export function DocumentItemTable({
                 step="0.01"
                 value={sizeValues.height}
                 onChange={(event) => onSizeFieldChange(item.id, "height", event.target.value)}
-                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-sm outline-none focus:border-amber-500"
+                className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-base outline-none focus:border-amber-500 sm:text-sm"
                 placeholder="H"
               />
             </div>
@@ -674,7 +676,7 @@ export function DocumentItemTable({
               step="1"
               value={sizeValues.pieces}
               onChange={(event) => onSizeFieldChange(item.id, "pieces", event.target.value)}
-              className="min-w-[60px] rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-sm outline-none focus:border-amber-500"
+              className="min-w-[60px] rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-base outline-none focus:border-amber-500 sm:text-sm"
             />
             <button
               type="button"
@@ -688,10 +690,11 @@ export function DocumentItemTable({
             >×</button>
           </div>}
         </td>;
-        case "unit": return <td key={column.id} className="w-[76px] min-w-0 px-1 py-2">
+        case "unit": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[82px] md:min-w-[82px] md:shrink-0 md:px-1 md:py-2">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">UNIT</span>
           <select
             aria-label="Unit"
-            className={inputClass}
+            className={`${inputClass} w-full min-w-[82px] text-base sm:text-sm md:shrink-0`}
             value={customUnitSelected[item.id] || isCustomDocumentUnit(item.unit) ? customUnitOptionValue : documentUnitSelectValue(item.unit)}
             onChange={(event) => {
               const isCustom = event.target.value === customUnitOptionValue;
@@ -706,7 +709,7 @@ export function DocumentItemTable({
           {(customUnitSelected[item.id] || isCustomDocumentUnit(item.unit)) && (
             <input
               aria-label="Custom unit"
-              className={`${inputClass} mt-2`}
+              className={`${inputClass} mt-2 text-base sm:text-sm`}
               type="text"
               required
               value={item.unit}
@@ -715,18 +718,19 @@ export function DocumentItemTable({
             />
           )}
         </td>;
-        case "quantity": return <td key={column.id} className="w-[60px] min-w-0 px-1 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={inputClass} /></td>;
-        case "rate": return <td key={column.id} className="w-[74px] min-w-0 px-1 py-2"><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={inputClass} /></td>;
-        case "gst": return <td key={column.id} className="w-12 min-w-0 px-1 py-2"><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={inputClass} /></td>;
-        case "amount": return <td key={column.id} className="whitespace-nowrap px-1 py-2 text-right text-sm font-semibold tabular-nums">
+        case "quantity": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[68px] md:min-w-[68px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SQ.FT / QTY</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={`${inputClass} min-w-[68px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[68px] md:shrink-0`} /></td>;
+        case "rate": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[92px] md:min-w-[92px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">RATE / UNIT</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={`${inputClass} min-w-[92px] w-full px-2 text-base text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[92px] md:shrink-0`} /></td>;
+        case "gst": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[64px] md:min-w-[64px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">GST (%)</span><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={`${inputClass} min-w-[64px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[64px] md:shrink-0`} /></td>;
+        case "amount": return <td key={column.id} className="block min-w-0 whitespace-nowrap px-0 py-0 text-left text-base font-semibold tabular-nums md:table-cell md:px-1 md:py-2 md:text-right md:text-sm">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">AMOUNT</span>
           <div className="flex flex-col items-end gap-1">
-            <span>{currency(amounts.total)}</span>
+            <span className="self-start md:self-auto">{currency(amounts.total)}</span>
             <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>
           </div>
         </td>;
         default: return <td key={column.id} className="px-3 py-2">{item.customValues?.[column.id] ?? ""}</td>;
       }
-    })}<td className="w-6 px-0.5 py-2">
+    })}<td className="col-span-2 flex items-center justify-end gap-2 px-0 py-0 md:table-cell md:col-span-1 md:w-6 md:px-0.5 md:py-2">
       <button type="button" aria-label={`Remove ${item.productName || "item"}`} disabled={items.length === 1} onClick={() => onRemove(item.id)} className="w-6 text-lg leading-none text-slate-400 hover:text-red-600 disabled:opacity-30">×</button>
       {!hasAmountColumn && <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="mt-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>}
     </td></tr>;
