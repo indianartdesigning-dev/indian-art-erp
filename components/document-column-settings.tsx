@@ -820,6 +820,10 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface)
     .filter((column) => column.id !== "unit" && (column.id !== "size" || hasAnySize));
   const layout = template.layout;
+  const executiveStriped = templateId === "executive-striped";
+  const architecturalMinimal = templateId === "architectural-minimal";
+  const corporateDoubleFrame = templateId === "corporate-double-frame";
+  const modernAccentSidebar = templateId === "modern-accent-sidebar";
   const alignmentClass = (column: DocumentColumn) => {
     if (column.id === "description") {
       return "min-w-0 text-left align-top pr-3";
@@ -848,20 +852,20 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
     || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
   const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1.5 py-1.5";
   return <div className="w-full max-w-full box-border py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
-    <table className={`w-full max-w-full table-auto border border-slate-400 border-collapse ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+    <table className={`w-full max-w-full table-auto border-collapse ${architecturalMinimal ? "border-0" : corporateDoubleFrame ? "border-4 border-double border-slate-700" : "border border-slate-400"} ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
       <thead style={tableHeaderStyle}>
-        <tr className="text-[10.5px] font-bold uppercase tracking-wide text-white">
-          <th className="w-[1%] whitespace-nowrap border-r border-b border-slate-600 px-1.5 py-2 text-center align-top leading-[1.1] font-bold" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>S.<br />NO.</th>
-          {visibleColumns.map((column) => <th key={column.id} className={`border-r border-b border-slate-600 ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 last:border-r-0 ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
+        <tr className={`text-[10.5px] font-bold uppercase tracking-wide ${architecturalMinimal ? "text-slate-700" : "text-white"}`}>
+          <th className={`w-[1%] whitespace-nowrap px-1.5 py-2 text-center align-top leading-[1.1] font-bold ${architecturalMinimal ? "border-0 border-b-2 border-slate-400" : corporateDoubleFrame ? "border border-slate-500" : "border-r border-b border-slate-600"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>S.<br />NO.</th>
+          {visibleColumns.map((column) => <th key={column.id} className={`${architecturalMinimal ? "border-0 border-b-2 border-slate-400" : corporateDoubleFrame ? "border border-slate-500" : "border-r border-b border-slate-600"} ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 ${architecturalMinimal || corporateDoubleFrame ? "" : "last:border-r-0"} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
         </tr>
       </thead>
-      <tbody>{items.map((item, index) => <tr key={index} className="border-b border-slate-300 text-slate-700 odd:bg-white even:bg-slate-50/70" style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
-        <td className="w-[1%] whitespace-nowrap border-r border-b border-slate-300 px-1.5 py-2 text-center align-top font-medium text-slate-700" style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>{itemIndexOffset + index + 1}</td>
+      <tbody>{items.map((item, index) => <tr key={index} className={`text-slate-700 ${architecturalMinimal ? "border-0 border-b border-slate-200 bg-white" : corporateDoubleFrame ? "border-b border-slate-500" : executiveStriped ? "border-b border-slate-300 odd:bg-white even:bg-slate-50/90" : modernAccentSidebar ? "border-b border-slate-200 odd:bg-white even:bg-teal-50/40" : "border-b border-slate-300 odd:bg-white even:bg-slate-50/70"}`} style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+        <td className={`w-[1%] whitespace-nowrap px-1.5 py-2 text-center align-top font-medium text-slate-700 ${architecturalMinimal ? "border-0 border-b border-slate-200" : corporateDoubleFrame ? "border-r border-slate-500" : "border-r border-b border-slate-300"}`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>{itemIndexOffset + index + 1}</td>
         {visibleColumns.map((column) => {
           const productDescription = column.id === "description" ? renderProductDescriptionHtml(item.productDescription) : "";
           const itemSize = itemSizeValues(item);
           const sizeValue = formatItemSizeValue(item);
-          return <td key={column.id} className={`border-r border-b border-slate-300 last:border-r-0 ${column.id === "description" ? "w-auto min-w-0 text-left align-top" : alignmentClass(column)} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+          return <td key={column.id} className={`${architecturalMinimal ? "border-0 border-b border-slate-200" : corporateDoubleFrame ? "border-r border-slate-500" : "border-r border-b border-slate-300"} ${architecturalMinimal || corporateDoubleFrame ? "" : "last:border-r-0"} ${column.id === "description" ? "w-auto min-w-0 text-left align-top" : alignmentClass(column)} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"} ${spacingClass(column)} tabular-nums`} style={{ ...documentPreviewCellStyle(), WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
             {column.id === "description" ? <>
               <div className="mb-0.5 break-words font-semibold leading-snug text-slate-900" style={itemHeadingFontStyle(item)}>{item.productName}</div>
               <div data-product-description className={productDescriptionPreviewClass} style={itemDescriptionFontStyle(item)} dangerouslySetInnerHTML={{ __html: productDescription }} />

@@ -33,6 +33,12 @@ body {
   }
 }
 
+@supports (zoom: 1) {
+  [data-doc-density-root] {
+    --doc-scale: 1 !important;
+  }
+}
+
 button,
 a {
   cursor: pointer;

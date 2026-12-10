@@ -8,6 +8,7 @@ import {
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
   type CompanyProfile,
+  type DocumentLetterheadSettings,
 } from "@/lib/company-types";
 
 type LetterheadSettings = Required<Pick<
@@ -42,13 +43,13 @@ const defaultSettings: LetterheadSettings = {
 };
 
 const headerColorSwatches = [
+  { name: "Soft Slate Light", background: "#e2e8f0" },
   { name: "Executive Navy", background: "#1e293b" },
   { name: "Indian Art Maroon", background: "#7f1d1d" },
   { name: "Royal Bank Blue", background: "#1d4ed8" },
   { name: "Teal / Emerald", background: "#0f766e" },
   { name: "Rich Gold / Amber", background: "#92400e" },
   { name: "Charcoal Black", background: "#111827" },
-  { name: "Soft Slate Light", background: "#e2e8f0" },
   { name: "Warm Cream / Sand", background: "#fef3c7" },
 ];
 
@@ -100,6 +101,7 @@ export default function LetterheadCalibrationPanel({
   company,
   activeLetterheadUrl,
   onSaved,
+  saveRequestRef,
   onChange,
   onLetterheadImageChange,
   showSealOnLetterhead,
@@ -110,7 +112,6 @@ export default function LetterheadCalibrationPanel({
   pageCountMeasurementVersion,
   onFittingChange,
   onLivePreviewChange,
-  onCalculateFitScale,
   onRequestPaginationMeasurement,
   isDraggingCalibrationRef,
   customLetterheadActive,
@@ -120,6 +121,7 @@ export default function LetterheadCalibrationPanel({
   company: CompanyProfile | null;
   activeLetterheadUrl: string;
   onSaved: (company: CompanyProfile) => void;
+  saveRequestRef?: { current: (() => Promise<DocumentLetterheadSettings | null>) | null };
   onChange: (settings: LetterheadSettings) => void;
   onLetterheadImageChange: (letterheadImage: string) => void;
   showSealOnLetterhead: boolean;
@@ -130,7 +132,6 @@ export default function LetterheadCalibrationPanel({
   pageCountMeasurementVersion: number;
   onFittingChange: (fitting: boolean) => void;
   onLivePreviewChange: (settings: LetterheadSettings) => void;
-  onCalculateFitScale: (settings: LetterheadSettings) => number | null;
   onRequestPaginationMeasurement: () => void;
   isDraggingCalibrationRef: { current: boolean };
   customLetterheadActive: boolean;
@@ -294,30 +295,33 @@ export default function LetterheadCalibrationPanel({
     if (pageCount === 1) {
       setFitting(false);
       onFittingChange(false);
-      setNotice(`Content fits on one page at ${settings.contentScalePercent}% table scale.`);
+      setNotice(`Fitted on 1 page (${settings.contentScalePercent}%).`);
+      return;
+    }
+    if (settings.contentScalePercent > 50) {
+      fitStartingMeasurementVersion.current = pageCountMeasurementVersion;
+      applySettings({
+        ...settingsRef.current,
+        contentScalePercent: Math.max(50, settings.contentScalePercent - 2),
+      }, true);
+      onRequestPaginationMeasurement();
       return;
     }
     setFitting(false);
     onFittingChange(false);
-    setError(`Content still spans ${pageCount} pages at the calculated ${settings.contentScalePercent}% table scale; configured margins were preserved.`);
-  }, [fitting, onFittingChange, pageCount, pageCountDensityPercent, pageCountMeasurementVersion, pageCountScalePercent, settings]);
+    setNotice(`Preview: ${pageCount} pages at the minimum 50% scale.`);
+  }, [applySettings, fitting, onFittingChange, onRequestPaginationMeasurement, pageCount, pageCountDensityPercent, pageCountMeasurementVersion, pageCountScalePercent, settings]);
 
   const startFitToOnePage = () => {
     if (changeTimer.current !== null) window.clearTimeout(changeTimer.current);
     changeTimer.current = null;
     const currentSettings = settingsRef.current;
-    const targetScale = onCalculateFitScale(currentSettings);
-    if (targetScale === null) {
-      setError("The preview could not be measured. Try again after the document preview finishes loading.");
-      return;
-    }
     fitStartingMeasurementVersion.current = pageCountMeasurementVersion;
-    const nextSettings = { ...currentSettings, contentScalePercent: targetScale };
     setError("");
     setNotice("");
     setFitting(true);
     onFittingChange(true);
-    applySettings(nextSettings, true);
+    applySettings(currentSettings, true);
     onRequestPaginationMeasurement();
   };
 
@@ -361,16 +365,17 @@ export default function LetterheadCalibrationPanel({
     event.target.value = "";
   };
 
-  const save = async () => {
+  const save = async (): Promise<DocumentLetterheadSettings | null> => {
     if (!company) {
       setError("Select a company before configuring its letterhead.");
-      return;
+      return null;
     }
     if (changeTimer.current !== null) {
       window.clearTimeout(changeTimer.current);
       changeTimer.current = null;
       onChange(settingsRef.current);
     }
+    const settingsToSave = { ...settingsRef.current };
     try {
       setSaving(true);
       setError("");
@@ -378,19 +383,30 @@ export default function LetterheadCalibrationPanel({
       const response = await fetch("/api/companies", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...company, ...settingsRef.current }),
+        body: JSON.stringify({ ...company, ...settingsToSave }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Letterhead settings could not be saved.");
-      onSaved(data as CompanyProfile);
+      const updatedCompany = data as CompanyProfile;
+      onSaved(updatedCompany);
       setNotice("Letterhead and print calibration saved for this company.");
+      return settingsToSave;
     } catch (saveError) {
       console.error(saveError);
       setError(saveError instanceof Error ? saveError.message : "Letterhead settings could not be saved.");
+      return null;
     } finally {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!saveRequestRef) return;
+    saveRequestRef.current = save;
+    return () => {
+      if (saveRequestRef.current === save) saveRequestRef.current = null;
+    };
+  }, [save, saveRequestRef]);
 
   const calibratedContentStyle: CSSProperties & {
     "--doc-density": string;
@@ -563,11 +579,12 @@ export default function LetterheadCalibrationPanel({
                 {pageCount !== null
                   && pageCountScalePercent === settings.contentScalePercent
                   && pageCountDensityPercent === settings.letterheadContentScalePercent
-                  ? `Preview: ${pageCount} page${pageCount === 1 ? "" : "s"}`
+                  ? fitting ? `Fitting: preview currently spans ${pageCount} page${pageCount === 1 ? "" : "s"}` : `Preview: ${pageCount} page${pageCount === 1 ? "" : "s"}`
                   : "Scales table and text without narrowing the page"}
               </span>
               <button type="button" onClick={resetTableScale} disabled={fitting || settings.contentScalePercent === 100} className="text-xs font-semibold text-slate-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50">Reset 100%</button>
             </div>
+            {notice && <p role="status" className="text-[10px] font-medium text-emerald-700">{notice}</p>}
           </div>
         </div>
 

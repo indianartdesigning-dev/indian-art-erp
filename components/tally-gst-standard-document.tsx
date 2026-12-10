@@ -7,8 +7,8 @@ import { renderProductDescriptionHtml } from "@/lib/product-description";
 import { amountInIndianWords, tallyGSTBreakdown } from "@/lib/tally-gst-standard";
 
 const tableHeaderStyle: CSSProperties = {
-  backgroundColor: "var(--doc-table-header-bg, #1e293b)",
-  color: "var(--doc-table-header-text, #ffffff)",
+  backgroundColor: "var(--doc-table-header-bg, #e2e8f0)",
+  color: "var(--doc-table-header-text, #0f172a)",
   WebkitPrintColorAdjust: "exact",
   printColorAdjust: "exact",
 };
@@ -245,8 +245,8 @@ function normalizeAddressText(value: string) {
 
 function densityPadding(basePixels: number): CSSProperties {
   return {
-    paddingTop: `calc(${basePixels}px * var(--doc-density, 1))`,
-    paddingBottom: `calc(${basePixels}px * var(--doc-density, 1))`,
+    paddingTop: `calc(${basePixels}px * var(--doc-density, 1) * var(--doc-scale, 1))`,
+    paddingBottom: `calc(${basePixels}px * var(--doc-density, 1) * var(--doc-scale, 1))`,
     lineHeight: "var(--doc-line-height, 1.22)",
   };
 }
@@ -278,7 +278,6 @@ type TallyGSTStandardPartyBlockProps = {
   documentDateLabel: "Dated";
   documentDate: string;
   validUntil?: string;
-  paymentTerms?: string;
   reference?: string;
   repeatPartyOnAllPages?: boolean;
   "data-document-page-one-only"?: boolean;
@@ -294,7 +293,6 @@ export function TallyGSTStandardPartyBlock({
   documentDateLabel,
   documentDate,
   validUntil,
-  paymentTerms,
   reference,
   repeatPartyOnAllPages = false,
 }: TallyGSTStandardPartyBlockProps) {
@@ -304,7 +302,6 @@ export function TallyGSTStandardPartyBlock({
   const companySeal = company?.companySealSignature || company?.sealUrl || company?.stampUrl || company?.signatureUrl;
   const billToGstin = stripGstinPrefix(billTo.gstin);
   const shipToGstin = stripGstinPrefix(shipTo.gstin);
-  const cleanPaymentTerms = paymentTerms?.trim();
   const cleanReference = reference?.trim();
   const cleanValidUntil = validUntil?.trim();
 
@@ -353,12 +350,6 @@ export function TallyGSTStandardPartyBlock({
             <div className="min-w-0">
               <p className="font-semibold text-slate-600">Valid Until</p>
               <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanValidUntil}</p>
-            </div>
-          )}
-          {cleanPaymentTerms && cleanPaymentTerms !== "-" && (
-            <div className="min-w-0">
-              <p className="font-semibold text-slate-600">Payment Terms</p>
-              <p className="whitespace-pre-line text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanPaymentTerms}</p>
             </div>
           )}
           {cleanReference && cleanReference !== "-" && cleanReference !== cleanValidUntil && (

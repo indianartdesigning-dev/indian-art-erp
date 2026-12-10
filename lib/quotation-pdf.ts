@@ -1,7 +1,7 @@
 import type { CompanySnapshot, DocumentLetterheadSettings } from "@/lib/company-types";
 import type { DocumentItemValues } from "@/lib/document-columns";
 import type { ShipToDetails } from "@/lib/ship-to";
-import { printDocumentPreview } from "@/lib/document-preview-print";
+import { printDocumentPreview, type DocumentPrintCallbacks } from "@/lib/document-preview-print";
 
 type PdfItem = DocumentItemValues & { amount: number };
 
@@ -39,13 +39,19 @@ type PdfQuotation = {
   templateId: string;
 };
 
-export function downloadQuotationPdf(quotation: PdfQuotation, filename?: string, targetWindow?: Window) {
+export function downloadQuotationPdf(
+  quotation: PdfQuotation,
+  filename?: string,
+  targetWindow?: Window,
+  callbacks?: DocumentPrintCallbacks,
+) {
   printDocumentPreview(
     "quotation",
     quotation.quotationNumber,
     quotation.items.map((item) => item.productDescription),
     filename,
     targetWindow,
+    callbacks,
   );
 }
 

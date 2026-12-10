@@ -28,7 +28,7 @@ import { calculateSquareFeetFromSize, formatItemSizeValue, itemSizeValues, type 
 import { documentUnitOptions } from "@/lib/document-units";
 import { itemDescriptionForDocument, normalizeDocumentTermsFontSize, normalizeProductDescriptionFontSizes, renderProductDescriptionHtml } from "@/lib/product-description";
 import type { InvoicePdfData } from "@/lib/invoice-pdf";
-import { getQuotationTemplate, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
+import { getQuotationTemplate, isQuotationTemplateId, quotationTemplates, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { snapshotCompany } from "@/lib/company-types";
 import {
   normalizeShipToDetails,
@@ -118,7 +118,25 @@ type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | 
 type InvoicePaymentFilter = "All" | "Unpaid" | "Partially Paid" | "Paid";
 type TaxMode = "local" | "interstate" | "without-gst";
 function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
-  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst"].includes(templateId);
+  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst", "executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(templateId);
+}
+
+const retiredExecutiveTemplateIds: readonly string[] = [
+  "architectural-minimal",
+  "corporate-double-frame",
+  "modern-accent-sidebar",
+];
+const availableQuotationTemplates = quotationTemplates.filter(
+  (template) => !retiredExecutiveTemplateIds.includes(template.id),
+);
+
+function availableTemplateId(value: unknown): QuotationTemplateId {
+  if (retiredExecutiveTemplateIds.includes(String(value))) return "executive-striped";
+  return isQuotationTemplateId(value) ? value : "classic";
+}
+
+function getAvailableQuotationTemplate(value: unknown) {
+  return getQuotationTemplate(availableTemplateId(value));
 }
 
 type PartyDetails = {
@@ -192,6 +210,7 @@ type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
   paymentReceived: number;
   balanceDue: number;
   description: string;
+  subject?: string;
   notes: string;
   terms: string;
   termsFontSize?: number;
@@ -228,6 +247,13 @@ type InvoiceForm = {
   letterheadSettings: DocumentLetterheadSettings;
   annexurePhotos: QuotationAnnexurePhoto[];
   useLetterheadOnAnnexure: boolean;
+};
+type InvoicePdfBatch = {
+  id: string;
+  invoiceIds: number[];
+  index: number;
+  printWindow: Window;
+  stage: "loading" | "printing";
 };
 type Totals = {
   subtotal: number;
@@ -471,6 +497,11 @@ export default function InvoicesPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<number[]>([]);
+  const [invoicePdfBatch, setInvoicePdfBatch] = useState<InvoicePdfBatch | null>(null);
+  const [invoicePdfBatchStatus, setInvoicePdfBatchStatus] = useState("");
+  const invoicePdfBatchStepRef = useRef("");
+  const invoicePdfBatchPrintRef = useRef("");
   const [liveInvoiceCalibration, setLiveInvoiceCalibration] = useState<{
     documentNumber: string;
     settings: DocumentLetterheadSettings;
@@ -483,6 +514,10 @@ export default function InvoicesPage() {
     measurementVersion: number;
   } | null>(null);
   const invoiceCalibrationApiRef = useRef<DocumentPreviewCalibrationApi | null>(null);
+  const invoiceCalibrationSaveRef = useRef<(() => Promise<DocumentLetterheadSettings | null>) | null>(null);
+  const [savingPreviewSettings, setSavingPreviewSettings] = useState(false);
+  const [previewSettingsNotice, setPreviewSettingsNotice] = useState("");
+  const [previewSettingsError, setPreviewSettingsError] = useState("");
   const isDraggingInvoiceCalibrationRef = useRef(false);
   const [fittingInvoiceToOnePage, setFittingInvoiceToOnePage] = useState(false);
   const [previewingDraft, setPreviewingDraft] = useState(false);
@@ -845,6 +880,9 @@ export default function InvoicesPage() {
     (visibleInvoicePage - 1) * invoicePageSize,
     visibleInvoicePage * invoicePageSize
   );
+  const allFilteredInvoicesSelected = filteredInvoices.length > 0
+    && filteredInvoices.every((invoice) => selectedInvoiceIds.includes(invoice.id));
+  const someFilteredInvoicesSelected = filteredInvoices.some((invoice) => selectedInvoiceIds.includes(invoice.id));
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
 
   const downloadInvoiceCsv = () => {
@@ -993,6 +1031,7 @@ export default function InvoicesPage() {
 
   const populateInvoiceEditor = (invoice: Invoice, company: CompanyProfile, duplicate = false) => {
     setEditingId(duplicate ? null : invoice.id);
+    const templateId = availableTemplateId(invoice.templateId);
     setForm({
       invoiceNumber: duplicate ? nextInvoiceNumber(invoices, company, today()) : invoice.invoiceNumber,
       quotationId: duplicate ? null : invoice.quotationId ?? null,
@@ -1022,7 +1061,7 @@ export default function InvoicesPage() {
       terms: invoice.terms ?? "",
       termsFontSize: normalizeDocumentTermsFontSize(invoice.termsFontSize),
       status: duplicate ? "Draft" : invoice.status,
-      templateId: invoice.templateId,
+      templateId,
       showGstInPrint: invoice.showGstInPrint !== false,
       repeatPartyOnAllPages: invoice.repeatPartyOnAllPages === true,
       showPageNumbers: invoice.showPageNumbers !== false,
@@ -1032,7 +1071,7 @@ export default function InvoicesPage() {
       })),
       useLetterheadOnAnnexure: invoice.useLetterheadOnAnnexure
         ?? Boolean(invoice.letterheadSettings?.letterheadImage),
-      letterheadSettings: invoice.templateId === "custom-letterhead"
+      letterheadSettings: templateId === "custom-letterhead"
         ? customLetterheadDocumentSettings({
           ...(invoice.letterheadSettings ?? letterheadSettingsForCompany(company, true)),
           tableHeaderBgColor: invoice.tableHeaderBgColor
@@ -1095,6 +1134,7 @@ export default function InvoicesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...fullInvoice,
+          templateId: availableTemplateId(fullInvoice.templateId),
           id: undefined,
           invoiceNumber: nextInvoiceNumber(invoices, company, invoiceDate),
           quotationId: null,
@@ -1126,7 +1166,7 @@ export default function InvoicesPage() {
       const fullInvoice = await loadInvoiceDetails(invoice.id);
       await loadCompanyAssets(fullInvoice.companyId);
       setLiveInvoiceCalibration(null);
-      setSelectedInvoice(fullInvoice);
+      setSelectedInvoice({ ...fullInvoice, templateId: availableTemplateId(fullInvoice.templateId) });
       setPreviewingDraft(false);
       setError("");
     } catch (detailsError) {
@@ -1349,6 +1389,49 @@ export default function InvoicesPage() {
       setError(productError instanceof Error ? productError.message : "Product could not be saved.");
     } finally {
       setSavingProduct(false);
+    }
+  };
+
+  const updateInvoicePreviewSettings = async () => {
+    if (!selectedInvoice || selectedInvoice.id < 1 || previewingDraft) return;
+    try {
+      setSavingPreviewSettings(true);
+      setPreviewSettingsNotice("");
+      setPreviewSettingsError("");
+      let calibrationSettings: DocumentLetterheadSettings = selectedInvoiceLetterheadSettings;
+      if (selectedInvoiceCompany && invoiceCalibrationSaveRef.current) {
+        const savedSettings = await invoiceCalibrationSaveRef.current();
+        if (!savedSettings) throw new Error("Company calibration could not be saved.");
+        calibrationSettings = savedSettings;
+      }
+      const response = await fetch("/api/invoices", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: selectedInvoice.id,
+          previewSettings: true,
+          templateId: availableTemplateId(selectedInvoice.templateId),
+          tableHeaderBgColor: calibrationSettings.tableHeaderBgColor,
+          tableHeaderTextColor: calibrationSettings.tableHeaderTextColor,
+          showGstInPrint: selectedInvoice.showGstInPrint !== false,
+          repeatPartyOnAllPages: selectedInvoice.repeatPartyOnAllPages === true,
+          showPageNumbers: selectedInvoice.showPageNumbers !== false,
+          letterheadSettings: calibrationSettings,
+        }),
+      });
+      const data = await response.json() as Invoice | { error?: string };
+      if (!response.ok) throw new Error("error" in data ? data.error || "Preview settings could not be updated." : "Preview settings could not be updated.");
+      const savedInvoice = data as Invoice;
+      const updatedInvoice = { ...savedInvoice, templateId: availableTemplateId(savedInvoice.templateId) };
+      setSelectedInvoice(updatedInvoice);
+      setInvoices((current) => current.map((invoice) => invoice.id === updatedInvoice.id ? updatedInvoice : invoice));
+      setLiveInvoiceCalibration(null);
+      setPreviewSettingsNotice("Updated!");
+    } catch (saveError) {
+      console.error(saveError);
+      setPreviewSettingsError(saveError instanceof Error ? saveError.message : "Preview settings could not be updated.");
+    } finally {
+      setSavingPreviewSettings(false);
     }
   };
 
@@ -1724,6 +1807,7 @@ export default function InvoicesPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Invoice could not be deleted.");
       setInvoices((current) => current.filter((entry) => entry.id !== invoice.id));
+      setSelectedInvoiceIds((current) => current.filter((id) => id !== invoice.id));
       if (selectedInvoice?.id === invoice.id) {
         setSelectedInvoice(null);
         setLiveInvoiceCalibration(null);
@@ -1739,9 +1823,10 @@ export default function InvoicesPage() {
     selectedInvoice?.companyId ?? (Number(form.companyId) || 0),
     "invoice"
   );
-  const selectedInvoiceTemplate = getQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
+  const selectedInvoiceTemplate = getAvailableQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
   const isSelectedInvoiceTallyGST = selectedInvoiceTemplate.layout === "tally-gst-standard";
   const isSelectedInvoiceStandardTemplate = hasStandardDocumentHeader(selectedInvoiceTemplate.id);
+  const isSelectedInvoiceExecutiveDesign = ["executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedInvoiceTemplate.id);
   const selectedInvoiceCompanyName = (selectedInvoice?.company?.companyName
     || selectedInvoice?.companySnapshot?.companyName)?.trim().toLowerCase() ?? "";
   const selectedInvoiceCompany = selectedInvoice
@@ -1902,11 +1987,117 @@ export default function InvoicesPage() {
       setError(printError instanceof Error ? printError.message : "Invoice print view could not be prepared.");
     }
   };
+
+  useEffect(() => {
+    const batch = invoicePdfBatch;
+    if (!batch || batch.stage !== "loading") return;
+    const invoiceId = batch.invoiceIds[batch.index];
+    const stepKey = `${batch.id}:${batch.index}`;
+    if (invoicePdfBatchStepRef.current === stepKey) return;
+    invoicePdfBatchStepRef.current = stepKey;
+    const invoice = invoices.find((entry) => entry.id === invoiceId);
+    if (!invoice) {
+      setInvoicePdfBatchStatus(`Stopped: invoice ${invoiceId} is no longer available.`);
+      setInvoicePdfBatch((current) => current?.id === batch.id ? null : current);
+      batch.printWindow.close();
+      return;
+    }
+
+    void (async () => {
+      try {
+        const fullInvoice = await loadInvoiceDetails(invoiceId);
+        await loadCompanyAssets(fullInvoice.companyId);
+        setSelectedInvoice({ ...fullInvoice, templateId: availableTemplateId(fullInvoice.templateId) });
+        setPreviewingDraft(false);
+        setInvoicePdfBatch((current) => current?.id === batch.id && current.index === batch.index
+          ? { ...current, stage: "printing" }
+          : current);
+        setInvoicePdfBatchStatus(`Preparing PDF ${batch.index + 1} of ${batch.invoiceIds.length}: ${fullInvoice.invoiceNumber}`);
+      } catch (batchError) {
+        batch.printWindow.close();
+        setInvoicePdfBatchStatus(`Stopped: ${batchError instanceof Error ? batchError.message : "Invoice PDF could not be prepared."}`);
+        setInvoicePdfBatch((current) => current?.id === batch.id ? null : current);
+      }
+    })();
+  }, [invoicePdfBatch, invoices, loadInvoiceDetails, loadCompanyAssets]);
+
+  useEffect(() => {
+    const batch = invoicePdfBatch;
+    if (!batch || batch.stage !== "printing") return;
+    const invoiceId = batch.invoiceIds[batch.index];
+    if (!selectedInvoice || selectedInvoice.id !== invoiceId) return;
+    const stepKey = `${batch.id}:${batch.index}`;
+    if (invoicePdfBatchPrintRef.current === stepKey) return;
+    invoicePdfBatchPrintRef.current = stepKey;
+    const finish = (printError?: Error) => {
+      if (printError) {
+        setInvoicePdfBatchStatus(`Stopped at ${selectedInvoice.invoiceNumber}: ${printError.message}`);
+        window.setTimeout(() => {
+          if (!batch.printWindow.closed) batch.printWindow.close();
+        }, 0);
+        setInvoicePdfBatch((current) => current?.id === batch.id ? null : current);
+        return;
+      }
+      const nextIndex = batch.index + 1;
+      if (nextIndex >= batch.invoiceIds.length) {
+        setInvoicePdfBatchStatus(`Completed ${batch.invoiceIds.length} invoice PDF print dialog${batch.invoiceIds.length === 1 ? "" : "s"}. Choose Save as PDF for each file.`);
+        setSelectedInvoice(null);
+        window.setTimeout(() => {
+          if (!batch.printWindow.closed) batch.printWindow.close();
+        }, 0);
+        setInvoicePdfBatch((current) => current?.id === batch.id ? null : current);
+        return;
+      }
+      setInvoicePdfBatchStatus(`Completed ${nextIndex} of ${batch.invoiceIds.length}; preparing the next PDF...`);
+      setInvoicePdfBatch((current) => current?.id === batch.id
+        ? { ...current, index: nextIndex, stage: "loading" }
+        : current);
+    };
+
+    void import("@/lib/invoice-pdf")
+      .then(({ downloadInvoicePdf }) => {
+        if (batch.printWindow.closed) throw new Error("The PDF print window was closed.");
+        setInvoicePdfBatchStatus(`Opening print dialog ${batch.index + 1} of ${batch.invoiceIds.length}: ${selectedInvoice.invoiceNumber}`);
+        downloadInvoicePdf(
+          invoiceForPdf(selectedInvoice),
+          `${selectedInvoice.invoiceNumber}.pdf`,
+          batch.printWindow,
+          {
+            onAfterPrint: () => finish(),
+            onError: finish,
+          },
+        );
+      })
+      .catch((batchError: unknown) => finish(batchError instanceof Error ? batchError : new Error("Invoice PDF could not be prepared.")));
+  }, [invoicePdfBatch, selectedInvoice]);
+
+  const startSelectedInvoicePdfBatch = () => {
+    const invoiceIds = invoices
+      .filter((invoice) => selectedInvoiceIds.includes(invoice.id))
+      .map((invoice) => invoice.id);
+    if (!invoiceIds.length) return;
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("Allow pop-ups to print the selected invoice PDFs.");
+      return;
+    }
+    const message = printWindow.document.createElement("p");
+    message.textContent = "Preparing selected invoice PDFs...";
+    printWindow.document.body.replaceChildren(message);
+    const id = `${Date.now()}-${Math.random()}`;
+    invoicePdfBatchStepRef.current = "";
+    invoicePdfBatchPrintRef.current = "";
+    setError("");
+    setSelectedInvoice(null);
+    setInvoicePdfBatchStatus(`Preparing 1 of ${invoiceIds.length} invoice PDFs...`);
+    setInvoicePdfBatch({ id, invoiceIds, index: 0, printWindow, stage: "loading" });
+  };
+
   const renderSummary = (label: string, amount: number, strong = false, layout?: string, scaled = false) => (
     <div className={`flex items-center justify-between gap-4 ${strong ? `border-t pt-3 font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}><span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{currency(amount)}</span></div>
   );
 
-  const templateCards = () => quotationTemplates.map((template) => (
+  const templateCards = () => availableQuotationTemplates.map((template) => (
     <button key={template.id} type="button" aria-pressed={form.templateId === template.id} onClick={() => setForm((current) => {
       const company = companies.find((entry) => entry.id === Number(current.companyId));
       return {
@@ -2004,9 +2195,21 @@ export default function InvoicesPage() {
           {invalidDateRange && <p role="alert" className="mt-2 text-sm text-red-700">From Date must be on or before To Date.</p>}
         </div>
 
+        {(selectedInvoiceIds.length > 0 || invoicePdfBatchStatus) && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3" role="status" aria-live="polite">
+            {selectedInvoiceIds.length > 0 && <>
+              <button type="button" onClick={startSelectedInvoicePdfBatch} disabled={invoicePdfBatch !== null} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">
+                {invoicePdfBatch ? "Preparing PDFs..." : `Download Selected PDFs (${selectedInvoiceIds.length})`}
+              </button>
+              <button type="button" onClick={() => setSelectedInvoiceIds([])} disabled={invoicePdfBatch !== null} className="text-sm font-semibold text-blue-800 underline underline-offset-2 disabled:opacity-50">Clear Selection</button>
+            </>}
+            {invoicePdfBatchStatus && <span className="text-sm text-blue-950">{invoicePdfBatchStatus} Browser print dialogs may require Save as PDF confirmation for each document.</span>}
+          </div>
+        )}
+
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto"><table className="w-full min-w-[1450px]">
-            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Company filter</span><select aria-label="Choose Company filter" value={selectedCompanyFilter} onChange={(event) => { setSelectedCompanyFilter(event.target.value); setSelectedClientFilter(""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="ALL">COMPANY ▾</option>{companyFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}</select></label>{selectedCompanyOption && <button type="button" title={`Clear Company filter: ${selectedCompanyOption.name}`} onClick={() => { setSelectedCompanyFilter("ALL"); setListPage(1); }} className="max-w-52 truncate rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">COMPANY: {selectedCompanyOption.name} ✕</button>}</div></th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Client / Bank filter</span><select aria-label="Choose Client / Bank filter" value={selectedClientFilter || "__header__"} onChange={(event) => { const value = event.target.value; setSelectedClientFilter(value.startsWith("client:") ? value : ""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="__header__">CLIENT ▾</option><option value="__all_clients__">All Clients ({companyScopedInvoices.length})</option>{clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}</select></label>{selectedClientOption && <button type="button" title={`Clear Client filter: ${selectedClientOption.name}`} onClick={() => { setSelectedClientFilter(""); setListPage(1); }} className="max-w-52 truncate rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-200">CLIENT: {selectedClientOption.name} ×</button>}</div></th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5">Remark</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5">Actions</th></tr></thead>
+            <thead className="bg-slate-50"><tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500"><th className="px-4 py-3.5">Invoice No.</th><th className="px-4 py-3.5"><button type="button" onClick={() => { setDateSortOrder((current) => current === "latest" ? "oldest" : "latest"); setListPage(1); }} className="whitespace-nowrap hover:text-slate-900">{dateSortOrder === "latest" ? "DATE ↓ Latest" : "DATE ↑ Oldest"}</button></th><th className="px-4 py-3.5">Due Date</th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Company filter</span><select aria-label="Choose Company filter" value={selectedCompanyFilter} onChange={(event) => { setSelectedCompanyFilter(event.target.value); setSelectedClientFilter(""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="ALL">COMPANY ▾</option>{companyFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}</select></label>{selectedCompanyOption && <button type="button" title={`Clear Company filter: ${selectedCompanyOption.name}`} onClick={() => { setSelectedCompanyFilter("ALL"); setListPage(1); }} className="max-w-52 truncate rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">COMPANY: {selectedCompanyOption.name} ✕</button>}</div></th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-1.5"><label className="relative inline-flex"><span className="sr-only">Choose Client / Bank filter</span><select aria-label="Choose Client / Bank filter" value={selectedClientFilter || "__header__"} onChange={(event) => { const value = event.target.value; setSelectedClientFilter(value.startsWith("client:") ? value : ""); setListPage(1); }} className="max-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold uppercase text-slate-700 focus:border-amber-500 focus:outline-none"><option value="__header__">CLIENT ▾</option><option value="__all_clients__">All Clients ({companyScopedInvoices.length})</option>{clientFilterOptions.map((option) => <option key={option.key} value={option.key}>{option.name} ({option.count})</option>)}</select></label>{selectedClientOption && <button type="button" title={`Clear Client filter: ${selectedClientOption.name}`} onClick={() => { setSelectedClientFilter(""); setListPage(1); }} className="max-w-52 truncate rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-200">CLIENT: {selectedClientOption.name} ×</button>}</div></th><th className="px-4 py-3.5">Ship To</th><th className="px-4 py-3.5">Remark</th><th className="px-4 py-3.5 text-right">Grand Total</th><th className="px-4 py-3.5 text-right">Balance Due</th><th className="px-4 py-3.5">Status</th><th className="px-4 py-3.5"><div className="flex flex-wrap items-center gap-2"><span>Actions</span><label className="inline-flex items-center gap-1.5 normal-case tracking-normal"><input type="checkbox" aria-label="Select all filtered invoices" checked={allFilteredInvoicesSelected} disabled={invoicePdfBatch !== null || filteredInvoices.length === 0} ref={(element) => { if (element) element.indeterminate = someFilteredInvoicesSelected && !allFilteredInvoicesSelected; }} onChange={(event) => { const filteredIds = filteredInvoices.map((invoice) => invoice.id); setSelectedInvoiceIds((current) => event.target.checked ? [...new Set([...current, ...filteredIds])] : current.filter((id) => !filteredIds.includes(id))); }} className="size-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600" /><span className="text-[11px] font-medium">Select all</span></label></div></th></tr></thead>
             <tbody>
               {loading ? <tr><td colSpan={11} className="px-4 py-12 text-center text-sm text-slate-500">Loading invoices...</td></tr> : filteredInvoices.length === 0 ? <tr><td colSpan={11} className="px-4 py-12 text-center text-sm text-slate-500">{search || statusFilter !== "All" || paymentFilter !== "All" || fromDate || toDate || selectedClientFilter || selectedCompanyFilter !== "ALL" ? "No invoices match these filters." : "No invoices yet. Create an invoice to get started."}</td></tr> : pagedInvoices.map((invoice) => {
                 const shipTo = shipToRegisterDetails(invoice.shipTo);
@@ -2059,7 +2262,7 @@ export default function InvoicesPage() {
                     )}
                   </td>
                   <td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.grandTotal)}</td><td className="px-4 py-4 text-right text-sm font-semibold tabular-nums">{currency(invoice.balanceDue)}</td><td className="px-4 py-4"><div className="flex flex-wrap items-center gap-1.5"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle(invoice.status)}`}>{invoice.status}</span>{invoicePaymentCategory(invoice) === "Unpaid" && <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${invoice.status === "Overdue" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>Unpaid</span>}</div></td>
-                  <td className="px-4 py-4"><div className="flex gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></div></td>
+                  <td className="px-4 py-4"><div className="flex flex-wrap gap-1.5"><button type="button" onClick={() => void openInvoiceDetails(invoice)} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">View</button><button type="button" onClick={() => void createInvoiceDuplicate(invoice)} disabled={duplicatingInvoiceId !== null} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{duplicatingInvoiceId === invoice.id ? "Duplicating..." : "Duplicate"}</button><button type="button" onClick={() => void openEditInvoice(invoice)} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Edit</button><button type="button" onClick={() => void deleteInvoice(invoice)} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button><label className="inline-flex items-center px-1" title={`Select invoice ${invoice.invoiceNumber} for PDF export`}><input type="checkbox" aria-label={`Select invoice ${invoice.invoiceNumber}`} checked={selectedInvoiceIds.includes(invoice.id)} disabled={invoicePdfBatch !== null} onChange={(event) => setSelectedInvoiceIds((current) => event.target.checked ? current.includes(invoice.id) ? current : [...current, invoice.id] : current.filter((id) => id !== invoice.id))} className="size-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600" /></label></div></td>
                 </tr>
                 );
               })}
@@ -2392,6 +2595,33 @@ export default function InvoicesPage() {
           className="max-h-[92dvh] w-full overflow-auto overscroll-contain rounded-xl bg-white shadow-2xl"
           style={{ maxWidth: "210mm" }}
         >
+          {!previewingDraft && <section data-print-exclude className="print:hidden space-y-3 border-b border-slate-200 px-5 py-4 sm:px-7">
+            <label className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-700">
+              <span>Design Format</span>
+              <select
+                aria-label="Design Format"
+                value={availableTemplateId(selectedInvoice.templateId)}
+                onChange={(event) => {
+                  const templateId = event.target.value as QuotationTemplateId;
+                  setSelectedInvoice((current) => current ? { ...current, templateId } : current);
+                  setPreviewSettingsNotice("");
+                }}
+                className="min-w-60 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                {availableQuotationTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+              </select>
+            </label>
+            <div className="flex flex-wrap gap-2" aria-label="Quick design formats">
+              {availableQuotationTemplates.filter((template) => ["executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(template.id)).map((template) => (
+                <button key={template.id} type="button" aria-pressed={availableTemplateId(selectedInvoice.templateId) === template.id} onClick={() => {
+                  setSelectedInvoice((current) => current ? { ...current, templateId: template.id } : current);
+                  setPreviewSettingsNotice("");
+                }} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${selectedInvoice.templateId === template.id ? "border-teal-700 bg-teal-50 text-teal-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  {template.name}
+                </button>
+              ))}
+            </div>
+          </section>}
           <DocumentPreviewPaper
             kind="invoice"
             documentNumber={selectedInvoice.invoiceNumber}
@@ -2444,7 +2674,7 @@ export default function InvoicesPage() {
               ? "relative h-0 border-0 p-0"
               : isSelectedInvoiceStandardTemplate
                 ? "relative border-b-2 bg-white px-5 py-4 sm:px-7"
-                : `flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
+              : `flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
             style={selectedInvoiceLetterheadMode ? undefined : isSelectedInvoiceStandardTemplate ? {
               paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`,
               paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)`,
@@ -2482,9 +2712,9 @@ export default function InvoicesPage() {
               </div>
             ) : !selectedInvoiceLetterheadMode && <>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>
-                <h2 className={`mt-1 text-xl font-bold ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
-                <p className={`mt-1 text-sm ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{`Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
+                {!isSelectedInvoiceExecutiveDesign && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>}
+                <h2 className={`mt-1 text-xl font-bold ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full border border-slate-300 bg-white px-3 py-1 text-slate-900" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
+                <p className={`mt-1 text-sm ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full bg-white px-3 py-1 text-slate-600" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{`Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
               </div>
             </>}
             <div data-document-page-one-only data-print-exclude className={`flex items-center gap-3 print:hidden ${selectedInvoiceLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`}><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
@@ -2517,7 +2747,6 @@ export default function InvoicesPage() {
               documentNumber={selectedInvoice.invoiceNumber}
               documentDateLabel="Dated"
               documentDate={dateLabel(selectedInvoice.invoiceDate)}
-              paymentTerms={selectedInvoice.paymentTerms}
               reference={selectedInvoice.quotationNumber}
             />
           ) : <>
@@ -2527,7 +2756,7 @@ export default function InvoicesPage() {
             </div>}
             <div {...(selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedInvoiceLetterheadMode ? "pt-0 pb-5" : "py-5"} sm:grid-cols-2 ${selectedInvoiceLetterheadMode || isSelectedInvoiceStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
             selectedInvoiceTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
-            selectedInvoiceTemplate.layout === "simple-gst" ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
+            ["simple-gst", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedInvoiceTemplate.id) ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
             selectedInvoiceTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
             selectedInvoiceTemplate.layout === "bold-header" ? "border-t-4 [&>div]:border-l-2 [&>div]:pl-3" :
             selectedInvoiceTemplate.layout === "modern" ? "[&>div]:border-l-2 [&>div]:pl-3" :
@@ -2537,7 +2766,6 @@ export default function InvoicesPage() {
             {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
             <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
             <PartyPreview title="Ship To" party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
-            {selectedInvoice.paymentTerms && <div className="sm:col-span-2 text-sm text-slate-600">{selectedInvoice.paymentTerms}</div>}
             </div>
           </>}
           <DocumentDescriptionBlock
@@ -2554,7 +2782,7 @@ export default function InvoicesPage() {
               products.find((product) => product.id === item.productId)?.description,
               item.productDescriptionEdited
             )),
-          }))} currency={currency} surface="pdf" templateId={selectedInvoice.templateId} taxMode={selectedInvoice.taxMode} layoutVariant={isSelectedInvoiceTallyGST ? "tally-gst-standard" : "standard"} leftPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceHorizontalMarginMm} rightPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceRightMarginMm} />
+          }))} currency={currency} surface="pdf" templateId={availableTemplateId(selectedInvoice.templateId)} taxMode={selectedInvoice.taxMode} layoutVariant={isSelectedInvoiceTallyGST ? "tally-gst-standard" : "standard"} leftPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceHorizontalMarginMm} rightPaddingMm={isSelectedInvoiceTallyGST ? undefined : selectedInvoiceRightMarginMm} />
           {isSelectedInvoiceTallyGST && (
             <TallyGSTStandardSummary
               items={selectedInvoice.items.map((item) => ({
@@ -2612,7 +2840,7 @@ export default function InvoicesPage() {
                   dangerouslySetInnerHTML={{ __html: renderProductDescriptionHtml(selectedInvoice.terms) }}
                 />
               </section>}
-              {!selectedInvoiceLetterheadMode && selectedInvoiceBankDetails && <div><p className="font-semibold">Bank Details</p><p>{selectedInvoiceBankDetails}</p></div>}
+              {!selectedInvoiceLetterheadMode && selectedInvoiceBankDetails && selectedInvoiceTemplate.layout !== "royal-bank-ledger" && <div><p className="font-semibold">Bank Details</p><p>{selectedInvoiceBankDetails}</p></div>}
               {selectedInvoiceCompanyDetails?.termsAndConditions?.trim()
                 && selectedInvoiceCompanyDetails.termsAndConditions.trim() !== selectedInvoice.terms?.trim()
                 && <section>
@@ -2627,6 +2855,9 @@ export default function InvoicesPage() {
             <div className="break-inside-avoid print:break-inside-avoid">
               {selectedInvoice.showGstInPrint !== false && <div className={`flex w-full max-w-full box-border flex-col ${
                 selectedInvoiceTemplate.layout === "tally-classic" ? "rounded-none border-t border-slate-200 bg-white text-xs" :
+                selectedInvoiceTemplate.layout === "executive-striped" ? "rounded-xl border border-slate-200 bg-white shadow-sm" :
+                selectedInvoiceTemplate.layout === "royal-bank-ledger" ? "rounded-none border border-slate-500 bg-white" :
+                selectedInvoiceTemplate.layout === "clean-modern-boxed" ? "rounded-xl border border-slate-200 bg-white shadow-sm" :
                 selectedInvoiceTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
                 selectedInvoiceTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
                 selectedInvoiceTemplate.layout === "simple-gst" ? "rounded-none border-2 border-slate-300 bg-white" :
@@ -2635,7 +2866,7 @@ export default function InvoicesPage() {
                 selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                 "rounded-lg bg-slate-50"
               }`} style={{ borderColor: selectedInvoiceTemplate.accent, gap: 6, padding: 8 }}>
-                <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #1e293b)", color: "var(--doc-table-header-text, #ffffff)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #e2e8f0)", color: "var(--doc-table-header-text, #0f172a)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
                 {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout, true)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout, true)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout, true))}
@@ -2662,12 +2893,13 @@ export default function InvoicesPage() {
                     <Image src={resolvedSealUrl} alt="" width={320} height={160} unoptimized loading="eager" decoding="sync" className="h-16 w-40 object-contain" />
                   </div>
                 )}
+              {selectedInvoiceTemplate.layout === "royal-bank-ledger" && <div className="mt-3 break-inside-avoid border border-slate-500 px-3 py-2 text-[9px] text-slate-700"><h3 className="font-bold uppercase tracking-wide">Bank Details &amp; Authorized Signatory</h3>{selectedInvoiceBankDetails && <p className="mt-1 whitespace-pre-line">{selectedInvoiceBankDetails}</p>}<div className="mt-5 border-t border-slate-400 pt-1 text-right font-semibold">For {selectedInvoiceCompanyDetails?.companyName || "Indian Art"}<br />Authorized Signatory</div></div>}
             </div>
           </div>}
           </DocumentPreviewPaper>
           <div data-print-exclude className="px-5 pb-5 sm:px-7">
             <LetterheadCalibrationPanel
-              key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.templateId}:${selectedInvoice.id}`}
+              key={`${selectedInvoiceCompany?.id ?? "no-company"}:${selectedInvoice.id}`}
               company={selectedInvoiceCompany}
               documentHeaderBgColor={selectedInvoiceLetterheadSettings.tableHeaderBgColor}
               documentHeaderTextColor={selectedInvoiceLetterheadSettings.tableHeaderTextColor}
@@ -2690,13 +2922,8 @@ export default function InvoicesPage() {
                 letterheadTopMarginMm: 0,
                 letterheadBottomMarginMm: 0,
               })}
-              onCalculateFitScale={(settings) => invoiceCalibrationApiRef.current?.measureFitScale(selectedInvoiceLetterheadMode ? settings : {
-                ...settings,
-                letterheadImage: "",
-                letterheadTopMarginMm: 0,
-                letterheadBottomMarginMm: 0,
-              }) ?? null}
               onRequestPaginationMeasurement={() => invoiceCalibrationApiRef.current?.requestMeasurement()}
+              saveRequestRef={invoiceCalibrationSaveRef}
               onChange={(settings) => setLiveInvoiceCalibration({
                 documentNumber: selectedInvoice.invoiceNumber,
                 settings,
@@ -2708,6 +2935,8 @@ export default function InvoicesPage() {
             />
           </div>
           <footer data-print-exclude className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7">
+            {previewSettingsError && <p role="alert" className="mr-auto w-full rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{previewSettingsError}</p>}
+            {previewSettingsNotice && <p role="status" className="mr-auto text-xs font-semibold text-emerald-700">{previewSettingsNotice}</p>}
             <div className="mr-auto flex flex-wrap items-center gap-x-4 gap-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedInvoice.showGstInPrint !== false} disabled={savingGstVisibility} onChange={(event) => void updateInvoiceGstVisibility(event.target.checked)} className="h-4 w-4 accent-amber-500" />Show Subtotal, GST &amp; Grand Total in Print / PDF</label>
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={selectedInvoice.repeatPartyOnAllPages === true} disabled={savingPartyRepeatSetting} onChange={(event) => void updateInvoicePartyRepeatSetting(event.target.checked)} className="h-4 w-4 accent-amber-500" /><span>Bill/Ship To: {selectedInvoice.repeatPartyOnAllPages === true ? "All Pages" : "1st Page Only"}</span></label>
@@ -2742,7 +2971,7 @@ export default function InvoicesPage() {
                 </div>
               )}
             </div>
-            <button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
+            <button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{!previewingDraft && <button type="button" onClick={() => void updateInvoicePreviewSettings()} disabled={savingPreviewSettings} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">{savingPreviewSettings ? "Updating..." : "Update Invoice"}</button>}{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
           </footer>
         </article>
       </div>}

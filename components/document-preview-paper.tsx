@@ -32,6 +32,37 @@ import {
 } from "@/lib/company-types";
 
 const annexurePhotosPerPage = 6;
+const executiveDocumentDesignStyles = `
+  [data-document-design="royal-bank-ledger"] table {
+    border: 1px solid #475569 !important;
+    border-collapse: collapse !important;
+  }
+  [data-document-design="royal-bank-ledger"] th,
+  [data-document-design="royal-bank-ledger"] td {
+    border: 1px solid #94a3b8 !important;
+  }
+  [data-document-design="royal-bank-ledger"] tbody tr:nth-child(even) {
+    background-color: #f8fafc !important;
+  }
+  [data-document-design="clean-modern-boxed"] table {
+    border: 0 !important;
+  }
+  [data-document-design="clean-modern-boxed"] th,
+  [data-document-design="clean-modern-boxed"] td {
+    border-top: 0 !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    border-left: 0 !important;
+    padding-top: 0.65rem !important;
+    padding-bottom: 0.65rem !important;
+  }
+  [data-document-design="clean-modern-boxed"] thead th {
+    border-bottom: 2px solid #94a3b8 !important;
+  }
+  [data-document-design="clean-modern-boxed"] tbody tr:nth-child(even) {
+    background-color: #f8fafc !important;
+  }
+`;
 
 type DocumentPreviewPaperProps = {
   kind: "invoice" | "quotation";
@@ -61,7 +92,6 @@ type DocumentPreviewPaperProps = {
 export type DocumentPreviewCalibrationApi = {
   updateSettings: (settings: DocumentLetterheadSettings) => void;
   updateLetterheadImage: (letterheadImage: string) => void;
-  measureFitScale: (settings: DocumentLetterheadSettings) => number | null;
   requestMeasurement: () => void;
 };
 
@@ -178,8 +208,8 @@ export default function DocumentPreviewPaper({
     "--doc-density": String(contentDensity),
     "--doc-scale": String(tableScale),
     "--doc-line-height": "calc((1.22 + (var(--doc-density) - 1) * 0.35) * var(--doc-scale, 1))",
-    "--doc-cell-padding-top": "max(3.5px, calc(6px * var(--doc-density, 1) * var(--doc-scale, 1)))",
-    "--doc-cell-padding-bottom": "max(4.5px, calc(6.5px * var(--doc-density, 1) * var(--doc-scale, 1)))",
+    "--doc-cell-padding-top": "calc(6px * var(--doc-density, 1) * var(--doc-scale, 1))",
+    "--doc-cell-padding-bottom": "calc(6.5px * var(--doc-density, 1) * var(--doc-scale, 1))",
     "--doc-left-padding-mm": "0mm",
     "--doc-right-padding-mm": "0mm",
     "--doc-top-margin-mm": `${topMarginMm}mm`,
@@ -192,6 +222,7 @@ export default function DocumentPreviewPaper({
     width: "100%",
     lineHeight: "var(--doc-line-height)",
     fontSize: "calc(8.5pt * var(--doc-scale, 1))",
+    zoom: tableScale,
   };
   const densitySectionGap = "calc(1px * var(--doc-density, 1))";
   const paginationChildren = flattenPageOneOnlyFragmentsEnabled
@@ -203,7 +234,7 @@ export default function DocumentPreviewPaper({
   const tableIndex = childElements.findIndex((child) =>
     isValidElement(child) && child.type === DocumentItemPreviewTable
   );
-  const itemTable = tableIndex >= 0
+  const sourceItemTable = tableIndex >= 0
     ? childElements[tableIndex] as ReactElement<DocumentItemPreviewTableProps>
     : null;
   const pageHeaderChild = childElements.find((child) => hasDataAttribute(child, "data-document-page-header"));
@@ -216,6 +247,14 @@ export default function DocumentPreviewPaper({
   const repeatedHeader = pageHeader && repeatedHeaderChildren.length > 0
     ? cloneElement(pageHeader, {}, repeatedHeaderChildren)
     : null;
+  const sourceItemTemplateId = sourceItemTable?.props.templateId ?? "";
+  const itemTemplateId = ["architectural-minimal", "corporate-double-frame", "modern-accent-sidebar"]
+    .includes(sourceItemTemplateId)
+    ? "executive-striped"
+    : sourceItemTemplateId;
+  const itemTable = sourceItemTable && sourceItemTemplateId !== itemTemplateId
+    ? cloneElement(sourceItemTable, { templateId: itemTemplateId })
+    : sourceItemTable;
   const items = itemTable?.props.items ?? [];
   const itemLayoutSignature = JSON.stringify(items.map((item) => [
     item.productName,
@@ -247,8 +286,8 @@ export default function DocumentPreviewPaper({
     : null;
   const trailingSections = [summarySection, taxSummarySection, footerSection]
     .filter((section): section is ReactElement => section !== null);
-  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${annexurePageCount}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
-  const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}`;
+  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${annexurePageCount}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
+  const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}`;
   const [pagination, setPagination] = useState({
     identityKey: paginationIdentityKey,
     pageSizes: [itemCount],
@@ -320,6 +359,7 @@ export default function DocumentPreviewPaper({
       const pageTopMarginMm = pageIndex === 0 || !customLetterheadOverlay
         ? settings.letterheadTopMarginMm
         : settings.continuationTopMarginMm ?? Math.max(settings.letterheadTopMarginMm, 44);
+      element.style.zoom = String(scale);
       element.style.setProperty("--doc-scale", String(scale));
       element.style.setProperty("--doc-density", "1");
       element.style.setProperty("--doc-left-padding-mm", "0mm");
@@ -364,27 +404,6 @@ export default function DocumentPreviewPaper({
         const root = previewRootRef.current;
         if (!root) return;
         root.style.setProperty("--document-letterhead-image", image ? `url("${image}")` : "none");
-      },
-      measureFitScale: (settings) => {
-        applyCalibrationStyles(settings);
-        const measurementRoot = measurementRootRef.current;
-        const availableHeight = availablePrintablePageHeight(
-          contentAreaRefs.current[0],
-          settings.letterheadTopMarginMm,
-          settings.letterheadBottomMarginMm,
-        );
-        if (!measurementRoot || availableHeight <= 0) return null;
-        measurementRoot.style.setProperty("--doc-density", "1");
-        measurementRoot.style.setProperty("--doc-scale", "1");
-        const contentHeight = Math.max(
-          0,
-          measurementRoot.getBoundingClientRect().height
-            - (settings.letterheadTopMarginMm + settings.letterheadBottomMarginMm) * millimetersToPixels,
-        );
-        measurementRoot.style.setProperty("--doc-scale", String(calibratedTableScale(settings.contentScalePercent)));
-        if (contentHeight <= 0) return null;
-        const ratio = availableHeight / contentHeight;
-        return Math.max(50, Math.min(100, Math.floor(ratio * 100)));
       },
       requestMeasurement: () => {
         if (typeof window === "undefined") return;
@@ -722,6 +741,7 @@ export default function DocumentPreviewPaper({
       data-document-preview={kind}
       data-document-preview-number={documentNumber}
       data-document-measurement-state={measurementEnabled ? "ready" : "deferred"}
+      data-document-design={itemTemplateId || undefined}
       ref={previewRootRef}
       className="flex w-[210mm] flex-col gap-4 print:gap-0"
       style={{
@@ -730,6 +750,7 @@ export default function DocumentPreviewPaper({
         transformOrigin: "top left",
       }}
     >
+      <style>{executiveDocumentDesignStyles}</style>
       <div
       aria-hidden="true"
       data-print-exclude
@@ -739,6 +760,7 @@ export default function DocumentPreviewPaper({
         <div
           ref={measurementRootRef}
           data-doc-density-root
+          data-document-design={itemTemplateId || undefined}
           className="box-border w-full max-w-full"
           style={{
             ...contentDensityStyle,
@@ -804,6 +826,7 @@ export default function DocumentPreviewPaper({
           <div
             key={`${documentNumber}-page-${pageIndex + 1}`}
             data-document-preview-page
+            data-document-design={itemTemplateId || undefined}
             className={`document-preview-page relative box-border h-[297mm] w-[210mm] shrink-0 overflow-hidden bg-white ${tallyGSTStandard ? "document-preview-page--tally-gst" : ""} ${className ?? ""}`}
             style={{
               ...style,

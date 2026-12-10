@@ -2,6 +2,11 @@ import { sanitizeProductDescriptionHtml } from "@/lib/product-description";
 
 type DocumentPreviewKind = "invoice" | "quotation";
 
+export type DocumentPrintCallbacks = {
+  onAfterPrint: () => void;
+  onError: (error: Error) => void;
+};
+
 const printStyles = `
   @page {
     size: A4;
@@ -141,6 +146,7 @@ export function printDocumentPreview(
   productDescriptions: Array<string | undefined>,
   filename?: string,
   targetWindow?: Window,
+  callbacks?: DocumentPrintCallbacks,
 ) {
   const preview = Array.from(document.querySelectorAll<HTMLElement>("[data-document-preview]"))
     .find((element) => element.dataset.documentPreview === kind
@@ -156,6 +162,8 @@ export function printDocumentPreview(
   }
 
   const printDocument = printWindow.document;
+  printDocument.head.replaceChildren();
+  printDocument.body.replaceChildren();
   printDocument.documentElement.lang = document.documentElement.lang;
   printDocument.title = filename ?? `${documentNumber}.pdf`;
 
@@ -217,12 +225,16 @@ export function printDocumentPreview(
     const imagePromises = Array.from(printRoot.querySelectorAll("img")).map((image) => image.decode());
     await Promise.all(stylesheetPromises);
     await Promise.all([printDocument.fonts.ready, ...imagePromises]);
-      printWindow.focus();
-      printWindow.print();
+    if (callbacks) {
+      printWindow.addEventListener("afterprint", callbacks.onAfterPrint, { once: true });
+    }
+    printWindow.focus();
+    printWindow.print();
   };
   void preparePrint().catch((error: unknown) => {
     console.error("The document preview could not be prepared for printing.", error);
     preview.dispatchEvent(new Event("document-preview-print-copy-created"));
+    callbacks?.onError(error instanceof Error ? error : new Error("The document preview could not be prepared for printing."));
     const message = printDocument.createElement("p");
     message.textContent = "The preview could not be prepared for printing. Close this window and try again.";
     printDocument.body.prepend(message);

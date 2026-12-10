@@ -121,8 +121,8 @@ export type QuotationSettings = {
   defaultTemplateId: import("./quotation-templates").QuotationTemplateId;
 };
 
-export const DEFAULT_TABLE_HEADER_BG_COLOR = "#1e293b";
-export const DEFAULT_TABLE_HEADER_TEXT_COLOR = "#ffffff";
+export const DEFAULT_TABLE_HEADER_BG_COLOR = "#e2e8f0";
+export const DEFAULT_TABLE_HEADER_TEXT_COLOR = "#0f172a";
 
 export function isDocumentColor(value: unknown): value is string {
   return typeof value === "string" && /^#[\da-f]{6}$/i.test(value);

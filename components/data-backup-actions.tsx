@@ -143,7 +143,7 @@ export default function DataBackupActions() {
   }
 
   return (
-    <aside className="relative z-[60] mx-3 my-2 w-fit max-w-[calc(100%-1.5rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:fixed sm:bottom-24 sm:right-4 sm:mx-0 sm:my-0 sm:max-w-[calc(100vw-2rem)]">
+    <aside className={`relative z-[60] mx-3 my-2 w-fit max-w-[calc(100%-1.5rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:fixed sm:bottom-24 sm:right-4 sm:mx-0 sm:my-0 sm:max-w-[calc(100vw-2rem)] ${pathname === "/accounts-finance/summary" ? "print:hidden" : ""}`}>
       <div className="flex items-center gap-2">
         <span className="hidden px-1 text-xs font-semibold text-slate-600 sm:inline">{activeModule.label}</span>
         <button

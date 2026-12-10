@@ -25,6 +25,7 @@ import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculation
 import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 import { normalizeShipTo, type ShipToDetails } from "@/lib/ship-to";
 import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import { isQuotationTemplateId } from "@/lib/quotation-templates";
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
 type TaxMode = "local" | "interstate" | "without-gst";
@@ -98,6 +99,7 @@ type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
   paymentReceived: number;
   balanceDue: number;
   description: string;
+  subject?: string;
   notes: string;
   terms: string;
   termsFontSize?: number;
@@ -372,6 +374,7 @@ function normalizeInvoice(
     paymentReceived,
     balanceDue,
     description: String(data.description ?? "").trim(),
+    subject: String(data.subject ?? "").trim(),
     notes: String(data.notes ?? "").trim(),
     terms: sanitizeProductDescriptionHtml(String(data.terms ?? "").trim()),
     termsFontSize: normalizeDocumentTermsFontSize(data.termsFontSize),
@@ -459,6 +462,33 @@ export async function GET(request: Request) {
         : NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
     }
     const filteredInvoices = companyId ? invoices.filter((invoice) => invoice.companyId === companyId) : invoices;
+    if (url.searchParams.get("summary") === "1") {
+      return NextResponse.json(filteredInvoices.map((invoice) => ({
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        companyId: invoice.companyId,
+        clientId: invoice.clientId,
+        billTo: invoice.billTo,
+        shipToSameAsBillTo: invoice.shipToSameAsBillTo,
+        shipTo: invoice.shipTo,
+        invoiceDate: invoice.invoiceDate,
+        taxableAmount: invoice.taxableAmount,
+        cgst: invoice.cgst,
+        sgst: invoice.sgst,
+        igst: invoice.igst,
+        grandTotal: invoice.grandTotal,
+        items: invoice.items.map((item) => ({
+          productName: item.productName,
+          size: item.size,
+          width: item.width,
+          height: item.height,
+          sizeUnit: item.sizeUnit,
+          pieces: item.pieces,
+          quantity: item.quantity,
+          unit: item.unit,
+        })),
+      })));
+    }
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(filteredInvoices.map((invoice) => ({
         ...invoice,
@@ -527,7 +557,8 @@ export async function POST(request: Request) {
       notes: String(quotation.notes ?? ""),
       terms: String(quotation.terms ?? ""),
       termsFontSize: normalizeDocumentTermsFontSize(quotation.termsFontSize),
-      description: String(quotation.description ?? ""),
+      description: "",
+      subject: "",
       status: "Draft",
       templateId: String(quotation.templateId ?? data.templateId ?? "classic"),
       tableHeaderBgColor: quotation.tableHeaderBgColor,
@@ -563,9 +594,43 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const data = await request.json() as InvoiceInput;
+    const data = await request.json() as InvoiceInput & { previewSettings?: boolean };
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid invoice ID is required." }, { status: 400 });
+    if (data.previewSettings === true) {
+      if (!isQuotationTemplateId(data.templateId)) {
+        return NextResponse.json({ error: "Choose a valid document design." }, { status: 400 });
+      }
+      if (typeof data.showGstInPrint !== "boolean"
+        || typeof data.repeatPartyOnAllPages !== "boolean"
+        || typeof data.showPageNumbers !== "boolean") {
+        return NextResponse.json({ error: "Preview settings are incomplete." }, { status: 400 });
+      }
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      const letterheadSettings = data.letterheadSettings ?? invoices[index].letterheadSettings;
+      if (!letterheadSettings) return NextResponse.json({ error: "Letterhead calibration settings are required." }, { status: 400 });
+      const settingsError = validateDocumentLetterheadSettings(letterheadSettings, data.templateId === "custom-letterhead");
+      if (settingsError) return NextResponse.json({ error: settingsError }, { status: 400 });
+      const tableHeaderBgColor = normalizeTableHeaderBgColor(data.tableHeaderBgColor ?? invoices[index].tableHeaderBgColor);
+      const updated = {
+        ...invoices[index],
+        templateId: data.templateId,
+        tableHeaderBgColor,
+        tableHeaderTextColor: normalizeTableHeaderTextColor(
+          data.tableHeaderTextColor ?? invoices[index].tableHeaderTextColor,
+          tableHeaderBgColor,
+        ),
+        showGstInPrint: data.showGstInPrint,
+        repeatPartyOnAllPages: data.repeatPartyOnAllPages,
+        showPageNumbers: data.showPageNumbers,
+        letterheadSettings,
+      };
+      invoices[index] = updated;
+      writeInvoices(invoices);
+      return NextResponse.json(updated);
+    }
     if (Object.keys(data).length === 2 && Object.hasOwn(data, "internalRemark")) {
       if (typeof data.internalRemark !== "string") return NextResponse.json({ error: "Internal remark must be text." }, { status: 400 });
       const invoices = readInvoices();

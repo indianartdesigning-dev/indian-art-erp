@@ -515,7 +515,7 @@ export default function AccountsFinancePage() {
           <p className="mt-4 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-400">Net profit / loss = net sales − net purchases − expenses</p>
         </section>
 
-        <section aria-label="Payment and GST quick links" className="grid gap-3 md:grid-cols-3">
+        <section aria-label="Payment, GST, and summary quick links" className="grid gap-3 md:grid-cols-3">
           <button type="button" onClick={() => setFollowUpDialogOpen(true)} aria-haspopup="dialog" className="group flex w-full items-center gap-4 rounded-xl border border-slate-200/80 bg-white px-4 py-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-amber-200 hover:bg-amber-50/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 md:px-5">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-lg font-bold text-amber-700 ring-1 ring-inset ring-amber-100" aria-hidden="true">₹</span>
             <span className="min-w-0 flex-1">
@@ -535,14 +535,14 @@ export default function AccountsFinancePage() {
             </span>
             <span className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-indigo-400 transition group-hover:bg-white group-hover:text-indigo-700" aria-hidden="true">→</span>
           </Link>
-          <a href="https://services.gst.gov.in/" target="_blank" rel="noopener noreferrer" className="group flex w-full items-center gap-4 rounded-xl border border-slate-200/80 bg-white px-4 py-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-emerald-200 hover:bg-emerald-50/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 md:px-5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-lg font-bold text-emerald-700 ring-1 ring-inset ring-emerald-100" aria-hidden="true">↗</span>
+          <Link href="/accounts-finance/summary" className="group flex w-full items-center gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:bg-emerald-50 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 md:px-5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-lg font-bold text-emerald-700 ring-1 ring-inset ring-emerald-100" aria-hidden="true">▤</span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold text-slate-800 transition-colors group-hover:text-emerald-900">GST Portal</span>
-              <span className="mt-0.5 block text-xs leading-5 text-slate-500">Open the official GST services portal.</span>
+              <span className="block text-sm font-semibold text-slate-800 transition-colors group-hover:text-emerald-900">Quotation &amp; Invoice Summary</span>
+              <span className="mt-0.5 block text-xs leading-5 text-slate-500">Generate branch-wise With GST &amp; Without GST client statements &amp; PDFs.</span>
             </span>
-            <span className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition group-hover:bg-white group-hover:text-emerald-700" aria-hidden="true">↗</span>
-          </a>
+            <span className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-emerald-500 transition group-hover:bg-white group-hover:text-emerald-700" aria-hidden="true">→</span>
+          </Link>
         </section>
 
         {followUpDialogOpen && (

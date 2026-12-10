@@ -1,7 +1,7 @@
 import type { CompanySnapshot, DocumentLetterheadSettings } from "@/lib/company-types";
 import type { DocumentItemValues } from "@/lib/document-columns";
 import type { ShipToDetails } from "@/lib/ship-to";
-import { printDocumentPreview } from "@/lib/document-preview-print";
+import { printDocumentPreview, type DocumentPrintCallbacks } from "@/lib/document-preview-print";
 
 type InvoiceParty = {
   name: string;
@@ -52,11 +52,19 @@ export type InvoicePdfData = {
   templateId: string;
 };
 
-export function downloadInvoicePdf(invoice: InvoicePdfData) {
+export function downloadInvoicePdf(
+  invoice: InvoicePdfData,
+  filename?: string,
+  targetWindow?: Window,
+  callbacks?: DocumentPrintCallbacks,
+) {
   printDocumentPreview(
     "invoice",
     invoice.invoiceNumber,
     invoice.items.map((item) => item.productDescription),
+    filename,
+    targetWindow,
+    callbacks,
   );
 }
 

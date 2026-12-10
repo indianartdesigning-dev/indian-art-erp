@@ -451,6 +451,35 @@ export async function GET(request: Request) {
         ? NextResponse.json(withEffectivePaymentStatus(quotation, invoices))
         : NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
     }
+    if (url.searchParams.get("summary") === "1") {
+      return NextResponse.json(quotations.map((quotation) => ({
+        id: quotation.id,
+        quotationNumber: quotation.quotationNumber,
+        companyId: quotation.companyId,
+        clientId: quotation.clientId,
+        clientName: quotation.clientName,
+        companyName: quotation.companyName,
+        city: quotation.city,
+        shipToSameAsBillTo: quotation.shipToSameAsBillTo,
+        shipTo: quotation.shipTo,
+        quotationDate: quotation.quotationDate,
+        taxableAmount: quotation.taxableAmount,
+        cgst: quotation.cgst,
+        sgst: quotation.sgst,
+        igst: quotation.igst,
+        grandTotal: quotation.grandTotal,
+        items: quotation.items.map((item) => ({
+          productName: item.productName,
+          size: item.size,
+          width: item.width,
+          height: item.height,
+          sizeUnit: item.sizeUnit,
+          pieces: item.pieces,
+          quantity: item.quantity,
+          unit: item.unit,
+        })),
+      })));
+    }
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(quotations.map((quotation) => ({
         ...withEffectivePaymentStatus(quotation, invoices),
@@ -563,10 +592,44 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const data = (await request.json()) as QuotationInput;
+    const data = (await request.json()) as QuotationInput & { previewSettings?: boolean };
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid quotation ID is required." }, { status: 400 });
+    }
+    if (data.previewSettings === true) {
+      if (!isQuotationTemplateId(data.templateId)) {
+        return NextResponse.json({ error: "Choose a valid document design." }, { status: 400 });
+      }
+      if (typeof data.showGstInPrint !== "boolean"
+        || typeof data.repeatPartyOnAllPages !== "boolean"
+        || typeof data.showPageNumbers !== "boolean") {
+        return NextResponse.json({ error: "Preview settings are incomplete." }, { status: 400 });
+      }
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      const letterheadSettings = data.letterheadSettings ?? quotations[index].letterheadSettings;
+      if (!letterheadSettings) return NextResponse.json({ error: "Letterhead calibration settings are required." }, { status: 400 });
+      const settingsError = validateDocumentLetterheadSettings(letterheadSettings, data.templateId === "custom-letterhead");
+      if (settingsError) return NextResponse.json({ error: settingsError }, { status: 400 });
+      const tableHeaderBgColor = normalizeTableHeaderBgColor(data.tableHeaderBgColor ?? quotations[index].tableHeaderBgColor);
+      const updated = {
+        ...quotations[index],
+        templateId: data.templateId,
+        tableHeaderBgColor,
+        tableHeaderTextColor: normalizeTableHeaderTextColor(
+          data.tableHeaderTextColor ?? quotations[index].tableHeaderTextColor,
+          tableHeaderBgColor,
+        ),
+        showGstInPrint: data.showGstInPrint,
+        repeatPartyOnAllPages: data.repeatPartyOnAllPages,
+        showPageNumbers: data.showPageNumbers,
+        letterheadSettings,
+      };
+      quotations[index] = updated;
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(updated, readInvoicesForPaymentStatus()));
     }
     if (Object.keys(data).length === 2 && Object.hasOwn(data, "internalRemark")) {
       if (typeof data.internalRemark !== "string") {

@@ -5,7 +5,12 @@ import { useEffect, useMemo, useState } from "react";
 import { financialYearForDate, financialYearRange, roundMoney } from "@/lib/accounting-math";
 import type { Purchase, PurchaseReturn } from "@/lib/accounting-types";
 import type { CompanyProfile } from "@/lib/company-types";
-import { applyAggregateOpeningItc, calculateGstUtilization, type GstTaxHeads } from "@/lib/gst-calculations";
+import {
+  applyAggregateOpeningItc,
+  calculateGstUtilization,
+  calculatePurchaseRequirement,
+  type GstTaxHeads,
+} from "@/lib/gst-calculations";
 
 type InvoiceRecord = {
   id: number;
@@ -197,6 +202,10 @@ function hasExcludedStatus(status: string) {
   return ["cancelled", "canceled", "deleted", "void"].includes(status.trim().toLowerCase());
 }
 
+function hasExcludedInvoiceStatus(status: string) {
+  return ["cancelled", "canceled", "deleted"].includes(status.trim().toLowerCase());
+}
+
 function isDraft(status: string) {
   return status.trim().toLowerCase() === "draft";
 }
@@ -294,6 +303,7 @@ export default function GstPage() {
   const [openingItcLoadAttempt, setOpeningItcLoadAttempt] = useState(0);
   const [openingItcError, setOpeningItcError] = useState("");
   const [openingItcSaved, setOpeningItcSaved] = useState("");
+  const [fallbackPurchaseGstRate, setFallbackPurchaseGstRate] = useState(18);
 
   useEffect(() => {
     let active = true;
@@ -378,7 +388,7 @@ export default function GstPage() {
   const invoiceRows = useMemo(() => invoices
     .filter((invoice) =>
       (companyId === "all" || invoice.companyId === Number(companyId))
-      && !hasExcludedStatus(invoice.status)
+      && !hasExcludedInvoiceStatus(invoice.status)
       && matchesPeriod(invoice.invoiceDate, selectedRange),
     )
     .sort((first, second) => second.invoiceDate.localeCompare(first.invoiceDate)),
@@ -472,8 +482,8 @@ export default function GstPage() {
     return [...bills, ...returns].sort((first, second) => second.date.localeCompare(first.date));
   }, [companyId, itcMatchMap, purchaseReturns, purchases, selectedRange]);
 
-  const issuedInvoices = useMemo(() => invoiceRows.filter((invoice) => !isDraft(invoice.status)), [invoiceRows]);
-  const issuedSalesTotals = useMemo(() => invoiceTotals(issuedInvoices), [issuedInvoices]);
+  const gstInvoices = invoiceRows;
+  const gstSalesTotals = useMemo(() => invoiceTotals(gstInvoices), [gstInvoices]);
   const purchaseTotals = useMemo(() => {
     const heads = sumTaxHeads(purchaseRows.map((row) => ({
       igst: row.igst,
@@ -501,19 +511,19 @@ export default function GstPage() {
     ? roundMoney(Math.max(0, amount(openingItcAmountDraft)))
     : 0;
   const utilization = useMemo(
-    () => calculateGstUtilization(issuedSalesTotals.heads, eligibleItcHeads),
-    [eligibleItcHeads, issuedSalesTotals.heads],
+    () => calculateGstUtilization(gstSalesTotals.heads, eligibleItcHeads),
+    [eligibleItcHeads, gstSalesTotals.heads],
   );
   const openingUtilization = applyAggregateOpeningItc(utilization.cashPayable, openingItcAmount);
   const openingItcApplied = openingUtilization.applied;
   const openingItcUnutilized = openingUtilization.unutilized;
   const netTaxLiability = openingUtilization.netLiability;
-  const actualEligibleGstRate = eligibleTaxablePurchases > 0 && eligibleItc > 0
-    ? eligibleItc / eligibleTaxablePurchases * 100
-    : null;
-  const estimatedTaxablePurchase = actualEligibleGstRate !== null
-    ? roundMoney(netTaxLiability / (actualEligibleGstRate / 100))
-    : null;
+  const purchaseRequirement = calculatePurchaseRequirement(
+    netTaxLiability,
+    eligibleTaxablePurchases,
+    eligibleItc,
+    fallbackPurchaseGstRate,
+  );
   const customRangeInvalid = periodPreset === "custom" && Boolean(customStart && customEnd && customStart > customEnd);
   const customRangeIncomplete = periodPreset === "custom" && (!customStart || !customEnd);
   const selectedCompany = companies.find((company) => String(company.id) === companyId);
@@ -628,7 +638,7 @@ export default function GstPage() {
       "ERP Company GSTIN",
       "Status",
     ];
-    const invoiceLines = issuedInvoices.map((invoice) => [
+    const invoiceLines = gstInvoices.map((invoice) => [
       "Sales Invoice",
       invoice.invoiceNumber,
       invoice.invoiceDate,
@@ -694,7 +704,7 @@ export default function GstPage() {
         endDate: selectedRange.end,
       },
       gstr1: {
-        salesInvoices: issuedInvoices.map((invoice) => ({
+        salesInvoices: gstInvoices.map((invoice) => ({
           invoiceNumber: invoice.invoiceNumber,
           date: invoice.invoiceDate,
           dueDate: invoice.dueDate,
@@ -708,7 +718,7 @@ export default function GstPage() {
           cess: cessAmount(invoice).amount,
           total: amount(invoice.grandTotal),
         })),
-        totals: issuedSalesTotals,
+        totals: gstSalesTotals,
       },
       gstr2b: {
         purchaseEntries: purchaseRows.map((purchase) => ({
@@ -741,7 +751,7 @@ export default function GstPage() {
         },
       },
       gstr3b: {
-        outputTax: issuedSalesTotals.heads,
+        outputTax: gstSalesTotals.heads,
         eligibleItc: eligibleItcHeads,
         openingItcFinancialYear: openingFinancialYear,
         openingItcAmount,
@@ -827,7 +837,7 @@ export default function GstPage() {
             </>
           )}
           <p className="self-end pb-2 text-xs text-slate-500 sm:col-span-2 lg:col-span-1 lg:text-right">
-            {loading ? "Loading…" : `${issuedInvoices.length} issued sales · ${purchaseRows.length} purchase / return entries`}
+            {loading ? "Loading…" : `${gstInvoices.length} GST invoices · ${purchaseRows.length} purchase / return entries`}
           </p>
           {customRangeIncomplete && <p role="status" className="text-xs text-indigo-700 sm:col-span-2">Choose both start and end dates to view a custom period.</p>}
           {customRangeInvalid && <p role="alert" className="text-xs text-rose-700 sm:col-span-2">End date must be on or after the start date.</p>}
@@ -871,7 +881,7 @@ export default function GstPage() {
             <div role="tabpanel">
               <div className="border-b border-slate-200 px-5 py-4">
                 <h2 className="font-bold text-slate-900">Sales invoices</h2>
-                <p className="mt-1 text-xs text-slate-500">Issued invoices only contribute to output GST. Drafts are visible for review but excluded from all sales totals; cancelled and deleted invoices are excluded.</p>
+                <p className="mt-1 text-xs text-slate-500">All saved invoices contribute to output GST unless cancelled or deleted.</p>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[1080px] text-left text-sm">
@@ -890,10 +900,10 @@ export default function GstPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {invoiceRows.map((invoice, index) => (
-                      <tr key={invoice.id} className={`${index % 2 ? "bg-slate-50/60" : "bg-white"} ${isDraft(invoice.status) ? "text-slate-500" : ""}`}>
+                      <tr key={invoice.id} className={index % 2 ? "bg-slate-50/60" : "bg-white"}>
                         <td className="whitespace-nowrap px-5 py-3.5 font-semibold text-slate-900">
                           {invoice.invoiceNumber}
-                          {isDraft(invoice.status) && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Draft · excluded</span>}
+                          {isDraft(invoice.status) && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">Draft · included</span>}
                         </td>
                         <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">{dateLabel(invoice.invoiceDate)}</td>
                         <td className="px-5 py-3.5 text-slate-700">{invoice.billTo?.name || invoice.billTo?.companyName || "—"}</td>
@@ -910,13 +920,13 @@ export default function GstPage() {
                   {invoiceRows.length > 0 && (
                     <tfoot className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-800">
                       <tr>
-                        <td colSpan={3} className="px-5 py-3.5">Issued invoice totals (drafts excluded)</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{money(issuedSalesTotals.taxable)}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{money(issuedSalesTotals.heads.cgst)}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{money(issuedSalesTotals.heads.sgst)}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{money(issuedSalesTotals.heads.igst)}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{issuedSalesTotals.cessRecorded ? money(issuedSalesTotals.heads.cess) : "Not recorded"}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{money(issuedSalesTotals.total)}</td>
+                        <td colSpan={3} className="px-5 py-3.5">Total GST invoices</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{money(gstSalesTotals.taxable)}</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{money(gstSalesTotals.heads.cgst)}</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{money(gstSalesTotals.heads.sgst)}</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{money(gstSalesTotals.heads.igst)}</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{gstSalesTotals.cessRecorded ? money(gstSalesTotals.heads.cess) : "Not recorded"}</td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">{money(gstSalesTotals.total)}</td>
                       </tr>
                     </tfoot>
                   )}
@@ -1092,8 +1102,8 @@ export default function GstPage() {
 
               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
                 {[
-                  { label: "Taxable Sales", value: money(issuedSalesTotals.taxable), color: "border-t-emerald-500" },
-                  { label: "Output GST", value: money(issuedSalesTotals.gst), color: "border-t-sky-500" },
+                  { label: "Taxable Sales", value: money(gstSalesTotals.taxable), color: "border-t-emerald-500" },
+                  { label: "Output GST", value: money(gstSalesTotals.gst), color: "border-t-sky-500" },
                   { label: "Net Eligible ITC", value: money(eligibleItc), color: "border-t-indigo-500" },
                   { label: "Opening / Old ITC", value: companyId === "all" ? "Select one company" : !openingFinancialYear ? "Single-FY range required" : openingItcLoading ? "Loading…" : money(openingItcAmount), color: "border-t-violet-500" },
                   { label: "Pending ITC (not claimed)", value: money(pendingItc), color: "border-t-amber-500" },
@@ -1110,15 +1120,15 @@ export default function GstPage() {
                 <h3 id="gst-breakdown-title" className="sr-only">Detailed tax breakdown</h3>
                 <article className="rounded-xl border border-slate-200 bg-white p-4">
                   <h4 className="font-bold text-slate-900">Sales breakdown</h4>
-                  <p className="mt-1 text-xs text-slate-500">Issued invoices only; drafts, cancelled, and deleted invoices are excluded.</p>
+                  <p className="mt-1 text-xs text-slate-500">All saved invoices are included unless cancelled or deleted.</p>
                   <dl className="mt-3 divide-y divide-slate-100 text-sm">
                     {[
-                      ["Taxable Sales", money(issuedSalesTotals.taxable)],
-                      ["Output CGST", money(issuedSalesTotals.heads.cgst)],
-                      ["Output SGST", money(issuedSalesTotals.heads.sgst)],
-                      ["Output IGST", money(issuedSalesTotals.heads.igst)],
-                      ["Output Cess", issuedSalesTotals.cessRecorded ? money(issuedSalesTotals.heads.cess) : "Not recorded"],
-                      ["Total Output GST", money(issuedSalesTotals.gst)],
+                      ["Taxable Sales", money(gstSalesTotals.taxable)],
+                      ["Output CGST", money(gstSalesTotals.heads.cgst)],
+                      ["Output SGST", money(gstSalesTotals.heads.sgst)],
+                      ["Output IGST", money(gstSalesTotals.heads.igst)],
+                      ["Output Cess", gstSalesTotals.cessRecorded ? money(gstSalesTotals.heads.cess) : "Not recorded"],
+                      ["Total Output GST", money(gstSalesTotals.gst)],
                     ].map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-2"><dt className="text-slate-600">{label}</dt><dd className="text-right font-medium tabular-nums text-slate-900">{value}</dd></div>)}
                   </dl>
                 </article>
@@ -1157,7 +1167,7 @@ export default function GstPage() {
                       ] as Array<[string, keyof GstTaxHeads]>).map(([label, head]) => (
                         <tr key={head}>
                           <th className="px-3 py-2 text-left font-medium text-slate-700">{label}</th>
-                          <td className="px-3 py-2 text-right tabular-nums">{money(issuedSalesTotals.heads[head])}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{money(gstSalesTotals.heads[head])}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{money(utilization.itcReversalByHead[head])}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{money(utilization.appliedByHead[head])}</td>
                           <td className="px-3 py-2 text-right font-semibold tabular-nums">{money(utilization.payableByHead[head])}</td>
@@ -1165,7 +1175,7 @@ export default function GstPage() {
                       ))}
                     </tbody>
                     <tfoot className="border-t border-slate-200 bg-slate-50 font-bold">
-                      <tr><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right tabular-nums">{money(issuedSalesTotals.gst)}</td><td className="px-3 py-2 text-right tabular-nums">{money(totalTax(utilization.itcReversalByHead))}</td><td className="px-3 py-2 text-right tabular-nums">{money(totalTax(utilization.appliedByHead))}</td><td className="px-3 py-2 text-right tabular-nums">{money(utilization.cashPayable)}</td></tr>
+                      <tr><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right tabular-nums">{money(gstSalesTotals.gst)}</td><td className="px-3 py-2 text-right tabular-nums">{money(totalTax(utilization.itcReversalByHead))}</td><td className="px-3 py-2 text-right tabular-nums">{money(totalTax(utilization.appliedByHead))}</td><td className="px-3 py-2 text-right tabular-nums">{money(utilization.cashPayable)}</td></tr>
                     </tfoot>
                   </table>
                 </div>
@@ -1175,7 +1185,7 @@ export default function GstPage() {
 
               <section className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 md:p-5" aria-labelledby="tax-planning-title">
                 <h3 id="tax-planning-title" className="font-bold text-slate-900">Purchase requirement analysis <span className="font-normal text-indigo-700">(projection)</span></h3>
-                <p className="mt-1 text-xs leading-5 text-slate-600">Uses the weighted rate from eligible, supplier-matched purchase records in this exact period. This projection does not create ITC eligibility or recommend recording purchases that did not occur.</p>
+                <p className="mt-1 text-xs leading-5 text-slate-600">Uses the weighted rate from eligible, supplier-matched purchase records when available; otherwise it uses the selected standard rate. This projection does not create ITC eligibility or recommend recording purchases that did not occur.</p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <article className="rounded-lg border border-slate-200 bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Remaining Net Tax Liability</p>
@@ -1183,24 +1193,41 @@ export default function GstPage() {
                   </article>
                   <article className="rounded-lg border border-slate-200 bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Actual Average Eligible GST Rate</p>
-                    <p className="mt-2 text-lg font-bold tabular-nums text-slate-900">{loading ? "…" : actualEligibleGstRate === null ? "Insufficient Purchase Data" : `${actualEligibleGstRate.toFixed(2)}%`}</p>
-                    <p className="mt-1 text-xs text-slate-500">Eligible matched GST ÷ eligible taxable purchases</p>
+                    <p className="mt-2 text-lg font-bold tabular-nums text-slate-900">{loading ? "…" : purchaseRequirement.weightedEligibleGstRate === null ? `${purchaseRequirement.gstRate}% GST${purchaseRequirement.gstRate === 18 ? " (Default)" : ""}` : `${purchaseRequirement.weightedEligibleGstRate.toFixed(2)}%`}</p>
+                    {purchaseRequirement.weightedEligibleGstRate === null ? (
+                      <label className="mt-2 grid gap-1 text-xs font-medium text-slate-600">
+                        Estimate rate
+                        <select
+                          aria-label="Estimated purchase GST rate"
+                          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+                          value={fallbackPurchaseGstRate}
+                          onChange={(event) => setFallbackPurchaseGstRate(Number(event.target.value))}
+                        >
+                          <option value={18}>18% GST (Default)</option>
+                          <option value={12}>12% GST</option>
+                          <option value={28}>28% GST</option>
+                          <option value={5}>5% GST</option>
+                        </select>
+                      </label>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">Eligible matched GST ÷ eligible taxable purchases</p>
+                    )}
                   </article>
                   <article className="rounded-lg border border-slate-200 bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Estimated Taxable Purchase Required</p>
-                    <p className="mt-2 text-lg font-bold tabular-nums text-indigo-900">{loading ? "…" : estimatedTaxablePurchase === null ? "Insufficient Purchase Data" : money(estimatedTaxablePurchase)}</p>
+                    <p className="mt-2 text-lg font-bold tabular-nums text-indigo-900">{loading ? "…" : money(purchaseRequirement.estimatedTaxablePurchase)}</p>
                   </article>
                   <article className="rounded-lg border border-slate-200 bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Additional Eligible ITC Required</p>
-                    <p className="mt-2 text-lg font-bold tabular-nums text-slate-900">{loading ? "…" : money(netTaxLiability)}</p>
+                    <p className="mt-2 text-lg font-bold tabular-nums text-slate-900">{loading ? "…" : money(purchaseRequirement.additionalItcRequired)}</p>
                   </article>
                 </div>
                 <p role="status" className="mt-3 rounded-lg border border-indigo-100 bg-white px-3 py-2.5 text-sm leading-6 text-slate-700">
                   {loading
                     ? "Calculating from recorded purchase data…"
-                    : actualEligibleGstRate === null
-                      ? "Insufficient Purchase Data: no positive taxable base and matched eligible ITC rate is available for this period. No assumed GST rate is used."
-                      : `${money(netTaxLiability)} remaining liability ÷ ${actualEligibleGstRate.toFixed(2)}% actual eligible purchase rate = ${money(estimatedTaxablePurchase ?? 0)} projected taxable purchases. Additional eligible ITC required is ${money(netTaxLiability)}.`}
+                    : purchaseRequirement.weightedEligibleGstRate === null
+                      ? `Calculated using ${purchaseRequirement.gstRate}% standard GST rate (switchable above) until supplier purchase bills are reconciled in GSTR-2B.`
+                      : `${money(netTaxLiability)} remaining liability ÷ ${purchaseRequirement.weightedEligibleGstRate.toFixed(2)}% actual eligible purchase rate = ${money(purchaseRequirement.estimatedTaxablePurchase)} projected taxable purchases. Additional eligible ITC required is ${money(purchaseRequirement.additionalItcRequired)}.`}
                 </p>
               </section>
 
@@ -1221,15 +1248,15 @@ export default function GstPage() {
         <p className="mt-1 text-sm"><strong>Period:</strong> {selectedPeriodName}</p>
         <p className="mt-1 text-sm"><strong>Generated:</strong> {new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" })}</p>
 
-        <h2 className="mt-8 border-b border-slate-300 pb-2 text-lg font-bold">Issued Sales (Drafts, Cancelled, Deleted Excluded)</h2>
+        <h2 className="mt-8 border-b border-slate-300 pb-2 text-lg font-bold">GST Sales (Cancelled and Deleted Excluded)</h2>
         <table className="mt-3 w-full border-collapse text-sm">
           <tbody>
-            <tr><th className="border border-slate-300 p-2 text-left">Taxable Value</th><td className="border border-slate-300 p-2 text-right">{money(issuedSalesTotals.taxable)}</td></tr>
-            <tr><th className="border border-slate-300 p-2 text-left">CGST</th><td className="border border-slate-300 p-2 text-right">{money(issuedSalesTotals.heads.cgst)}</td></tr>
-            <tr><th className="border border-slate-300 p-2 text-left">SGST</th><td className="border border-slate-300 p-2 text-right">{money(issuedSalesTotals.heads.sgst)}</td></tr>
-            <tr><th className="border border-slate-300 p-2 text-left">IGST</th><td className="border border-slate-300 p-2 text-right">{money(issuedSalesTotals.heads.igst)}</td></tr>
-            <tr><th className="border border-slate-300 p-2 text-left">Cess</th><td className="border border-slate-300 p-2 text-right">{issuedSalesTotals.cessRecorded ? money(issuedSalesTotals.heads.cess) : "Not recorded"}</td></tr>
-            <tr><th className="border border-slate-300 p-2 text-left">Output GST</th><td className="border border-slate-300 p-2 text-right">{money(issuedSalesTotals.gst)}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">Taxable Value</th><td className="border border-slate-300 p-2 text-right">{money(gstSalesTotals.taxable)}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">CGST</th><td className="border border-slate-300 p-2 text-right">{money(gstSalesTotals.heads.cgst)}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">SGST</th><td className="border border-slate-300 p-2 text-right">{money(gstSalesTotals.heads.sgst)}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">IGST</th><td className="border border-slate-300 p-2 text-right">{money(gstSalesTotals.heads.igst)}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">Cess</th><td className="border border-slate-300 p-2 text-right">{gstSalesTotals.cessRecorded ? money(gstSalesTotals.heads.cess) : "Not recorded"}</td></tr>
+            <tr><th className="border border-slate-300 p-2 text-left">Output GST</th><td className="border border-slate-300 p-2 text-right">{money(gstSalesTotals.gst)}</td></tr>
           </tbody>
         </table>
 
