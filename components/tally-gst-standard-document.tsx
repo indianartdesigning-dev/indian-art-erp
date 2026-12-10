@@ -183,7 +183,7 @@ export function TallyGSTStandardHeader({
   isInvoice,
 }: TallyGSTStandardHeaderProps) {
   return (
-    <div className="relative mt-2 mb-2 pt-3 text-center text-[13px] font-extrabold tracking-[0.14em] uppercase text-slate-900" style={{ fontSize: "calc(13px * var(--doc-scale, 1))" }}>
+    <div className="relative mt-2 mb-2 pt-3 text-center text-[15px] font-extrabold tracking-[0.18em] uppercase text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>
       {title}
       {isInvoice && (
         <span className="absolute right-0 top-1/2 -translate-y-1/2 border border-slate-600 px-2 py-1 text-[8px] font-semibold tracking-normal" style={{ ...densityPadding(4), fontSize: "calc(8px * var(--doc-scale, 1))" }}>
@@ -315,65 +315,65 @@ export function TallyGSTStandardPartyBlock({
           <div className="flex min-w-0 items-center gap-3.5">
             {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized loading="eager" decoding="sync" className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
             <div className="min-w-0 flex-1 leading-snug">
-              <h2 className="mb-1 break-words text-[15px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(15px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
-              <p className="break-words text-[9.5px] leading-[1.35] text-slate-700" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
-              <div className="mt-1.5 space-y-0.5 text-[9.5px] text-slate-800" style={{ fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
+              <h2 className="mb-1 break-words text-[17px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(17px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
+              <p className="break-words text-[11px] leading-[1.38] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
+              <div className="mt-1.5 space-y-0.5 text-[11px] leading-[1.4] text-slate-900" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>
                 <div className="grid grid-cols-2 gap-x-3">
-                  <p className="min-w-0 break-words"><span className="font-semibold">GSTIN:</span> {companyGstin || "-"}</p>
-                  <p className="min-w-0 break-words"><span className="font-semibold">PAN:</span> {company?.pan || "-"}</p>
+                  <p className="min-w-0 break-words"><span className="font-bold">GSTIN:</span> {companyGstin || "-"}</p>
+                  <p className="min-w-0 break-words"><span className="font-bold">PAN:</span> {company?.pan || "-"}</p>
                 </div>
                 <div className="flex min-w-0 items-center gap-3 whitespace-nowrap">
-                  <p className="min-w-0 flex-1 truncate"><span className="font-semibold">Email:</span> {company?.email || "-"}</p>
-                  <p className="shrink-0"><span className="font-semibold">Mob.:</span> {company?.mobile || "-"}</p>
+                  <p className="min-w-0 flex-1 truncate"><span className="font-bold">Email:</span> {company?.email || "-"}</p>
+                  <p className="shrink-0"><span className="font-bold">Mob.:</span> {company?.mobile || "-"}</p>
                 </div>
               </div>
             </div>
           </div>
         </div>
         <div className="mt-1 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
-          <h3 className="font-bold uppercase tracking-wider text-slate-950">Bill To</h3>
-          <p className="mt-1 font-bold text-slate-950" style={densityMargin(4)}>{billTo.name || "-"}</p>
-          {billTo.companyName && <p className="font-medium">{billTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{partyAddress(billTo) || "-"}</p>
-          <p className="mt-1" style={densityMargin(4)}><span className="font-semibold">GSTIN:</span> {billToGstin || "-"}</p>
-          <p><span className="font-semibold">Place of Supply:</span> {placeOfSupply || "-"}</p>
+          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Bill To</h3>
+          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ ...densityMargin(4), fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{billTo.name || "-"}</p>
+          {billTo.companyName && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{billTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(billTo) || "-"}</p>
+          <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {billToGstin || "-"}</p>
+          <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">Place of Supply:</span> {placeOfSupply || "-"}</p>
         </div>
       </div>
       <div className="px-4 py-1.5" style={densityPadding(6)}>
-        <div className="grid grid-cols-2 content-start gap-x-3 gap-y-1.5 border border-slate-300 px-2 py-1.5 text-[9.5px]" style={{ rowGap: "calc(6px * var(--doc-density, 1))", fontSize: "calc(9.5px * var(--doc-scale, 1))" }}>
+        <div className="grid grid-cols-2 content-start gap-x-3 gap-y-1.5 border border-slate-300 px-2 py-1.5 text-[11px] leading-[1.4]" style={{ rowGap: "calc(6px * var(--doc-density, 1))", fontSize: "calc(11px * var(--doc-scale, 1))" }}>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">{documentNumberLabel}</p>
-            <p className="break-words font-bold text-slate-900">{documentNumber || "-"}</p>
+            <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{documentNumber || "-"}</p>
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-slate-600">{documentDateLabel}</p>
-            <p className="break-words font-semibold text-slate-900">{documentDate || "-"}</p>
+            <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{documentDate || "-"}</p>
           </div>
           {cleanValidUntil && (
             <div className="min-w-0">
               <p className="font-semibold text-slate-600">Valid Until</p>
-              <p className="break-words text-slate-800">{cleanValidUntil}</p>
+              <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanValidUntil}</p>
             </div>
           )}
           {cleanPaymentTerms && cleanPaymentTerms !== "-" && (
             <div className="min-w-0">
               <p className="font-semibold text-slate-600">Payment Terms</p>
-              <p className="whitespace-pre-line text-slate-800">{cleanPaymentTerms}</p>
+              <p className="whitespace-pre-line text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanPaymentTerms}</p>
             </div>
           )}
           {cleanReference && cleanReference !== "-" && cleanReference !== cleanValidUntil && (
             <div className="min-w-0">
               <p className="font-semibold text-slate-600">Ref.</p>
-              <p className="break-words text-slate-800">{cleanReference}</p>
+              <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanReference}</p>
             </div>
           )}
         </div>
         <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
-          <h3 className="font-bold uppercase tracking-wider text-slate-950">Ship To</h3>
-          <p className="mt-1 font-bold text-slate-950" style={densityMargin(4)}>{shipTo.name || "-"}</p>
-          {shipTo.companyName && <p className="font-medium">{shipTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line" style={densityMargin(4)}>{partyAddress(shipTo) || "-"}</p>
-          {shipToGstin && <p className="mt-1" style={densityMargin(4)}><span className="font-semibold">GSTIN:</span> {shipToGstin}</p>}
+          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Ship To</h3>
+          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ ...densityMargin(4), fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || "-"}</p>
+          {shipTo.companyName && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{shipTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(shipTo) || "-"}</p>
+          {shipToGstin && <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {shipToGstin}</p>}
         </div>
       </div>
     </section>
@@ -451,6 +451,24 @@ export function TallyGSTStandardSummary({
     ...(paymentReceived === undefined ? [] : [["Payment Received", paymentReceived, false] as [string, number, boolean]]),
     ...(balanceDue === undefined ? [] : [["Balance Due", balanceDue, true] as [string, number, boolean]]),
   ];
+  const summaryDetailStyle = {
+    ...documentPreviewCellStyle(),
+    fontSize: "calc(11.5px * var(--doc-scale, 1))",
+  };
+  const grandTotalLabelStyle = {
+    ...documentPreviewCellStyle(),
+    ...tableHeaderStyle,
+    paddingTop: "10px",
+    paddingBottom: "10px",
+    fontSize: "calc(14px * var(--doc-scale, 1))",
+  };
+  const grandTotalAmountStyle = {
+    ...documentPreviewCellStyle(),
+    ...tableHeaderStyle,
+    paddingTop: "10px",
+    paddingBottom: "10px",
+    fontSize: "calc(15.5px * var(--doc-scale, 1))",
+  };
 
   return (
     <section className="w-full max-w-full text-[10px] leading-[1.28] text-slate-900" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
@@ -464,17 +482,17 @@ export function TallyGSTStandardSummary({
         </colgroup>
         <tbody>
           {summaryRows.map(([label, amount, isGrandTotal]) => (
-            <tr key={label} className={isGrandTotal ? "font-bold" : ""}>
+            <tr key={label} className={isGrandTotal ? "font-bold" : "text-[11.5px] font-semibold"}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={4} className="border border-black px-2 py-0.5 text-right uppercase tracking-wide" style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{label}</th>
+                <th colSpan={4} className="border border-black px-3 py-2.5 text-right text-[14px] font-extrabold uppercase tracking-wide" style={grandTotalLabelStyle}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
-                  <th className="border-x border-b border-slate-300 px-2 py-0.5 text-right" style={documentPreviewCellStyle()}>{label}</th>
-                  <td className="border-b border-slate-300 px-2 py-0.5 text-right" style={documentPreviewCellStyle()}>-</td>
+                  <th className="border-x border-b border-slate-300 px-2 py-0.5 text-right text-[11.5px] font-semibold" style={summaryDetailStyle}>{label}</th>
+                  <td className="border-b border-slate-300 px-2 py-0.5 text-right text-[11.5px] font-semibold" style={summaryDetailStyle}>-</td>
                 </>
               )}
-              <td className={`whitespace-nowrap border border-black px-2 py-0.5 text-right tabular-nums ${label === "GRAND TOTAL" ? "font-bold" : "border-slate-300"}`} style={label === "GRAND TOTAL" ? { ...documentPreviewCellStyle(), ...tableHeaderStyle } : documentPreviewCellStyle()}>
+              <td className={`whitespace-nowrap border border-black text-right tabular-nums ${label === "GRAND TOTAL" ? "px-3 py-2.5 text-[15.5px] font-extrabold tracking-tight" : "border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
                 {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
               </td>
             </tr>
