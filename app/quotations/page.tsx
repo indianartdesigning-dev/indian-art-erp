@@ -18,6 +18,7 @@ import {
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
 import {
+  calculateDocumentRoundOff,
   customLetterheadDocumentSettings,
   defaultCompanyDocumentSettings,
   defaultDocumentLetterheadSettings,
@@ -26,6 +27,8 @@ import {
   type CompanySnapshot,
   type DocumentLetterheadSettings,
   type DocumentPartyRepeatSettings,
+  type DocumentRoundOffFields,
+  type DocumentShipToLabelFields,
   type QuoteTemplateRecord,
   type QuotationAnnexureFields,
   type QuotationAnnexurePhoto,
@@ -163,7 +166,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -191,9 +194,11 @@ type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & Quotati
   gstin: string;
   shipToSameAsBillTo: boolean;
   shipTo: ShipToDetails;
+  shipToLabel?: string;
   items: QuotationItem[];
   discountPercent: number;
   showGstInPrint?: boolean;
+  enableRoundOff?: boolean;
   taxMode: TaxMode;
   subtotal: number;
   discountAmount: number;
@@ -250,6 +255,7 @@ type Totals = {
   sgst: number;
   igst: number;
   grandTotal: number;
+  roundOff: number;
 };
 
 const statusOptions: QuotationStatus[] = ["Draft", "Sent", "Accepted", "Rejected"];
@@ -290,6 +296,12 @@ function formatCurrency(value: number) {
   const amount = Number(value || 0);
   const sign = amount < 0 ? "-₹" : "₹";
   return `${sign}${Math.abs(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatRoundOff(value: number) {
+  const amount = Number(value || 0);
+  const absoluteAmount = Math.abs(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return amount > 0 ? `+ ₹${absoluteAmount}` : amount < 0 ? `- ₹${absoluteAmount}` : `₹${absoluteAmount}`;
 }
 
 function formatDate(value: string) {
@@ -344,9 +356,11 @@ function createEmptyForm(): QuotationForm {
     gstin: "",
     shipToSameAsBillTo: true,
     shipTo: { ...emptyShipTo },
+    shipToLabel: "Ship To",
     items: [createEmptyItem()],
     discountPercent: "0",
     showGstInPrint: true,
+    enableRoundOff: true,
     repeatPartyOnAllPages: false,
     showPageNumbers: true,
     taxMode: "local",
@@ -385,7 +399,7 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     : defaultDocumentLetterheadSettings(settings);
 }
 
-function calculateTotals(items: QuotationItem[], discountValue: string, taxMode: TaxMode): Totals {
+function calculateTotals(items: QuotationItem[], discountValue: string, taxMode: TaxMode, enableRoundOff = true): Totals {
   const grossAmounts = items.map((item) => grossItemAmount(Number(item.quantity || 0), Number(item.rate || 0)));
   const subtotal = roundMoney(grossAmounts.reduce((sum, amount) => sum + amount, 0));
   const discountPercent = Math.min(100, Math.max(0, Number(discountValue) || 0));
@@ -397,6 +411,8 @@ function calculateTotals(items: QuotationItem[], discountValue: string, taxMode:
   const cgst = taxMode === "local" ? roundMoney(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? roundMoney(totalTax - cgst) : 0;
   const igst = taxMode === "interstate" ? totalTax : 0;
+  const unroundedGrandTotal = roundMoney(taxableAmount + cgst + sgst + igst);
+  const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
   return {
     subtotal,
     discountAmount,
@@ -404,7 +420,8 @@ function calculateTotals(items: QuotationItem[], discountValue: string, taxMode:
     cgst,
     sgst,
     igst,
-    grandTotal: roundMoney(taxableAmount + cgst + sgst + igst),
+    grandTotal: roundOffCalculation.roundedGrandTotal,
+    roundOff: roundOffCalculation.roundOff,
   };
 }
 
@@ -782,8 +799,8 @@ export default function QuotationsPage() {
   }, []);
 
   const totals = useMemo(
-    () => calculateTotals(form.items, form.discountPercent, form.taxMode),
-    [form.items, form.discountPercent, form.taxMode]
+    () => calculateTotals(form.items, form.discountPercent, form.taxMode, form.enableRoundOff),
+    [form.items, form.discountPercent, form.taxMode, form.enableRoundOff]
   );
   const selectedClientForForm = clients.find((client) => String(client.id) === form.clientId);
   const shipToBranchHints = useMemo(() => uniqueShipToBranches([
@@ -832,6 +849,7 @@ export default function QuotationsPage() {
     "quotation"
   );
   const selectedQuotationTemplate = getAvailableQuotationTemplate(selectedQuotation?.templateId ?? form.templateId);
+  const customShipToHeading = (selectedQuotation?.shipToLabel || "").trim() || "Ship To";
   const isSelectedQuotationTallyGST = selectedQuotationTemplate.layout === "tally-gst-standard";
   const isSelectedQuotationStandardTemplate = hasStandardDocumentHeader(selectedQuotationTemplate.id);
   const isSelectedQuotationExecutiveDesign = ["executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedQuotationTemplate.id);
@@ -1511,6 +1529,8 @@ export default function QuotationsPage() {
         showGstInPrint: template.showGstInPrint ?? true,
         repeatPartyOnAllPages: template.repeatPartyOnAllPages ?? false,
         showPageNumbers: template.showPageNumbers ?? true,
+        enableRoundOff: true,
+        shipToLabel: "Ship To",
         tableHeaderBgColor: settingsWithColors.tableHeaderBgColor,
         tableHeaderTextColor: settingsWithColors.tableHeaderTextColor,
         taxMode: template.taxMode,
@@ -1676,6 +1696,7 @@ export default function QuotationsPage() {
         gstin: fullQuotation.gstin,
         shipToSameAsBillTo: fullQuotation.shipToSameAsBillTo,
         shipTo: normalizeShipToDetails(fullQuotation.shipTo),
+        shipToLabel: fullQuotation.shipToLabel?.trim() || "Ship To",
         items: fullQuotation.items.map((item) => ({
           ...item,
           productDescription: itemDescriptionForDocument(
@@ -1689,6 +1710,7 @@ export default function QuotationsPage() {
         repeatPartyOnAllPages: fullQuotation.repeatPartyOnAllPages === true,
         showPageNumbers: fullQuotation.showPageNumbers !== false,
         taxMode: fullQuotation.taxMode,
+        enableRoundOff: fullQuotation.enableRoundOff !== false,
         description: fullQuotation.description ?? "",
         notes: fullQuotation.notes,
         terms: fullQuotation.terms,
@@ -1887,6 +1909,20 @@ export default function QuotationsPage() {
     }
   };
 
+  const toggleQuotationRoundOff = (enableRoundOff: boolean) => {
+    setSelectedQuotation((current) => {
+      if (!current) return current;
+      const unroundedGrandTotal = roundMoney(current.taxableAmount + current.cgst + current.sgst + current.igst);
+      const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+      return {
+        ...current,
+        enableRoundOff,
+        roundOff: roundOffCalculation.roundOff,
+        grandTotal: roundOffCalculation.roundedGrandTotal,
+      };
+    });
+  };
+
   const updateQuotationPreviewSettings = async () => {
     if (!selectedQuotation || selectedQuotation.id < 1) return;
     try {
@@ -1911,6 +1947,7 @@ export default function QuotationsPage() {
           showGstInPrint: selectedQuotation.showGstInPrint !== false,
           repeatPartyOnAllPages: selectedQuotation.repeatPartyOnAllPages === true,
           showPageNumbers: selectedQuotation.showPageNumbers !== false,
+          enableRoundOff: selectedQuotation.enableRoundOff !== false,
           letterheadSettings: calibrationSettings,
         }),
       });
@@ -2470,9 +2507,9 @@ export default function QuotationsPage() {
     quoteTemplateSearch,
   ]);
 
-  const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string, scaled = false) => (
+  const renderSummaryRow = (label: string, value: number, emphasize = false, layout?: string, scaled = false, signed = false) => (
     <div className={`flex items-center justify-between gap-6 ${emphasize ? `border-t pt-3 text-base font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}>
-      <span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{formatCurrency(value)}</span>
+      <span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{signed ? formatRoundOff(value) : formatCurrency(value)}</span>
     </div>
   );
 
@@ -2980,7 +3017,17 @@ export default function QuotationsPage() {
               <section className="border-t border-slate-200 pt-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-800">Ship To</h3>
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="text-sm text-slate-400">✎</span>
+                      <input
+                        aria-label="Ship To heading"
+                        value={form.shipToLabel ?? "Ship To"}
+                        onChange={(event) => setForm((current) => ({ ...current, shipToLabel: event.target.value }))}
+                        placeholder="Ship To (click to rename, e.g. MAAL DIYA, Consignee...)"
+                        className="min-w-0 rounded-md border border-slate-300 px-2 py-1 text-sm font-bold text-slate-800 hover:border-amber-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-100"
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">Click heading to rename (e.g. MAAL DIYA, Consignee, Site Address)</p>
                     <p className="mt-0.5 text-xs text-slate-500">Delivery destination for this quotation.</p>
                   </div>
                 </div>
@@ -3257,6 +3304,11 @@ export default function QuotationsPage() {
                       </div>
                     ) : renderSummaryRow("IGST", totals.igst)}
                   </div>}
+                  <label className="flex items-center gap-2 border-t border-slate-200 pt-3 text-sm font-semibold text-slate-700">
+                    <input type="checkbox" checked={form.enableRoundOff !== false} onChange={(event) => setForm((current) => ({ ...current, enableRoundOff: event.target.checked }))} className="h-4 w-4 rounded border-slate-300 accent-amber-500" />
+                    Round Off to Nearest ₹1 (Round Figure)
+                  </label>
+                  {renderSummaryRow("Round Off", totals.roundOff, false, undefined, false, true)}
                   {renderSummaryRow("Grand Total", totals.grandTotal, true)}
                 </div>
               </section>
@@ -3385,6 +3437,8 @@ export default function QuotationsPage() {
               tallyGSTStandard={isSelectedQuotationTallyGST}
               customLetterheadOverlay={selectedQuotationLetterheadMode}
               hideTaxSummary={selectedQuotation.showGstInPrint === false}
+              roundOff={selectedQuotation.roundOff ?? 0}
+              shipToLabel={customShipToHeading}
               repeatPartyOnAllPages={selectedQuotation.repeatPartyOnAllPages === true}
               flattenPageOneOnlyFragments={isSelectedQuotationStandardTemplate}
               showPageNumbers={selectedQuotation.showPageNumbers !== false}
@@ -3510,6 +3564,7 @@ export default function QuotationsPage() {
                   pincode: selectedQuotation.shipTo.pincode,
                   gstin: selectedQuotation.shipTo.gstin,
                 }}
+                shipToLabel={customShipToHeading}
                 placeOfSupply={selectedQuotation.state || selectedQuotation.shipTo.state}
                 documentNumberLabel="Quotation No."
                 documentNumber={selectedQuotation.quotationNumber}
@@ -3547,7 +3602,7 @@ export default function QuotationsPage() {
                 {selectedQuotation.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {isSelectedQuotationStandardTemplate ? stripRepeatedGstinPrefix(selectedQuotation.gstin) : selectedQuotation.gstin}</p>}
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Ship to</p>
+                <p className="text-xs font-semibold tracking-wide text-slate-400">{customShipToHeading}</p>
                 <p className="mt-1 font-semibold">{selectedQuotation.shipTo.name || "-"}</p>
                 {selectedQuotation.shipTo.companyName && <p className="text-sm text-slate-600">{selectedQuotation.shipTo.companyName}</p>}
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.shipTo.contactPerson, selectedQuotation.shipTo.mobile, selectedQuotation.shipTo.address, selectedQuotation.shipTo.city, selectedQuotation.shipTo.state, selectedQuotation.shipTo.pincode].filter(Boolean).join(" · ") || "-"}</p>
@@ -3572,6 +3627,7 @@ export default function QuotationsPage() {
                 cgst={selectedQuotation.cgst}
                 sgst={selectedQuotation.sgst}
                 igst={selectedQuotation.igst}
+                roundOff={selectedQuotation.roundOff ?? 0}
                 grandTotal={selectedQuotation.grandTotal}
                 showGstInPrint={selectedQuotation.showGstInPrint !== false}
               />
@@ -3631,6 +3687,7 @@ export default function QuotationsPage() {
                   {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout, true)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout, true)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout, true))}
+                  {Math.abs(selectedQuotation.roundOff ?? 0) > 0 && renderSummaryRow("Round Off", selectedQuotation.roundOff ?? 0, false, selectedQuotationTemplate.layout, true, true)}
                   {renderSummaryRow("Grand Total", selectedQuotation.grandTotal, true, selectedQuotationTemplate.layout, true)}
                 </div>}
                 {selectedQuotationLetterheadMode
@@ -3733,6 +3790,7 @@ export default function QuotationsPage() {
               {!isTemporaryTemplatePreview && selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
               {!isTemporaryTemplatePreview && (selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
               {!isTemporaryTemplatePreview && isConvertedOrLinked(selectedQuotation) && <button type="button" onClick={() => void revertQuotation(selectedQuotation)} disabled={revertingQuotationId === selectedQuotation.id} className="rounded-lg border border-amber-200 px-4 py-2.5 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">{revertingQuotationId === selectedQuotation.id ? "Reverting..." : "Revert to Accepted"}</button>}
+              <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={selectedQuotation.enableRoundOff !== false} onChange={(event) => toggleQuotationRoundOff(event.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-amber-500" />Round Off</label>
               <button type="button" onClick={() => void downloadQuotationDocument(selectedQuotation)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button>
               <button type="button" onClick={() => void printQuotationDocument(selectedQuotation)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">Print</button>
               {!isTemporaryTemplatePreview && <button type="button" onClick={() => void updateQuotationPreviewSettings()} disabled={savingPreviewSettings} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">{savingPreviewSettings ? "Updating..." : "Update Quotation"}</button>}

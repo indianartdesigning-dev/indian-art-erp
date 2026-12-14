@@ -272,6 +272,7 @@ type TallyGSTStandardPartyBlockProps = {
   company: TallyGSTStandardCompany | null;
   billTo: TallyGSTStandardParty;
   shipTo: TallyGSTStandardParty;
+  shipToLabel?: string;
   placeOfSupply: string;
   documentNumberLabel: "Quotation No." | "Invoice No.";
   documentNumber: string;
@@ -287,6 +288,7 @@ export function TallyGSTStandardPartyBlock({
   company,
   billTo,
   shipTo,
+  shipToLabel,
   placeOfSupply,
   documentNumberLabel,
   documentNumber,
@@ -304,6 +306,7 @@ export function TallyGSTStandardPartyBlock({
   const shipToGstin = stripGstinPrefix(shipTo.gstin);
   const cleanReference = reference?.trim();
   const cleanValidUntil = validUntil?.trim();
+  const customShipToHeading = (shipToLabel || "").trim() || "Ship To";
 
   return (
     <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border grid w-full max-w-full grid-cols-[55fr_45fr] border border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
@@ -360,7 +363,7 @@ export function TallyGSTStandardPartyBlock({
           )}
         </div>
         <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
-          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Ship To</h3>
+          <h3 className="text-[10.5px] font-bold tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>{customShipToHeading}</h3>
           <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ ...densityMargin(4), fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || "-"}</p>
           {shipTo.companyName && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{shipTo.companyName}</p>}
           <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(shipTo) || "-"}</p>
@@ -380,6 +383,7 @@ type TallyGSTStandardSummaryProps = {
   cgst: number;
   sgst: number;
   igst: number;
+  roundOff?: number;
   grandTotal: number;
   paymentReceived?: number;
   balanceDue?: number;
@@ -422,6 +426,7 @@ export function TallyGSTStandardSummary({
   cgst,
   sgst,
   igst,
+  roundOff = 0,
   grandTotal,
   paymentReceived,
   balanceDue,
@@ -438,6 +443,7 @@ export function TallyGSTStandardSummary({
     ] : taxMode === "interstate" ? [
       [`IGST${taxRateLabel(items)}`, igst, false] as [string, number, boolean],
     ] : []),
+    ...(Math.abs(roundOff) > 0 ? [["Round Off", roundOff, false] as [string, number, boolean]] : []),
     ["GRAND TOTAL", grandTotal, true],
     ...(paymentReceived === undefined ? [] : [["Payment Received", paymentReceived, false] as [string, number, boolean]]),
     ...(balanceDue === undefined ? [] : [["Balance Due", balanceDue, true] as [string, number, boolean]]),
@@ -466,9 +472,9 @@ export function TallyGSTStandardSummary({
       <table className="w-full max-w-full table-fixed border-collapse">
         <colgroup>
           <col style={{ width: "6%" }} />
-          <col style={{ width: "52%" }} />
+          <col style={{ width: "51%" }} />
           <col style={{ width: "12%" }} />
-          <col style={{ width: "15%" }} />
+          <col style={{ width: "16%" }} />
           <col style={{ width: "15%" }} />
         </colgroup>
         <tbody>
@@ -483,8 +489,14 @@ export function TallyGSTStandardSummary({
                   <td className="border-b border-slate-300 px-2 py-0.5 text-right text-[11.5px] font-semibold" style={summaryDetailStyle}>-</td>
                 </>
               )}
-              <td className={`whitespace-nowrap border border-black text-right tabular-nums ${label === "GRAND TOTAL" ? "px-3 py-2.5 text-[15.5px] font-extrabold tracking-tight" : "border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
-                {label === "GRAND TOTAL" ? currency(amount).replace(/\.00$/, "") : currency(amount)}
+              <td className={`whitespace-nowrap border border-black text-right tabular-nums ${label === "GRAND TOTAL" ? "pr-3 pl-2 py-2.5 text-[15.5px] font-extrabold tracking-tight" : "border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
+                {label === "Round Off"
+                  ? amount > 0
+                    ? `+ ${currency(amount)}`
+                    : amount < 0
+                      ? `- ${currency(Math.abs(amount))}`
+                      : currency(amount)
+                  : currency(amount)}
               </td>
             </tr>
           ))}

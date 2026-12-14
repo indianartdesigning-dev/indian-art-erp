@@ -73,6 +73,8 @@ type DocumentPreviewPaperProps = {
   tallyGSTStandard?: boolean;
   customLetterheadOverlay?: boolean;
   hideTaxSummary?: boolean;
+  roundOff?: number;
+  shipToLabel?: string;
   repeatPartyOnAllPages?: boolean;
   flattenPageOneOnlyFragments?: boolean;
   showPageNumbers?: boolean;
@@ -165,6 +167,8 @@ export default function DocumentPreviewPaper({
   tallyGSTStandard = false,
   customLetterheadOverlay = false,
   hideTaxSummary = false,
+  roundOff = 0,
+  shipToLabel = "Ship To",
   repeatPartyOnAllPages = false,
   flattenPageOneOnlyFragments: flattenPageOneOnlyFragmentsEnabled = false,
   showPageNumbers = true,
@@ -286,8 +290,8 @@ export default function DocumentPreviewPaper({
     : null;
   const trailingSections = [summarySection, taxSummarySection, footerSection]
     .filter((section): section is ReactElement => section !== null);
-  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${annexurePageCount}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
-  const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}`;
+  const pageLayoutKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${roundOff}:${shipToLabel}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}:${annexurePageCount}:${letterheadSettings.contentScalePercent ?? 100}:${topMarginMm}:${continuationTopMarginMm}:${bottomMarginMm}:${letterheadSettings.letterheadLeftPaddingMm}:${letterheadSettings.letterheadRightPaddingMm}:${showCustomLetterheadSeal}`;
+  const paginationIdentityKey = `${documentNumber}:${itemCount}:${itemLayoutSignature}:${itemTemplateId}:${tallyGSTStandard}:${hideTaxSummary}:${roundOff}:${shipToLabel}:${repeatPartyOnAllPages}:${flattenPageOneOnlyFragmentsEnabled}:${showPageNumbers}`;
   const [pagination, setPagination] = useState({
     identityKey: paginationIdentityKey,
     pageSizes: [itemCount],

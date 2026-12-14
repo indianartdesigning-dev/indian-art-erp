@@ -9,12 +9,15 @@ import { financialYearForDate } from "@/lib/accounting-math";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import {
   isDocumentColor,
+  calculateDocumentRoundOff,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
   snapshotCompany,
   type CompanySnapshot,
   type DocumentLetterheadSettings,
   type DocumentPartyRepeatSettings,
+  type DocumentRoundOffFields,
+  type DocumentShipToLabelFields,
   type InvoiceAnnexureFields,
   type QuotationAnnexurePhoto,
   validateDocumentLetterheadSettings,
@@ -73,7 +76,7 @@ type InvoiceItem = {
   customValues?: Record<string, string>;
 };
 
-type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
   id: number;
   invoiceNumber: string;
   quotationId: number | null;
@@ -135,6 +138,7 @@ type QuoteConversionRecord = {
   gstin?: string;
   shipToSameAsBillTo?: boolean;
   shipTo?: Partial<ShipToDetails>;
+  shipToLabel?: string;
   items?: Array<Partial<InvoiceItem>>;
   discountPercent?: number;
   taxMode?: TaxMode;
@@ -276,6 +280,7 @@ function normalizeInvoice(
     ...normalizedShipTo,
     email: sameAsBillTo ? billTo.email : String(data.shipTo?.email ?? "").trim(),
   };
+  const shipToLabel = String(data.shipToLabel ?? "").trim() || "Ship To";
 
   const taxMode: TaxMode = data.taxMode === "interstate" || data.taxMode === "without-gst" ? data.taxMode : "local";
   const rawItems = Array.isArray(data.items) ? data.items as InvoiceItemInput[] : [];
@@ -329,9 +334,13 @@ function normalizeInvoice(
   const cgst = taxMode === "local" ? money(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? money(totalTax - cgst) : 0;
   const igst = taxMode === "interstate" ? totalTax : 0;
-  const grandTotal = money(taxableAmount + cgst + sgst + igst);
+  const enableRoundOff = data.enableRoundOff !== false;
+  const unroundedGrandTotal = money(taxableAmount + cgst + sgst + igst);
+  const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+  const grandTotal = roundOffCalculation.roundedGrandTotal;
+  const roundOff = roundOffCalculation.roundOff;
   const paymentReceived = Math.min(grandTotal, Math.max(0, money(number(data.paymentReceived))));
-  const balanceDue = money(grandTotal - paymentReceived);
+  const balanceDue = money(Math.max(0, grandTotal - paymentReceived));
   const requestedStatus = statuses.includes(data.status as InvoiceStatus) ? data.status as InvoiceStatus : "Draft";
   const status = requestedStatus !== "Cancelled"
     ? paymentReceived >= grandTotal && grandTotal > 0
@@ -361,6 +370,7 @@ function normalizeInvoice(
     billTo,
     shipToSameAsBillTo: sameAsBillTo,
     shipTo,
+    shipToLabel,
     items,
     taxMode,
     paymentTerms: String(data.paymentTerms ?? "").trim(),
@@ -370,6 +380,8 @@ function normalizeInvoice(
     cgst,
     sgst,
     igst,
+    enableRoundOff,
+    roundOff,
     grandTotal,
     paymentReceived,
     balanceDue,
@@ -448,8 +460,18 @@ export async function GET(request: Request) {
         && invoice.status !== "Draft"
         && invoice.status !== "Cancelled"
         && invoice.status !== "Paid";
+      const enableRoundOff = invoice.enableRoundOff !== false;
+      const unroundedGrandTotal = money(invoice.taxableAmount + invoice.cgst + invoice.sgst + invoice.igst);
+      const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+      const grandTotal = roundOffCalculation.roundedGrandTotal;
+      const paymentReceived = Math.min(grandTotal, Math.max(0, money(invoice.paymentReceived)));
       return {
         ...invoice,
+        shipToLabel: invoice.shipToLabel?.trim() || "Ship To",
+        enableRoundOff,
+        roundOff: roundOffCalculation.roundOff,
+        grandTotal,
+        balanceDue: money(Math.max(0, grandTotal - paymentReceived)),
         internalRemark: invoice.internalRemark ?? "",
         ...(overdue && invoice.status !== "Overdue" ? { status: "Overdue" as const } : {}),
       };
@@ -476,7 +498,10 @@ export async function GET(request: Request) {
         cgst: invoice.cgst,
         sgst: invoice.sgst,
         igst: invoice.igst,
-        grandTotal: invoice.grandTotal,
+        grandTotal: calculateDocumentRoundOff(
+          money(invoice.taxableAmount + invoice.cgst + invoice.sgst + invoice.igst),
+          invoice.enableRoundOff !== false,
+        ).roundedGrandTotal,
         items: invoice.items.map((item) => ({
           productName: item.productName,
           size: item.size,
@@ -550,6 +575,7 @@ export async function POST(request: Request) {
       },
       shipToSameAsBillTo: quotation.shipToSameAsBillTo !== false,
       shipTo: { ...quotation.shipTo, email: "" },
+      shipToLabel: String(quotation.shipToLabel ?? "").trim() || "Ship To",
       items: quotationInvoiceItems(quotation),
       taxMode: quotation.taxMode,
       showPageNumbers: data.showPageNumbers ?? quotation.showPageNumbers,
@@ -606,6 +632,9 @@ export async function PUT(request: Request) {
         || typeof data.showPageNumbers !== "boolean") {
         return NextResponse.json({ error: "Preview settings are incomplete." }, { status: 400 });
       }
+      if (data.enableRoundOff !== undefined && typeof data.enableRoundOff !== "boolean") {
+        return NextResponse.json({ error: "Round Off setting must be a boolean." }, { status: 400 });
+      }
       const invoices = readInvoices();
       const index = invoices.findIndex((invoice) => invoice.id === id);
       if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
@@ -614,6 +643,11 @@ export async function PUT(request: Request) {
       const settingsError = validateDocumentLetterheadSettings(letterheadSettings, data.templateId === "custom-letterhead");
       if (settingsError) return NextResponse.json({ error: settingsError }, { status: 400 });
       const tableHeaderBgColor = normalizeTableHeaderBgColor(data.tableHeaderBgColor ?? invoices[index].tableHeaderBgColor);
+      const enableRoundOff = data.enableRoundOff ?? invoices[index].enableRoundOff !== false;
+      const unroundedGrandTotal = money(invoices[index].taxableAmount + invoices[index].cgst + invoices[index].sgst + invoices[index].igst);
+      const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+      const grandTotal = roundOffCalculation.roundedGrandTotal;
+      const paymentReceived = Math.min(grandTotal, Math.max(0, money(invoices[index].paymentReceived)));
       const updated = {
         ...invoices[index],
         templateId: data.templateId,
@@ -626,6 +660,18 @@ export async function PUT(request: Request) {
         repeatPartyOnAllPages: data.repeatPartyOnAllPages,
         showPageNumbers: data.showPageNumbers,
         letterheadSettings,
+        enableRoundOff,
+        roundOff: roundOffCalculation.roundOff,
+        grandTotal,
+        paymentReceived,
+        balanceDue: money(Math.max(0, grandTotal - paymentReceived)),
+        status: invoices[index].status !== "Cancelled"
+          ? paymentReceived >= grandTotal && grandTotal > 0
+            ? "Paid"
+            : paymentReceived > 0
+              ? "Partially Paid"
+              : invoices[index].status
+          : invoices[index].status,
       };
       invoices[index] = updated;
       writeInvoices(invoices);

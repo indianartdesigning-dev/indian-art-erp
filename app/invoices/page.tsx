@@ -16,7 +16,7 @@ import {
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type InvoiceAnnexureFields, type QuotationAnnexurePhoto, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { calculateDocumentRoundOff, customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type DocumentRoundOffFields, type DocumentShipToLabelFields, type InvoiceAnnexureFields, type QuotationAnnexurePhoto, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
 import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
 import { nextDocumentNumber } from "@/lib/document-numbering";
@@ -105,6 +105,8 @@ type QuotationForConversion = DocumentPartyRepeatSettings & {
   items: Array<{ id: number; productId: number | null; productName: string; productDescription?: string; productDescriptionEdited?: boolean; headingFontSize?: number; descriptionFontSize?: number; hsn?: string; size?: string; width?: string; height?: string; sizeUnit?: "Ft" | "Inch" | "mm"; pieces?: number; piecesExplicit?: boolean; unit: string; quantity: number; rate: number; gstRate: number; customValues?: Record<string, string> }>;
   discountPercent: number;
   showGstInPrint?: boolean;
+  enableRoundOff?: boolean;
+  shipToLabel?: string;
   taxMode: TaxMode;
   description?: string;
   notes: string;
@@ -180,7 +182,7 @@ type InvoiceItem = {
   amount: number;
   customValues?: Record<string, string>;
 };
-type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -231,6 +233,7 @@ type InvoiceForm = {
   billTo: PartyDetails;
   shipToSameAsBillTo: boolean;
   shipTo: InvoiceShipToDetails;
+  shipToLabel: string;
   items: InvoiceItem[];
   taxMode: TaxMode;
   paymentTerms: string;
@@ -242,6 +245,7 @@ type InvoiceForm = {
   status: InvoiceStatus;
   templateId: QuotationTemplateId;
   showGstInPrint: boolean;
+  enableRoundOff: boolean;
   repeatPartyOnAllPages: boolean;
   showPageNumbers: boolean;
   letterheadSettings: DocumentLetterheadSettings;
@@ -263,6 +267,7 @@ type Totals = {
   sgst: number;
   igst: number;
   grandTotal: number;
+  roundOff: number;
   paymentReceived: number;
   balanceDue: number;
 };
@@ -324,6 +329,12 @@ function currency(value: number) {
   return `${amount < 0 ? "-₹" : "₹"}${Math.abs(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function roundOffCurrency(value: number) {
+  const amount = Number(value || 0);
+  const absoluteAmount = Math.abs(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return amount > 0 ? `+ ₹${absoluteAmount}` : amount < 0 ? `- ₹${absoluteAmount}` : `₹${absoluteAmount}`;
+}
+
 function csvCell(value: unknown) {
   if (typeof value === "number") return value.toFixed(2);
   let text = String(value ?? "");
@@ -353,6 +364,7 @@ function blankForm(): InvoiceForm {
     billTo: { ...emptyParty },
     shipToSameAsBillTo: true,
     shipTo: { ...emptyShipTo },
+    shipToLabel: "Ship To",
     items: [blankItem()],
     taxMode: "local",
     paymentTerms: "Immediate",
@@ -364,6 +376,7 @@ function blankForm(): InvoiceForm {
     status: "Draft",
     templateId: "classic",
     showGstInPrint: true,
+    enableRoundOff: true,
     repeatPartyOnAllPages: false,
     showPageNumbers: true,
     letterheadSettings: defaultDocumentLetterheadSettings(),
@@ -395,7 +408,7 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     : defaultDocumentLetterheadSettings(settings);
 }
 
-function calculateTotals(items: InvoiceItem[], taxMode: TaxMode, received: string, preserveItemAmounts = false): Totals {
+function calculateTotals(items: InvoiceItem[], taxMode: TaxMode, received: string, preserveItemAmounts = false, enableRoundOff = true): Totals {
   const lineTotals = items.map((item) => {
     const grossAmount = grossItemAmount(Number(item.quantity || 0), Number(item.rate || 0));
     const discountAmount = preserveItemAmounts
@@ -420,9 +433,22 @@ function calculateTotals(items: InvoiceItem[], taxMode: TaxMode, received: strin
   const cgst = taxMode === "local" ? roundMoney(tax / 2) : 0;
   const sgst = taxMode === "local" ? roundMoney(tax - cgst) : 0;
   const igst = taxMode === "interstate" ? tax : 0;
-  const grandTotal = roundMoney(taxableAmount + cgst + sgst + igst);
+  const unroundedGrandTotal = roundMoney(taxableAmount + cgst + sgst + igst);
+  const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+  const grandTotal = roundOffCalculation.roundedGrandTotal;
   const paymentReceived = Math.min(grandTotal, Math.max(0, Number(received) || 0));
-  return { subtotal, discountAmount, taxableAmount, cgst, sgst, igst, grandTotal, paymentReceived, balanceDue: roundMoney(grandTotal - paymentReceived) };
+  return {
+    subtotal,
+    discountAmount,
+    taxableAmount,
+    cgst,
+    sgst,
+    igst,
+    grandTotal,
+    roundOff: roundOffCalculation.roundOff,
+    paymentReceived,
+    balanceDue: roundMoney(Math.max(0, grandTotal - paymentReceived)),
+  };
 }
 
 function discountLineAmount(item: InvoiceItem, preserveItemAmount = false) {
@@ -740,8 +766,10 @@ export default function InvoicesPage() {
             billTo: { name: quotation.clientName, companyName: quotation.companyName, contactPerson: quotation.contactPerson, mobile: quotation.mobile, email: quotation.email, address: quotation.billingAddress, city: quotation.city, state: quotation.state, pincode: quotation.pincode, gstin: quotation.gstin },
             shipToSameAsBillTo: quotation.shipToSameAsBillTo,
             shipTo: { ...quotation.shipTo, email: quotation.shipToSameAsBillTo ? quotation.email : "" },
+            shipToLabel: quotation.shipToLabel?.trim() || "Ship To",
             items,
             taxMode: quotation.taxMode,
+            enableRoundOff: quotation.enableRoundOff !== false,
             showGstInPrint: quotation.showGstInPrint !== false,
             repeatPartyOnAllPages: quotation.repeatPartyOnAllPages === true,
             showPageNumbers: quotation.showPageNumbers !== false,
@@ -776,8 +804,8 @@ export default function InvoicesPage() {
   }, [loadCompanyAssets, loadInvoiceDetails]);
 
   const totals = useMemo(
-    () => calculateTotals(form.items, form.taxMode, form.paymentReceived, form.quotationId !== null),
-    [form.items, form.taxMode, form.paymentReceived, form.quotationId]
+    () => calculateTotals(form.items, form.taxMode, form.paymentReceived, form.quotationId !== null, form.enableRoundOff),
+    [form.items, form.taxMode, form.paymentReceived, form.quotationId, form.enableRoundOff]
   );
   const selectedClientForForm = clients.find((client) => String(client.id) === form.clientId);
   const shipToBranchHints = useMemo(() => uniqueShipToBranches([
@@ -1044,6 +1072,7 @@ export default function InvoicesPage() {
       billTo: { ...invoice.billTo },
       shipToSameAsBillTo: invoice.shipToSameAsBillTo,
       shipTo: { ...invoice.shipTo },
+      shipToLabel: invoice.shipToLabel?.trim() || "Ship To",
       items: invoice.items.map((item, index) => ({
         ...item,
         id: duplicate ? Date.now() + index : item.id,
@@ -1054,6 +1083,7 @@ export default function InvoicesPage() {
         )),
       })),
       taxMode: invoice.taxMode,
+      enableRoundOff: invoice.enableRoundOff !== false,
       paymentTerms: invoice.paymentTerms,
       paymentReceived: duplicate ? "0" : String(invoice.paymentReceived),
       description: invoice.description ?? "",
@@ -1211,6 +1241,7 @@ export default function InvoicesPage() {
       billTo: { ...form.billTo },
       shipToSameAsBillTo: form.shipToSameAsBillTo,
       shipTo: { ...form.shipTo },
+      shipToLabel: form.shipToLabel,
       items: previewItems,
       taxMode: form.taxMode,
       paymentTerms: form.paymentTerms,
@@ -1221,6 +1252,8 @@ export default function InvoicesPage() {
       cgst: totals.cgst,
       sgst: totals.sgst,
       igst: totals.igst,
+      enableRoundOff: form.enableRoundOff,
+      roundOff: totals.roundOff,
       grandTotal: totals.grandTotal,
       paymentReceived: totals.paymentReceived,
       balanceDue: totals.balanceDue,
@@ -1392,6 +1425,26 @@ export default function InvoicesPage() {
     }
   };
 
+  const toggleInvoiceRoundOff = (enableRoundOff: boolean) => {
+    if (previewingDraft) {
+      setForm((current) => ({ ...current, enableRoundOff }));
+    }
+    setSelectedInvoice((current) => {
+      if (!current) return current;
+      const unroundedGrandTotal = roundMoney(current.taxableAmount + current.cgst + current.sgst + current.igst);
+      const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
+      const paymentReceived = Math.min(roundOffCalculation.roundedGrandTotal, Math.max(0, current.paymentReceived));
+      return {
+        ...current,
+        enableRoundOff,
+        roundOff: roundOffCalculation.roundOff,
+        grandTotal: roundOffCalculation.roundedGrandTotal,
+        paymentReceived,
+        balanceDue: roundMoney(Math.max(0, roundOffCalculation.roundedGrandTotal - paymentReceived)),
+      };
+    });
+  };
+
   const updateInvoicePreviewSettings = async () => {
     if (!selectedInvoice || selectedInvoice.id < 1 || previewingDraft) return;
     try {
@@ -1416,6 +1469,7 @@ export default function InvoicesPage() {
           showGstInPrint: selectedInvoice.showGstInPrint !== false,
           repeatPartyOnAllPages: selectedInvoice.repeatPartyOnAllPages === true,
           showPageNumbers: selectedInvoice.showPageNumbers !== false,
+          enableRoundOff: selectedInvoice.enableRoundOff !== false,
           letterheadSettings: calibrationSettings,
         }),
       });
@@ -1824,6 +1878,7 @@ export default function InvoicesPage() {
     "invoice"
   );
   const selectedInvoiceTemplate = getAvailableQuotationTemplate(selectedInvoice?.templateId ?? form.templateId);
+  const customShipToHeading = (selectedInvoice?.shipToLabel || "").trim() || "Ship To";
   const isSelectedInvoiceTallyGST = selectedInvoiceTemplate.layout === "tally-gst-standard";
   const isSelectedInvoiceStandardTemplate = hasStandardDocumentHeader(selectedInvoiceTemplate.id);
   const isSelectedInvoiceExecutiveDesign = ["executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedInvoiceTemplate.id);
@@ -2093,8 +2148,8 @@ export default function InvoicesPage() {
     setInvoicePdfBatch({ id, invoiceIds, index: 0, printWindow, stage: "loading" });
   };
 
-  const renderSummary = (label: string, amount: number, strong = false, layout?: string, scaled = false) => (
-    <div className={`flex items-center justify-between gap-4 ${strong ? `border-t pt-3 font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}><span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{currency(amount)}</span></div>
+  const renderSummary = (label: string, amount: number, strong = false, layout?: string, scaled = false, signed = false) => (
+    <div className={`flex items-center justify-between gap-4 ${strong ? `border-t pt-3 font-bold ${layout === "premium-dark" ? "border-slate-600 text-white" : "border-slate-200 text-slate-950"}` : `text-sm ${layout === "premium-dark" ? "text-white" : "text-slate-600"}`} ${layout === "tally-classic" ? "tabular-nums" : ""}`} style={scaled ? { fontSize: "calc(8.5pt * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" } : undefined}><span className="min-w-0">{label}</span><span className="whitespace-nowrap tabular-nums">{signed ? roundOffCurrency(amount) : currency(amount)}</span></div>
   );
 
   const templateCards = () => availableQuotationTemplates.map((template) => (
@@ -2341,7 +2396,20 @@ export default function InvoicesPage() {
 
             <section className="border-t border-slate-200 pt-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div><h3 className="text-sm font-bold">Ship To</h3><p className="mt-0.5 text-xs text-slate-500">Delivery destination for this invoice.</p></div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span aria-hidden="true" className="text-sm text-slate-400">✎</span>
+                    <input
+                      aria-label="Ship To heading"
+                      value={form.shipToLabel}
+                      onChange={(event) => setForm((current) => ({ ...current, shipToLabel: event.target.value }))}
+                      placeholder="Ship To (click to rename, e.g. MAAL DIYA, Consignee...)"
+                      className="min-w-0 rounded-md border border-slate-300 px-2 py-1 text-sm font-bold text-slate-800 hover:border-amber-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-100"
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">Click heading to rename (e.g. MAAL DIYA, Consignee, Site Address)</p>
+                  <p className="mt-0.5 text-xs text-slate-500">Delivery destination for this invoice.</p>
+                </div>
               </div>
               <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
                 <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 text-xs font-medium text-slate-600">
@@ -2583,7 +2651,7 @@ export default function InvoicesPage() {
                   )}
                 </div>
               </div>
-              <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{renderSummary("Subtotal", totals.subtotal)}{totals.discountAmount > 0 && renderSummary("Discount", -totals.discountAmount)}{form.taxMode !== "without-gst" && <div className="space-y-2 border-t border-slate-200 pt-3">{form.taxMode === "local" ? <>{renderSummary("CGST", totals.cgst)}{renderSummary("SGST", totals.sgst)}</> : renderSummary("IGST", totals.igst)}</div>}{renderSummary("Grand Total", totals.grandTotal, true)}{renderSummary("Payment Received", totals.paymentReceived)}{renderSummary("Balance Due", totals.balanceDue, true)}</div>
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">{renderSummary("Subtotal", totals.subtotal)}{totals.discountAmount > 0 && renderSummary("Discount", -totals.discountAmount)}{form.taxMode !== "without-gst" && <div className="space-y-2 border-t border-slate-200 pt-3">{form.taxMode === "local" ? <>{renderSummary("CGST", totals.cgst)}{renderSummary("SGST", totals.sgst)}</> : renderSummary("IGST", totals.igst)}</div>}<label className="flex items-center gap-2 border-t border-slate-200 pt-3 text-sm font-semibold text-slate-700"><input type="checkbox" checked={form.enableRoundOff} onChange={(event) => setForm((current) => ({ ...current, enableRoundOff: event.target.checked }))} className="h-4 w-4 rounded border-slate-300 accent-amber-500" />Round Off to Nearest ₹1 (Round Figure)</label>{renderSummary("Round Off", totals.roundOff, false, undefined, false, true)}{renderSummary("Grand Total", totals.grandTotal, true)}{renderSummary("Payment Received", totals.paymentReceived)}{renderSummary("Balance Due", totals.balanceDue, true)}</div>
             </section>
           </div>
           <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-5 py-4 sm:px-7"><button type="button" onClick={openDraftPreview} disabled={annexureUploadBusy} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">Preview</button><button type="button" onClick={() => setShowForm(false)} disabled={saving || annexureUploadBusy} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">Cancel</button><button type="submit" disabled={saving || annexureUploadBusy} className="rounded-lg bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{saving ? "Saving..." : annexureUploadBusy ? "Compressing photos..." : editingId === null ? "Save Invoice" : "Update Invoice"}</button></footer>
@@ -2628,6 +2696,8 @@ export default function InvoicesPage() {
             tallyGSTStandard={isSelectedInvoiceTallyGST}
             customLetterheadOverlay={selectedInvoiceLetterheadMode}
             hideTaxSummary={selectedInvoice.showGstInPrint === false}
+            roundOff={selectedInvoice.roundOff ?? 0}
+            shipToLabel={customShipToHeading}
             repeatPartyOnAllPages={selectedInvoice.repeatPartyOnAllPages === true}
             flattenPageOneOnlyFragments={isSelectedInvoiceStandardTemplate}
             showPageNumbers={selectedInvoice.showPageNumbers !== false}
@@ -2742,6 +2812,7 @@ export default function InvoicesPage() {
                 pincode: selectedInvoice.shipTo.pincode,
                 gstin: selectedInvoice.shipTo.gstin,
               }}
+              shipToLabel={customShipToHeading}
               placeOfSupply={selectedInvoice.billTo.state || selectedInvoice.shipTo.state}
               documentNumberLabel="Invoice No."
               documentNumber={selectedInvoice.invoiceNumber}
@@ -2765,7 +2836,7 @@ export default function InvoicesPage() {
           }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
             {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
             <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
-            <PartyPreview title="Ship To" party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
+            <PartyPreview title={customShipToHeading} party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
             </div>
           </>}
           <DocumentDescriptionBlock
@@ -2801,6 +2872,7 @@ export default function InvoicesPage() {
               cgst={selectedInvoice.cgst}
               sgst={selectedInvoice.sgst}
               igst={selectedInvoice.igst}
+              roundOff={selectedInvoice.roundOff ?? 0}
               grandTotal={selectedInvoice.grandTotal}
               paymentReceived={selectedInvoice.paymentReceived}
               balanceDue={selectedInvoice.balanceDue}
@@ -2870,6 +2942,7 @@ export default function InvoicesPage() {
                 {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout, true)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout, true)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout, true))}
+                {Math.abs(selectedInvoice.roundOff ?? 0) > 0 && renderSummary("Round Off", selectedInvoice.roundOff ?? 0, false, selectedInvoiceTemplate.layout, true, true)}
                 {renderSummary("Grand Total", selectedInvoice.grandTotal, true, selectedInvoiceTemplate.layout, true)}
                 {renderSummary("Payment Received", selectedInvoice.paymentReceived, false, selectedInvoiceTemplate.layout, true)}
                 {renderSummary("Balance Due", selectedInvoice.balanceDue, true, selectedInvoiceTemplate.layout, true)}
@@ -2971,7 +3044,7 @@ export default function InvoicesPage() {
                 </div>
               )}
             </div>
-            <button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{!previewingDraft && <button type="button" onClick={() => void updateInvoicePreviewSettings()} disabled={savingPreviewSettings} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">{savingPreviewSettings ? "Updating..." : "Update Invoice"}</button>}{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={selectedInvoice.enableRoundOff !== false} onChange={(event) => toggleInvoiceRoundOff(event.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-amber-500" />Round Off</label><button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{!previewingDraft && <button type="button" onClick={() => void updateInvoicePreviewSettings()} disabled={savingPreviewSettings} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">{savingPreviewSettings ? "Updating..." : "Update Invoice"}</button>}{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
           </footer>
         </article>
       </div>}
@@ -2989,5 +3062,5 @@ function PartyPreview({
   cleanGstin?: boolean;
 }) {
   const gstin = cleanGstin ? stripRepeatedGstinPrefix(party.gstin) : party.gstin;
-  return <div><p className="text-xs font-semibold uppercase text-slate-400">{title}</p><p className="mt-1 font-semibold">{party.name || "-"}</p>{party.companyName && <p className="text-sm text-slate-600">{party.companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
+  return <div><p className={`text-xs font-semibold text-slate-400 ${title === "Bill To" ? "uppercase" : ""}`}>{title}</p><p className="mt-1 font-semibold">{party.name || "-"}</p>{party.companyName && <p className="text-sm text-slate-600">{party.companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
 }

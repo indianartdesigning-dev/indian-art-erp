@@ -88,6 +88,22 @@ export type QuotationAnnexureFields = {
   useLetterheadOnAnnexure?: boolean;
 };
 export type InvoiceAnnexureFields = QuotationAnnexureFields;
+export type DocumentRoundOffFields = {
+  enableRoundOff?: boolean;
+  roundOff?: number;
+};
+export type DocumentShipToLabelFields = {
+  shipToLabel?: string;
+};
+
+export function calculateDocumentRoundOff(unroundedGrandTotal: number, enableRoundOff = true) {
+  const unrounded = Number.isFinite(unroundedGrandTotal) ? unroundedGrandTotal : 0;
+  const roundedGrandTotal = enableRoundOff !== false ? Math.round(unrounded) : unrounded;
+  return {
+    roundedGrandTotal,
+    roundOff: Number((roundedGrandTotal - unrounded).toFixed(2)),
+  };
+}
 export type CompanySnapshot = Omit<CompanyProfile, "active" | keyof CompanyDocumentSettings | "companySealSignature">;
 export type QuoteTemplateRecord<TItem = Record<string, unknown>> = {
   id: number;

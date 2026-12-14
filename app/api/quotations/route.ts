@@ -13,6 +13,7 @@ import {
   readQuotationSettings,
 } from "@/lib/company-data";
 import {
+  calculateDocumentRoundOff,
   isDocumentColor,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
@@ -20,6 +21,8 @@ import {
   type CompanySnapshot,
   type DocumentLetterheadSettings,
   type DocumentPartyRepeatSettings,
+  type DocumentRoundOffFields,
+  type DocumentShipToLabelFields,
   type QuoteTemplateRecord,
   type QuotationAnnexureFields,
   type QuotationAnnexurePhoto,
@@ -57,7 +60,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
   id: number;
   quotationNumber: string;
   companyId: number;
@@ -139,8 +142,15 @@ function readInvoicesForPaymentStatus(): unknown[] {
 
 function withEffectivePaymentStatus(quotation: Quotation, invoices: unknown[]): Quotation {
   const paymentStatusFromInvoice = linkedInvoiceIsPaid(quotation, invoices);
+  const enableRoundOff = quotation.enableRoundOff !== false;
+  const unroundedGrandTotal = money(quotation.taxableAmount + quotation.cgst + quotation.sgst + quotation.igst);
+  const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
   return {
     ...quotation,
+    shipToLabel: quotation.shipToLabel?.trim() || "Ship To",
+    enableRoundOff,
+    roundOff: roundOffCalculation.roundOff,
+    grandTotal: roundOffCalculation.roundedGrandTotal,
     internalRemark: quotation.internalRemark ?? "",
     paymentStatus: paymentStatusFromInvoice ? "Paid" : quotation.paymentStatus ?? "Unpaid",
     paymentStatusFromInvoice,
@@ -295,6 +305,9 @@ function normalizeQuotation(
   const cgst = taxMode === "local" ? money(totalTax / 2) : 0;
   const sgst = taxMode === "local" ? money(totalTax - cgst) : 0;
   const igst = taxMode === "interstate" ? totalTax : 0;
+  const enableRoundOff = data.enableRoundOff !== false;
+  const unroundedGrandTotal = money(taxableAmount + cgst + sgst + igst);
+  const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
   const allowedStatuses: QuotationStatus[] = ["Draft", "Sent", "Accepted", "Rejected", "Converted"];
   const status = allowedStatuses.includes(data.status as QuotationStatus)
     ? (data.status as QuotationStatus)
@@ -319,6 +332,7 @@ function normalizeQuotation(
     gstin: String(data.gstin ?? ""),
   };
   const shipToSameAsBillTo = data.shipToSameAsBillTo !== false;
+  const shipToLabel = String(data.shipToLabel ?? "").trim() || "Ship To";
 
   return {
     id,
@@ -344,6 +358,7 @@ function normalizeQuotation(
     gstin: String(data.gstin ?? "").trim().toUpperCase(),
     shipToSameAsBillTo,
     shipTo: normalizeShipTo(data.shipTo, billTo, shipToSameAsBillTo),
+    shipToLabel,
     items,
     discountPercent,
     showGstInPrint: data.showGstInPrint !== false,
@@ -360,7 +375,9 @@ function normalizeQuotation(
     cgst,
     sgst,
     igst,
-    grandTotal: money(taxableAmount + cgst + sgst + igst),
+    enableRoundOff,
+    roundOff: roundOffCalculation.roundOff,
+    grandTotal: roundOffCalculation.roundedGrandTotal,
     description: String(data.description ?? "").trim(),
     notes: String(data.notes ?? "").trim(),
     terms: sanitizeProductDescriptionHtml(String(data.terms ?? "").trim()),
@@ -467,7 +484,10 @@ export async function GET(request: Request) {
         cgst: quotation.cgst,
         sgst: quotation.sgst,
         igst: quotation.igst,
-        grandTotal: quotation.grandTotal,
+        grandTotal: calculateDocumentRoundOff(
+          money(quotation.taxableAmount + quotation.cgst + quotation.sgst + quotation.igst),
+          quotation.enableRoundOff !== false,
+        ).roundedGrandTotal,
         items: quotation.items.map((item) => ({
           productName: item.productName,
           size: item.size,
@@ -613,7 +633,13 @@ export async function PUT(request: Request) {
       if (!letterheadSettings) return NextResponse.json({ error: "Letterhead calibration settings are required." }, { status: 400 });
       const settingsError = validateDocumentLetterheadSettings(letterheadSettings, data.templateId === "custom-letterhead");
       if (settingsError) return NextResponse.json({ error: settingsError }, { status: 400 });
+      if (data.enableRoundOff !== undefined && typeof data.enableRoundOff !== "boolean") {
+        return NextResponse.json({ error: "Round Off setting must be a boolean." }, { status: 400 });
+      }
       const tableHeaderBgColor = normalizeTableHeaderBgColor(data.tableHeaderBgColor ?? quotations[index].tableHeaderBgColor);
+      const enableRoundOff = data.enableRoundOff ?? quotations[index].enableRoundOff !== false;
+      const unroundedGrandTotal = money(quotations[index].taxableAmount + quotations[index].cgst + quotations[index].sgst + quotations[index].igst);
+      const roundOffCalculation = calculateDocumentRoundOff(unroundedGrandTotal, enableRoundOff);
       const updated = {
         ...quotations[index],
         templateId: data.templateId,
@@ -626,6 +652,9 @@ export async function PUT(request: Request) {
         repeatPartyOnAllPages: data.repeatPartyOnAllPages,
         showPageNumbers: data.showPageNumbers,
         letterheadSettings,
+        enableRoundOff,
+        roundOff: roundOffCalculation.roundOff,
+        grandTotal: roundOffCalculation.roundedGrandTotal,
       };
       quotations[index] = updated;
       writeQuotations(quotations);
