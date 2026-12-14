@@ -626,7 +626,7 @@ export function DocumentItemTable({
                 aria-label="Width"
                 type="number"
                 min="0"
-                step="0.01"
+                step="any"
                 value={sizeValues.width}
                 onChange={(event) => onSizeFieldChange(item.id, "width", event.target.value)}
                 className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-base outline-none focus:border-amber-500 sm:text-sm"
@@ -637,7 +637,7 @@ export function DocumentItemTable({
                 aria-label="Height"
                 type="number"
                 min="0"
-                step="0.01"
+                step="any"
                 value={sizeValues.height}
                 onChange={(event) => onSizeFieldChange(item.id, "height", event.target.value)}
                 className="w-12 min-w-[48px] rounded-md border border-slate-300 bg-white px-1 py-1.5 text-center text-base outline-none focus:border-amber-500 sm:text-sm"
@@ -718,9 +718,9 @@ export function DocumentItemTable({
             />
           )}
         </td>;
-        case "quantity": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[68px] md:min-w-[68px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SQ.FT / QTY</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={`${inputClass} min-w-[68px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[68px] md:shrink-0`} /></td>;
-        case "rate": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[92px] md:min-w-[92px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">RATE / UNIT</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="0.01" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={`${inputClass} min-w-[92px] w-full px-2 text-base text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[92px] md:shrink-0`} /></td>;
-        case "gst": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[64px] md:min-w-[64px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">GST (%)</span><input aria-label="GST rate" type="number" min="0" max="100" step="0.01" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={`${inputClass} min-w-[64px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[64px] md:shrink-0`} /></td>;
+        case "quantity": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[68px] md:min-w-[68px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SQ.FT / QTY</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="any" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={`${inputClass} min-w-[68px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[68px] md:shrink-0`} /></td>;
+        case "rate": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[92px] md:min-w-[92px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">RATE / UNIT</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="any" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={`${inputClass} min-w-[92px] w-full px-2 text-base text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[92px] md:shrink-0`} /></td>;
+        case "gst": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[64px] md:min-w-[64px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">GST (%)</span><input aria-label="GST rate" type="number" min="0" max="100" step="any" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={`${inputClass} min-w-[64px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[64px] md:shrink-0`} /></td>;
         case "amount": return <td key={column.id} className="block min-w-0 whitespace-nowrap px-0 py-0 text-left text-base font-semibold tabular-nums md:table-cell md:px-1 md:py-2 md:text-right md:text-sm">
           <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">AMOUNT</span>
           <div className="flex flex-col items-end gap-1">
