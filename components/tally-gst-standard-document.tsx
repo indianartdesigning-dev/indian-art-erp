@@ -464,7 +464,7 @@ export function TallyGSTStandardSummary({
     ...tableHeaderStyle,
     paddingTop: "10px",
     paddingBottom: "10px",
-    fontSize: "calc(15.5px * var(--doc-scale, 1))",
+    fontSize: "calc(14.5px * var(--doc-scale, 1))",
   };
 
   return (
@@ -481,7 +481,7 @@ export function TallyGSTStandardSummary({
           {summaryRows.map(([label, amount, isGrandTotal]) => (
             <tr key={label} className={isGrandTotal ? "font-bold" : "text-[11.5px] font-semibold"}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={4} className="border border-black px-3 py-2.5 text-right text-[14px] font-extrabold uppercase tracking-wide" style={grandTotalLabelStyle}>{label}</th>
+                <th colSpan={3} className="border border-black px-3 py-2.5 text-right text-[14px] font-extrabold uppercase tracking-wide" style={grandTotalLabelStyle}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
@@ -489,7 +489,7 @@ export function TallyGSTStandardSummary({
                   <td className="border-b border-slate-300 px-2 py-0.5 text-right text-[11.5px] font-semibold" style={summaryDetailStyle}>-</td>
                 </>
               )}
-              <td className={`whitespace-nowrap border border-black text-right tabular-nums ${label === "GRAND TOTAL" ? "pr-3 pl-2 py-2.5 text-[15.5px] font-extrabold tracking-tight" : "border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
+              <td colSpan={label === "GRAND TOTAL" ? 2 : 1} className={`border border-black text-right ${label === "GRAND TOTAL" ? "overflow-visible whitespace-nowrap px-2.5 py-2.5 tabular-nums text-[14.5px] font-extrabold" : "whitespace-nowrap border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
                 {label === "Round Off"
                   ? amount > 0
                     ? `+ ${currency(amount)}`
