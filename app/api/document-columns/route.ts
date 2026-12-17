@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { readCompanies } from "@/lib/company-data";
+import { workerModuleAccessError } from "@/lib/worker-access";
 import {
   defaultDocumentColumnSettings,
   documentColumnTypes,
@@ -102,6 +103,8 @@ function validCompany(companyId: number) {
 }
 
 export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "accounts-finance");
+  if (accessError) return accessError;
   try {
     const url = new URL(request.url);
     const companyId = Number(url.searchParams.get("companyId"));
@@ -121,6 +124,8 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "accounts-finance");
+  if (accessError) return accessError;
   try {
     const settings = sanitizeSettings(await request.json());
     if (!settings) return NextResponse.json({ error: "The document column layout is invalid." }, { status: 400 });

@@ -12,12 +12,14 @@ import {
   calculateDocumentRoundOff,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
+  normalizeDocumentFontSettings,
   snapshotCompany,
   type CompanySnapshot,
   type DocumentLetterheadSettings,
   type DocumentPartyRepeatSettings,
   type DocumentRoundOffFields,
   type DocumentShipToLabelFields,
+  type DocumentFontFields,
   type InvoiceAnnexureFields,
   type QuotationAnnexurePhoto,
   validateDocumentLetterheadSettings,
@@ -29,6 +31,21 @@ import { synchronizeTrackingAfterInvoice } from "@/lib/tracking-sync";
 import { normalizeShipTo, type ShipToDetails } from "@/lib/ship-to";
 import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
 import { isQuotationTemplateId } from "@/lib/quotation-templates";
+import { getJsonReadCache, invalidateJsonReadCache } from "@/lib/json-read-cache";
+import { sessionFromRequest } from "@/lib/installation-auth";
+import { branchKeyForRecord, workerModuleAccessError } from "@/lib/worker-access";
+
+const INVOICE_CACHE_KEY = "api:invoices";
+
+function invoiceScopeAllowed(request: Request, invoice: Invoice): boolean {
+  const session = sessionFromRequest(request);
+  if (!session || session.role === "admin") return Boolean(session);
+  if (session.role !== "worker") return false;
+  const scope = session.workerScopes?.invoices;
+  if (scope?.mode !== "assigned") return true;
+  const key = branchKeyForRecord("invoices", invoice);
+  return Boolean(key && scope.branchKeys.includes(key));
+}
 
 type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | "Cancelled";
 type TaxMode = "local" | "interstate" | "without-gst";
@@ -76,7 +93,7 @@ type InvoiceItem = {
   customValues?: Record<string, string>;
 };
 
-type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & DocumentFontFields & {
   id: number;
   invoiceNumber: string;
   quotationId: number | null;
@@ -166,17 +183,20 @@ function ensureDataFile() {
 }
 
 function readInvoices(): Invoice[] {
-  ensureDataFile();
-  const contents = fs.readFileSync(dataFile, "utf-8");
-  if (!contents.trim()) return [];
-  const data: unknown = JSON.parse(contents);
-  if (!Array.isArray(data)) throw new Error("Invoice data must be an array.");
-  return data as Invoice[];
+  return getJsonReadCache(INVOICE_CACHE_KEY, 10_000, () => {
+    ensureDataFile();
+    const contents = fs.readFileSync(dataFile, "utf-8");
+    if (!contents.trim()) return [];
+    const data: unknown = JSON.parse(contents);
+    if (!Array.isArray(data)) throw new Error("Invoice data must be an array.");
+    return data as Invoice[];
+  });
 }
 
 function writeInvoices(invoices: Invoice[]) {
   ensureDataFile();
   fs.writeFileSync(dataFile, JSON.stringify(invoices, null, 2), "utf-8");
+  invalidateJsonReadCache(INVOICE_CACHE_KEY);
 }
 
 function normalizeAnnexurePhotos(photos: QuotationAnnexurePhoto[] | undefined): QuotationAnnexurePhoto[] {
@@ -203,6 +223,7 @@ function readQuotationRecords(): QuoteConversionRecord[] {
 function writeQuotationRecords(quotations: QuoteConversionRecord[]) {
   const file = path.join(dataDir, "quotations.json");
   fs.writeFileSync(file, JSON.stringify(quotations, null, 2), "utf-8");
+  invalidateJsonReadCache("api:quotations");
 }
 
 function money(value: number) {
@@ -397,6 +418,7 @@ function normalizeInvoice(
     internalRemark: String(data.internalRemark ?? "").trim(),
     templateId: String(data.templateId ?? "classic"),
     letterheadSettings: data.letterheadSettings,
+    fontSettings: normalizeDocumentFontSettings(data.fontSettings),
     tableHeaderBgColor,
     tableHeaderTextColor,
     annexurePhotos: normalizeAnnexurePhotos(data.annexurePhotos),
@@ -450,11 +472,13 @@ function validateInvoice(data: InvoiceInput) {
 }
 
 export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "invoices");
+  if (accessError) return accessError;
   try {
     const today = new Date().toISOString().slice(0, 10);
     const url = new URL(request.url);
     const companyId = Number(url.searchParams.get("companyId"));
-    const invoices = readInvoices().map((invoice) => {
+    let invoices = readInvoices().map((invoice) => {
       const overdue = invoice.dueDate < today
         && invoice.balanceDue > 0
         && invoice.status !== "Draft"
@@ -476,12 +500,13 @@ export async function GET(request: Request) {
         ...(overdue && invoice.status !== "Overdue" ? { status: "Overdue" as const } : {}),
       };
     });
+    invoices = invoices.filter((invoice) => invoiceScopeAllowed(request, invoice));
     const id = Number(url.searchParams.get("id"));
     if (Number.isInteger(id) && id > 0) {
       const invoice = invoices.find((entry) => entry.id === id);
       return invoice
-        ? NextResponse.json(invoice)
-        : NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+        ? NextResponse.json(invoice, { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } })
+        : NextResponse.json({ error: "Invoice was not found." }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     const filteredInvoices = companyId ? invoices.filter((invoice) => invoice.companyId === companyId) : invoices;
     if (url.searchParams.get("summary") === "1") {
@@ -512,7 +537,7 @@ export async function GET(request: Request) {
           quantity: item.quantity,
           unit: item.unit,
         })),
-      })));
+      })), { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } });
     }
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(filteredInvoices.map((invoice) => ({
@@ -521,9 +546,11 @@ export async function GET(request: Request) {
         letterheadSettings: undefined,
         items: undefined,
         itemSearchText: documentItemSearchText(invoice.items),
-      })));
+      })), { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } });
     }
-    return NextResponse.json(filteredInvoices);
+    return NextResponse.json(filteredInvoices, {
+      headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" },
+    });
   } catch (error) {
     console.error("Invoices GET error:", error);
     return NextResponse.json({ error: "Invoices could not be loaded." }, { status: 500 });
@@ -531,10 +558,26 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const accessError = workerModuleAccessError(request, "invoices");
+  if (accessError) return accessError;
   try {
-    const data = await request.json() as InvoiceInput;
-    const validationError = validateInvoice(data);
-    if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+    const requestData = await request.json() as InvoiceInput & { action?: string };
+    const scopeCandidate = { ...requestData, id: 0 } as unknown as Invoice;
+    if (!invoiceScopeAllowed(request, scopeCandidate)) {
+      return NextResponse.json({ error: "This invoice is outside your assigned scope." }, { status: 403 });
+    }
+    const isQuotationConversion = requestData.action === "convert";
+    const data = isQuotationConversion ? {
+      ...requestData,
+      dueDate: "",
+      items: [],
+      billTo: {},
+      shipTo: {},
+    } as InvoiceInput : requestData;
+    if (!isQuotationConversion) {
+      const validationError = validateInvoice(data);
+      if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+    }
     const quotationId = Number(data.quotationId) || null;
     const quotationRecords = quotationId ? readQuotationRecords() : null;
     const quoteIndex = quotationId ? quotationRecords!.findIndex((quote) => quote.id === quotationId) : -1;
@@ -619,10 +662,17 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "invoices");
+  if (accessError) return accessError;
   try {
     const data = await request.json() as InvoiceInput & { previewSettings?: boolean };
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid invoice ID is required." }, { status: 400 });
+    const scopedInvoice = readInvoices().find((invoice) => invoice.id === id);
+    if (!scopedInvoice) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+    if (!invoiceScopeAllowed(request, scopedInvoice)) {
+      return NextResponse.json({ error: "This invoice is outside your assigned scope." }, { status: 403 });
+    }
     if (data.previewSettings === true) {
       if (!isQuotationTemplateId(data.templateId)) {
         return NextResponse.json({ error: "Choose a valid document design." }, { status: 400 });
@@ -707,6 +757,15 @@ export async function PUT(request: Request) {
       return NextResponse.json(invoices[index]);
     }
     if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "fontSettings")) {
+      const invoices = readInvoices();
+      const index = invoices.findIndex((invoice) => invoice.id === id);
+      if (index < 0) return NextResponse.json({ error: "Invoice was not found." }, { status: 404 });
+      invoices[index] = { ...invoices[index], fontSettings: normalizeDocumentFontSettings(data.fontSettings) };
+      writeInvoices(invoices);
+      return NextResponse.json(invoices[index]);
+    }
+    if (Object.keys(data).length === 2
       && Object.hasOwn(data, "showPageNumbers")
       && typeof data.showPageNumbers === "boolean") {
       const invoices = readInvoices();
@@ -769,6 +828,8 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const accessError = workerModuleAccessError(request, "invoices");
+  if (accessError) return accessError;
   try {
     const data = await request.json() as { id?: unknown; quotationId?: unknown };
     const id = Number(data.id);
@@ -788,6 +849,9 @@ export async function DELETE(request: Request) {
             ? invoices.find((entry) => entry.invoiceNumber.toLocaleLowerCase() === String(quotation.convertedInvoiceNumber).toLocaleLowerCase())
             : undefined)
         : undefined);
+    if (invoice && !invoiceScopeAllowed(request, invoice)) {
+      return NextResponse.json({ error: "This invoice is outside your assigned scope." }, { status: 403 });
+    }
     if (!invoice) {
       if (!hasQuotationId || quotationIndex < 0 || !quotation
         || (String(quotation.status ?? "").toLowerCase() !== "converted" && !quotation.convertedInvoiceId && !quotation.convertedInvoiceNumber)) {

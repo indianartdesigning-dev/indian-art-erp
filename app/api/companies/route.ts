@@ -16,6 +16,7 @@ import {
   normalizeTableHeaderTextColor,
 } from "@/lib/company-types";
 import { readRecords } from "@/lib/accounting-store";
+import { workerModuleAccessError } from "@/lib/worker-access";
 
 type CompanyInput = Partial<CompanyProfile>;
 
@@ -147,6 +148,8 @@ function validateCompany(data: CompanyInput) {
 }
 
 export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const url = new URL(request.url);
     const companies = readCompanies();
@@ -171,6 +174,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as CompanyInput;
     const validationError = validateCompany(data);
@@ -189,6 +194,8 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as CompanyInput;
     const id = Number(data.id);
@@ -224,6 +231,8 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as { id?: unknown };
     const id = Number(data.id);

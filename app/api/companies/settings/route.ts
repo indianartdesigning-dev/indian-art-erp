@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { readCompanies, readQuotationSettings, writeQuotationSettings } from "@/lib/company-data";
 import { isQuotationTemplateId } from "@/lib/quotation-templates";
+import { workerModuleAccessError } from "@/lib/worker-access";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const companies = readCompanies();
     const settings = readQuotationSettings();
@@ -19,6 +22,8 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "companies");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as { defaultCompanyId?: unknown; defaultTemplateId?: unknown };
     const defaultCompanyId = Number(data.defaultCompanyId);

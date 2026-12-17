@@ -158,8 +158,8 @@ export function TallyGSTStandardAnnexurePage({
                   width={1200}
                   height={900}
                   unoptimized
-                  loading="eager"
-                  decoding="sync"
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-contain"
                 />
               </div>
@@ -309,65 +309,55 @@ export function TallyGSTStandardPartyBlock({
   const customShipToHeading = (shipToLabel || "").trim() || "Ship To";
 
   return (
-    <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border grid w-full max-w-full grid-cols-[55fr_45fr] border border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
-      <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
-        <div className="min-h-24 border-b border-slate-400 pb-1" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
-          <div className="flex min-w-0 items-center gap-3.5">
-            {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized loading="eager" decoding="sync" className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
-            <div className="min-w-0 flex-1 leading-snug">
-              <h2 className="mb-1 break-words text-[17px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(17px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
-              <p className="break-words text-[11px] leading-[1.38] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
-              <div className="mt-1.5 space-y-0.5 text-[11px] leading-[1.4] text-slate-900" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>
-                <div className="grid grid-cols-2 gap-x-3">
-                  <p className="min-w-0 break-words"><span className="font-bold">GSTIN:</span> {companyGstin || "-"}</p>
-                  <p className="min-w-0 break-words"><span className="font-bold">PAN:</span> {company?.pan || "-"}</p>
-                </div>
-                <div className="flex min-w-0 items-center gap-3 whitespace-nowrap">
-                  <p className="min-w-0 flex-1 truncate"><span className="font-bold">Email:</span> {company?.email || "-"}</p>
-                  <p className="shrink-0"><span className="font-bold">Mob.:</span> {company?.mobile || "-"}</p>
+    <section {...(!repeatPartyOnAllPages ? { "data-document-page-one-only": true } : {})} className="box-border w-full max-w-full border border-slate-800 text-[10px] leading-[1.25] text-slate-800" style={{ fontSize: "calc(10px * var(--doc-scale, 1))", lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
+      <div className="grid grid-cols-[55fr_45fr]">
+        <div className="border-r border-slate-800 px-4 py-1.5" style={densityPadding(6)}>
+          <div className="min-h-24" style={{ minHeight: "calc(96px * var(--doc-density, 1))" }}>
+            <div className="flex min-w-0 items-center gap-3.5">
+              {companyLogo && <Image src={companyLogo} alt={company?.companyName || "Company logo"} width={192} height={112} unoptimized loading="eager" decoding="sync" className="h-14 w-auto max-w-[90px] shrink-0 object-contain" />}
+              <div className="min-w-0 flex-1 leading-snug">
+                <h2 className="mb-1 break-words text-[17px] font-extrabold uppercase leading-tight tracking-wide text-slate-900" style={{ fontSize: "calc(17px * var(--doc-scale, 1))" }}>{company?.companyName || "Indian Art"}</h2>
+                <p className="break-words text-[11px] leading-[1.38] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>OFFICE ADDRESS: {companyAddress || "-"}</p>
+                <div className="mt-1.5 space-y-0.5 text-[11px] leading-[1.35] text-slate-900" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>
+                  <p><span className="font-bold">GSTIN:</span> {companyGstin || "-"}</p>
+                  <p><span className="font-bold">PAN:</span> {company?.pan || "-"}</p>
+                  <p><span className="font-bold">Email:</span> {company?.email || "-"}</p>
+                  <p><span className="font-bold">Mob.:</span> {company?.mobile || "-"}</p>
                 </div>
               </div>
             </div>
           </div>
         </div>
-        <div className="mt-1 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
-          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Bill To</h3>
-          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ ...densityMargin(4), fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{billTo.name || "-"}</p>
-          {billTo.companyName && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{billTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(billTo) || "-"}</p>
-          <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {billToGstin || "-"}</p>
-          <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">Place of Supply:</span> {placeOfSupply || "-"}</p>
+        <div className="px-4 py-1.5" style={densityPadding(6)}>
+          <div className="grid content-start gap-y-1 border border-slate-300 px-3 py-2" style={{ rowGap: "calc(5px * var(--doc-density, 1))" }}>
+            <div>
+              <p className="font-bold uppercase text-slate-600">{documentNumberLabel}</p>
+              <p className="mt-0.5 break-words text-[16px] font-extrabold tracking-wide text-slate-900" style={{ fontSize: "calc(16px * var(--doc-scale, 1))" }}>{documentNumber || "-"}</p>
+            </div>
+            <div className="border-t border-slate-300 pt-1">
+              <p className="font-bold text-slate-600">{documentDateLabel}</p>
+              <p className="mt-0.5 text-[12.5px] font-bold text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{documentDate || "-"}</p>
+            </div>
+            {cleanValidUntil && <p className="border-t border-slate-300 pt-1 text-[11.5px] text-slate-700"><span className="font-bold">Valid Until:</span> {cleanValidUntil}</p>}
+            {cleanReference && cleanReference !== "-" && cleanReference !== cleanValidUntil && <p className="border-t border-slate-300 pt-1 text-[11.5px] text-slate-700"><span className="font-bold">Ref.:</span> {cleanReference}</p>}
+          </div>
         </div>
       </div>
-      <div className="px-4 py-1.5" style={densityPadding(6)}>
-        <div className="grid grid-cols-2 content-start gap-x-3 gap-y-1.5 border border-slate-300 px-2 py-1.5 text-[11px] leading-[1.4]" style={{ rowGap: "calc(6px * var(--doc-density, 1))", fontSize: "calc(11px * var(--doc-scale, 1))" }}>
-          <div className="min-w-0">
-            <p className="font-semibold text-slate-600">{documentNumberLabel}</p>
-            <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{documentNumber || "-"}</p>
-          </div>
-          <div className="min-w-0">
-            <p className="font-semibold text-slate-600">{documentDateLabel}</p>
-            <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{documentDate || "-"}</p>
-          </div>
-          {cleanValidUntil && (
-            <div className="min-w-0">
-              <p className="font-semibold text-slate-600">Valid Until</p>
-              <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanValidUntil}</p>
-            </div>
-          )}
-          {cleanReference && cleanReference !== "-" && cleanReference !== cleanValidUntil && (
-            <div className="min-w-0">
-              <p className="font-semibold text-slate-600">Ref.</p>
-              <p className="break-words text-[11.5px] font-bold text-slate-900" style={{ fontSize: "calc(11.5px * var(--doc-scale, 1))" }}>{cleanReference}</p>
-            </div>
-          )}
+      <div className="grid grid-cols-2 border-t border-slate-800">
+        <div className="border-r border-slate-800 px-4 py-2" style={densityPadding(8)}>
+          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Bill To</h3>
+          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{billTo.name || billTo.companyName || "-"}</p>
+          {billTo.companyName && billTo.companyName.trim().toLocaleLowerCase() !== billTo.name.trim().toLocaleLowerCase() && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{billTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(billTo) || "-"}</p>
+          <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {billToGstin || "-"}</p>
+          <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">Place of Supply:</span> {placeOfSupply || "-"}</p>
         </div>
-        <div className="mt-1 border-t border-slate-400 pt-1" style={{ ...densityMargin(4), ...densityPadding(4) }}>
-          <h3 className="text-[10.5px] font-bold tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>{customShipToHeading}</h3>
-          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ ...densityMargin(4), fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || "-"}</p>
-          {shipTo.companyName && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{shipTo.companyName}</p>}
-          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(shipTo) || "-"}</p>
-          {shipToGstin && <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ ...densityMargin(4), fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {shipToGstin}</p>}
+        <div className="px-4 py-2" style={densityPadding(8)}>
+          <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>{customShipToHeading}</h3>
+          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || shipTo.companyName || "-"}</p>
+          {shipTo.companyName && shipTo.companyName.trim().toLocaleLowerCase() !== shipTo.name.trim().toLocaleLowerCase() && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{shipTo.companyName}</p>}
+          <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(shipTo) || "-"}</p>
+          {shipToGstin && <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {shipToGstin}</p>}
         </div>
       </div>
     </section>

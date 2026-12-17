@@ -29,6 +29,11 @@ import {
   isCustomDocumentUnit,
 } from "@/lib/document-units";
 import { formatItemSizeValue, itemSizeValues, type ItemSizeField } from "@/lib/item-size";
+import {
+  documentFontChoices,
+  type DocumentFontFamily,
+  type DocumentFontSettings,
+} from "@/lib/company-types";
 
 type ProductOption = {
   id: number;
@@ -99,6 +104,72 @@ function itemDescriptionFontStyle(item: DocumentItemValues): CSSProperties & { "
 const documentDensitySectionGap = "calc(1px * var(--doc-density, 1))";
 type ItemFontField = "headingFontSize" | "descriptionFontSize";
 
+export function DocumentFontControls({
+  value,
+  onChange,
+}: {
+  value: DocumentFontSettings;
+  onChange: (next: DocumentFontSettings) => void;
+}) {
+  const sections: Array<{ key: keyof DocumentFontSettings; label: string }> = [
+    { key: "header", label: "Header" },
+    { key: "billTo", label: "Bill To" },
+    { key: "shipTo", label: "Ship To" },
+    { key: "table", label: "Table / Items" },
+    { key: "totalsNotes", label: "Totals / Notes" },
+  ];
+  const applyFont = (key: keyof DocumentFontSettings, font: DocumentFontFamily) => {
+    onChange({ ...value, [key]: font });
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+      <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Document Fonts</span>
+      {sections.map(({ key, label }) => (
+        <label key={key} className="flex items-center gap-1 text-[10px] font-semibold text-slate-600">
+          <span>{label}</span>
+          <select
+            aria-label={`${label} font`}
+            value={value[key]}
+            onChange={(event) => applyFont(key, event.target.value as DocumentFontFamily)}
+            className="h-7 max-w-32 rounded border border-slate-300 bg-white px-1.5 text-[10px]"
+          >
+            {documentFontChoices.map((choice) => (
+              <option key={choice.value} value={choice.value}>{choice.label}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <button
+        type="button"
+        onClick={() => onChange({
+          header: value.fullDocument,
+          billTo: value.fullDocument,
+          shipTo: value.fullDocument,
+          table: value.fullDocument,
+          totalsNotes: value.fullDocument,
+          fullDocument: value.fullDocument,
+        })}
+        className="rounded-md border border-amber-400 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100"
+      >
+        Apply to All
+      </button>
+      <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-600">
+        <span>Full Document</span>
+        <select
+          aria-label="Full document font"
+          value={value.fullDocument}
+          onChange={(event) => onChange({ ...value, fullDocument: event.target.value as DocumentFontFamily })}
+          className="h-7 max-w-32 rounded border border-slate-300 bg-white px-1.5 text-[10px]"
+        >
+          {documentFontChoices.map((choice) => (
+            <option key={choice.value} value={choice.value}>{choice.label}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 export function AllItemsFontControls({
   items,
   onApplyFontSize,
@@ -165,9 +236,11 @@ export function useDocumentColumnSettings(companyId: number, documentType: Docum
         return data as DocumentColumnSettings;
       })
       .then((data) => { if (active) setSettings(data); })
-      .catch((loadError: unknown) => {
-        console.error(loadError);
-        if (active) setError(loadError instanceof Error ? loadError.message : "Column layouts could not be loaded.");
+      .catch(() => {
+        if (active) {
+          setSettings(defaultDocumentColumnSettings(companyId, documentType));
+          setError("");
+        }
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -851,7 +924,7 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
   const isNowrapColumn = (column: DocumentColumn) => ["quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
     || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
   const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1.5 py-1.5";
-  return <div className="w-full max-w-full box-border py-2" style={{ paddingBlock: "calc(8px * var(--doc-density, 1))", marginTop: documentDensitySectionGap, paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
+  return <div className="w-full max-w-full box-border py-1" style={{ paddingBlock: "calc(4px * var(--doc-density, 1))", marginTop: "0", paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
     <table className={`w-full max-w-full table-auto border-collapse ${architecturalMinimal ? "border-0" : corporateDoubleFrame ? "border-4 border-double border-slate-700" : "border border-slate-400"} ${visibleColumns.length > 8 ? "text-[10px]" : "text-xs"}`} style={{ fontFamily: layout === "elegant-gold" ? "Georgia, serif" : undefined, lineHeight: "calc(1.22 * var(--doc-scale, 1))" }}>
       <thead style={tableHeaderStyle}>
         <tr className={`text-[10.5px] font-bold uppercase tracking-wide ${architecturalMinimal ? "text-slate-700" : "text-white"}`}>

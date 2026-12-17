@@ -53,3 +53,20 @@ export function createInstallationRecoveryTransporter(settings: InstallationReco
     auth: { user: settings.user, pass: settings.pass },
   });
 }
+
+export function installationOtpMailSettings(): {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  from: string;
+  secure: boolean;
+} | null {
+  const host = process.env.INSTALLATION_SMTP_HOST?.trim();
+  const port = Number(process.env.INSTALLATION_SMTP_PORT);
+  const user = process.env.INSTALLATION_SMTP_USER?.trim();
+  const pass = process.env.INSTALLATION_SMTP_PASSWORD;
+  const from = process.env.INSTALLATION_RECOVERY_FROM?.trim() || user;
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !pass || !from) return null;
+  return { host, port, user, pass, from, secure: port === 465 };
+}

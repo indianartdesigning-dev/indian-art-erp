@@ -17,12 +17,14 @@ import {
   isDocumentColor,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
+  normalizeDocumentFontSettings,
   snapshotCompany,
   type CompanySnapshot,
   type DocumentLetterheadSettings,
   type DocumentPartyRepeatSettings,
   type DocumentRoundOffFields,
   type DocumentShipToLabelFields,
+  type DocumentFontFields,
   type QuoteTemplateRecord,
   type QuotationAnnexureFields,
   type QuotationAnnexurePhoto,
@@ -32,6 +34,21 @@ import {
 import { isQuotationTemplateId, type QuotationTemplateId } from "@/lib/quotation-templates";
 import { normalizeShipTo, type ShipToDetails, type ShipToInput } from "@/lib/ship-to";
 import { normalizeDocumentTermsFontSize, sanitizeProductDescriptionHtml } from "@/lib/product-description";
+import { getJsonReadCache, invalidateJsonReadCache } from "@/lib/json-read-cache";
+import { sessionFromRequest } from "@/lib/installation-auth";
+import { branchKeyForRecord, workerModuleAccessError } from "@/lib/worker-access";
+
+const QUOTATION_CACHE_KEY = "api:quotations";
+
+function quotationScopeAllowed(request: Request, quotation: Quotation): boolean {
+  const session = sessionFromRequest(request);
+  if (!session || session.role === "admin") return Boolean(session);
+  if (session.role !== "worker") return false;
+  const scope = session.workerScopes?.quotations;
+  if (scope?.mode !== "assigned") return true;
+  const key = branchKeyForRecord("quotations", quotation);
+  return Boolean(key && scope.branchKeys.includes(key));
+}
 
 type TaxMode = "local" | "interstate" | "without-gst";
 type QuotationStatus = "Draft" | "Sent" | "Accepted" | "Rejected" | "Converted";
@@ -60,7 +77,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & DocumentFontFields & {
   id: number;
   quotationNumber: string;
   companyId: number;
@@ -167,13 +184,14 @@ function ensureDataFile() {
 }
 
 function readQuotations(): Quotation[] {
-  ensureDataFile();
-  const contents = fs.readFileSync(dataFile, "utf-8");
-  if (!contents.trim()) return [];
-  const quotations: unknown = JSON.parse(contents);
-  if (!Array.isArray(quotations)) {
-    throw new Error("Quotation data must be an array.");
-  }
+  return getJsonReadCache(QUOTATION_CACHE_KEY, 10_000, () => {
+    ensureDataFile();
+    const contents = fs.readFileSync(dataFile, "utf-8");
+    if (!contents.trim()) return [];
+    const quotations: unknown = JSON.parse(contents);
+    if (!Array.isArray(quotations)) {
+      throw new Error("Quotation data must be an array.");
+    }
   const records = quotations as Array<Quotation & Partial<Pick<Quotation, "companyId" | "companySnapshot" | "templateId" | "shipToSameAsBillTo" | "shipTo" | "convertedInvoiceId" | "convertedInvoiceNumber">>>;
   const companies = readCompanies();
   const settings = readQuotationSettings();
@@ -199,8 +217,12 @@ function readQuotations(): Quotation[] {
       convertedInvoiceNumber: String(quotation.convertedInvoiceNumber ?? ""),
     } as Quotation;
   });
-  if (changed) writeQuotations(migrated);
-  return migrated;
+    if (changed) {
+      fs.writeFileSync(dataFile, JSON.stringify(migrated, null, 2), "utf-8");
+      invalidateJsonReadCache(QUOTATION_CACHE_KEY);
+    }
+    return migrated;
+  });
 }
 
 function readStoredQuotations(): Quotation[] {
@@ -240,6 +262,7 @@ function normalizeAnnexurePhotos(photos: QuotationAnnexurePhoto[] | undefined): 
 function writeQuotations(quotations: Quotation[]) {
   ensureDataFile();
   fs.writeFileSync(dataFile, JSON.stringify(quotations, null, 2), "utf-8");
+  invalidateJsonReadCache(QUOTATION_CACHE_KEY);
 }
 
 function money(value: number) {
@@ -341,6 +364,7 @@ function normalizeQuotation(
     companySnapshot,
     templateId,
     letterheadSettings: data.letterheadSettings,
+    fontSettings: normalizeDocumentFontSettings(data.fontSettings),
     tableHeaderBgColor,
     tableHeaderTextColor,
     quotationDate: String(data.quotationDate ?? ""),
@@ -454,19 +478,24 @@ function validateQuotation(data: QuotationInput) {
 }
 
 export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "quotations");
+  if (accessError) return accessError;
   try {
     const url = new URL(request.url);
     if (url.searchParams.get("templates") === "1") {
       return NextResponse.json(readQuoteTemplates());
     }
-    const quotations = readQuotations();
+    const quotations = readQuotations().filter((quotation) => quotationScopeAllowed(request, quotation));
     const invoices = readInvoicesForPaymentStatus();
     const id = Number(url.searchParams.get("id"));
     if (Number.isInteger(id) && id > 0) {
       const quotation = quotations.find((entry) => entry.id === id);
+      if (quotation && !quotationScopeAllowed(request, quotation)) {
+        return NextResponse.json({ error: "This quotation is outside your assigned scope." }, { status: 403 });
+      }
       return quotation
-        ? NextResponse.json(withEffectivePaymentStatus(quotation, invoices))
-        : NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+        ? NextResponse.json(withEffectivePaymentStatus(quotation, invoices), { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } })
+        : NextResponse.json({ error: "Quotation was not found." }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     if (url.searchParams.get("summary") === "1") {
       return NextResponse.json(quotations.map((quotation) => ({
@@ -498,7 +527,7 @@ export async function GET(request: Request) {
           quantity: item.quantity,
           unit: item.unit,
         })),
-      })));
+      })), { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } });
     }
     if (url.searchParams.get("compact") === "1") {
       return NextResponse.json(quotations.map((quotation) => ({
@@ -508,9 +537,11 @@ export async function GET(request: Request) {
         itemCount: quotation.items.length,
         items: undefined,
         itemSearchText: documentItemSearchText(quotation.items),
-      })));
+      })), { headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" } });
     }
-    return NextResponse.json(quotations.map((quotation) => withEffectivePaymentStatus(quotation, invoices)));
+    return NextResponse.json(quotations.map((quotation) => withEffectivePaymentStatus(quotation, invoices)), {
+      headers: { "Cache-Control": "private, max-age=5, stale-while-revalidate=30" },
+    });
   } catch (error) {
     console.error("Quotations GET error:", error);
     return NextResponse.json({ error: "Quotations could not be loaded." }, { status: 500 });
@@ -518,6 +549,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const accessError = workerModuleAccessError(request, "quotations");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as QuotationInput & {
       action?: string;
@@ -572,6 +605,13 @@ export async function POST(request: Request) {
       return NextResponse.json(template, { status: 201 });
     }
     const quotationData = data as QuotationInput;
+    const scopeCandidate = {
+      ...quotationData,
+      id: 0,
+    } as unknown as Quotation;
+    if (!quotationScopeAllowed(request, scopeCandidate)) {
+      return NextResponse.json({ error: "This quotation is outside your assigned scope." }, { status: 403 });
+    }
     if (quotationData.status === "Converted") {
       return NextResponse.json({ error: "Use Convert to Invoice to convert an accepted quotation." }, { status: 400 });
     }
@@ -611,11 +651,18 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "quotations");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as QuotationInput & { previewSettings?: boolean };
     const id = Number(data.id);
     if (!Number.isInteger(id) || id <= 0) {
       return NextResponse.json({ error: "A valid quotation ID is required." }, { status: 400 });
+    }
+    const scopedQuotation = readQuotations().find((quotation) => quotation.id === id);
+    if (!scopedQuotation) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+    if (!quotationScopeAllowed(request, scopedQuotation)) {
+      return NextResponse.json({ error: "This quotation is outside your assigned scope." }, { status: 403 });
     }
     if (data.previewSettings === true) {
       if (!isQuotationTemplateId(data.templateId)) {
@@ -692,6 +739,15 @@ export async function PUT(request: Request) {
       return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
     }
     if (Object.keys(data).length === 2
+      && Object.hasOwn(data, "fontSettings")) {
+      const quotations = readQuotations();
+      const index = quotations.findIndex((quotation) => quotation.id === id);
+      if (index < 0) return NextResponse.json({ error: "Quotation was not found." }, { status: 404 });
+      quotations[index] = { ...quotations[index], fontSettings: normalizeDocumentFontSettings(data.fontSettings) };
+      writeQuotations(quotations);
+      return NextResponse.json(withEffectivePaymentStatus(quotations[index], readInvoicesForPaymentStatus()));
+    }
+    if (Object.keys(data).length === 2
       && Object.hasOwn(data, "showPageNumbers")
       && typeof data.showPageNumbers === "boolean") {
       const quotations = readQuotations();
@@ -761,6 +817,8 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const accessError = workerModuleAccessError(request, "quotations");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as { id?: unknown; templateId?: unknown };
     if (Object.hasOwn(data, "templateId")) {

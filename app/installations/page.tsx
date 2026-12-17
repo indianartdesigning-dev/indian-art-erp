@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
+import { clearReferenceFetchCache } from "@/lib/reference-fetch-cache";
 import {
   INSTALLATION_MEDIA_FIELDS,
   type InstallationConnectivity,
@@ -409,6 +410,7 @@ export default function InstallationsPage() {
   };
 
   const signOut = async () => {
+    clearReferenceFetchCache();
     try {
       const response = await fetch("/api/auth", { method: "DELETE" });
       if (!response.ok) throw new Error("Could not sign out.");

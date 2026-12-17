@@ -9,6 +9,7 @@ import { ERP_MODULES } from "@/lib/worker-modules";
 import type { WorkerModuleId, WorkerScopes } from "@/lib/types/worker-access";
 import type { WorkChecklistItem, WorkChecklistResponse } from "@/lib/types/work-management-checklist";
 import { checklistOverdueDays, indiaDate } from "@/lib/work-management-checklist";
+import { clearReferenceFetchCache } from "@/lib/reference-fetch-cache";
 
 type WorkerSession = {
   id: string;
@@ -119,6 +120,7 @@ export default function WorkerDashboard() {
 
   const signOut = async () => {
     setSigningOut(true);
+    clearReferenceFetchCache();
     try {
       const response = await fetch("/api/auth", { method: "DELETE" });
       if (!response.ok) {

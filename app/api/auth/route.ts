@@ -14,6 +14,10 @@ import {
   verifyPin,
   verifySessionToken,
 } from "@/lib/installation-auth";
+import {
+  createInstallationRecoveryTransporter,
+  installationOtpMailSettings,
+} from "@/lib/installation-recovery-email";
 
 const SESSION_MAX_AGE = 8 * 60 * 60;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -21,6 +25,59 @@ const MAX_ATTEMPTS = 5;
 const failedAttempts = new Map<string, { count: number; resetAt: number }>();
 const dummySalt = randomBytes(16).toString("base64url");
 const dummyHash = scryptSync(randomBytes(32).toString("hex"), dummySalt, 64).toString("base64url");
+const OTP_DURATION_MS = 5 * 60 * 1000;
+const adminOtpChallenges = new Map<string, {
+  otpHash: string;
+  expiresAt: number;
+  kind: "super-owner" | "admin";
+  userId?: string;
+}>();
+
+function purgeExpiredAdminOtpChallenges(now: number): void {
+  for (const [challenge, value] of adminOtpChallenges) {
+    if (value.expiresAt <= now) adminOtpChallenges.delete(challenge);
+  }
+}
+
+async function sendAdminOtp(request: Request, kind: "super-owner" | "admin", userId?: string) {
+  const mail = installationOtpMailSettings();
+  if (!mail) return NextResponse.json({
+    error: "Admin OTP email is not configured. Configure INSTALLATION_SMTP_HOST, INSTALLATION_SMTP_PORT, INSTALLATION_SMTP_USER, INSTALLATION_SMTP_PASSWORD and INSTALLATION_RECOVERY_FROM.",
+  }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const challenge = randomBytes(24).toString("base64url");
+  adminOtpChallenges.set(challenge, {
+    otpHash: createHash("sha256").update(otp).digest("hex"),
+    expiresAt: Date.now() + OTP_DURATION_MS,
+    kind,
+    userId,
+  });
+  const transporter = createInstallationRecoveryTransporter({
+    ...mail,
+    to: "indianarterp@gmail.com",
+    publicUrl: new URL(request.url).origin,
+  });
+  try {
+    await transporter.sendMail({
+      from: mail.from,
+      to: ["indianarterp@gmail.com", "indianart.admin@gmail.com"],
+      subject: "Indian Art ERP administrator login OTP",
+      text: `Your Indian Art ERP administrator login OTP is ${otp}. It expires in 5 minutes. Do not share this code.`,
+      html: `<p>Your Indian Art ERP administrator login OTP is <strong>${otp}</strong>.</p><p>This code expires in 5 minutes. Do not share it.</p>`,
+    });
+  } catch (error) {
+    adminOtpChallenges.delete(challenge);
+    console.error("Admin OTP email could not be delivered:", error instanceof Error ? error.message : String(error));
+    return NextResponse.json({ error: "Admin OTP email could not be sent. Check mail configuration and try again." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  } finally {
+    transporter.close();
+  }
+  return NextResponse.json({
+    otpRequired: true,
+    challenge,
+    expiresInSeconds: OTP_DURATION_MS / 1000,
+  }, { headers: { "Cache-Control": "no-store" } });
+}
 
 function recordFailedAttempt(address: string, existing: { count: number; resetAt: number } | undefined, now: number): void {
   for (const [key, value] of failedAttempts) {
@@ -87,6 +144,46 @@ export async function POST(request: Request): Promise<Response> {
     } catch {
       return NextResponse.json({ error: "Enter valid sign-in details." }, { status: 400 });
     }
+    if (typeof body === "object" && body !== null && "action" in body
+      && body.action === "verifyAdminOtp" && "challenge" in body && "otp" in body) {
+      const challenge = typeof body.challenge === "string" ? body.challenge : "";
+      const otp = typeof body.otp === "string" ? body.otp.replace(/\D/g, "").slice(0, 6) : "";
+      purgeExpiredAdminOtpChallenges(Date.now());
+      const pending = adminOtpChallenges.get(challenge);
+      if (!pending || !/^\d{6}$/.test(otp)
+        || createHash("sha256").update(otp).digest("hex") !== pending.otpHash) {
+        return NextResponse.json({ error: "OTP is invalid or has expired." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
+      if (pending.expiresAt <= Date.now()) {
+        adminOtpChallenges.delete(challenge);
+        return NextResponse.json({ error: "OTP has expired. Sign in again to receive a new OTP." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
+      adminOtpChallenges.delete(challenge);
+      if (pending.kind === "super-owner") {
+        const response = NextResponse.json({
+          user: { id: "super-owner", name: "Super Owner", role: "admin", superOwner: true },
+        }, { headers: { "Cache-Control": "no-store" } });
+        response.cookies.set(INSTALLATION_SESSION_COOKIE, createSuperOwnerSessionToken(), {
+          httpOnly: true, secure: secureCookie(request), sameSite: "strict", path: "/", maxAge: SESSION_MAX_AGE,
+        });
+        return response;
+      }
+      const admin = readInstallationUsers().find((user) => user.id === pending.userId && user.role === "admin" && user.active);
+      if (!admin) return NextResponse.json({ error: "Administrator account is no longer active." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+      const response = NextResponse.json({
+        user: {
+          id: admin.id,
+          name: admin.name,
+          role: admin.role,
+          ...(admin.phone ? { phone: admin.phone } : {}),
+          ...(admin.assignedBranchIds ? { assignedBranchIds: admin.assignedBranchIds } : {}),
+        },
+      }, { headers: { "Cache-Control": "no-store" } });
+      response.cookies.set(INSTALLATION_SESSION_COOKIE, createSessionToken(admin), {
+        httpOnly: true, secure: secureCookie(request), sameSite: "strict", path: "/", maxAge: SESSION_MAX_AGE,
+      });
+      return response;
+    }
     if (typeof body === "object" && body !== null && "username" in body && "password" in body) {
       const username = typeof body.username === "string" ? body.username.trim() : "";
       const password = typeof body.password === "string" ? body.password : "";
@@ -132,17 +229,7 @@ export async function POST(request: Request): Promise<Response> {
 
     if (configuredPassword && credential && credentialLengthValid && masterPasswordMatches) {
       failedAttempts.delete(address);
-      const response = NextResponse.json({
-        user: { id: "super-owner", name: "Super Owner", role: "admin", superOwner: true },
-      });
-      response.cookies.set(INSTALLATION_SESSION_COOKIE, createSuperOwnerSessionToken(), {
-        httpOnly: true,
-        secure: secureCookie(request),
-        sameSite: "strict",
-        path: "/",
-        maxAge: SESSION_MAX_AGE,
-      });
-      return response;
+      return sendAdminOtp(request, "super-owner");
     }
 
     if (!/^\d{8,20}$/.test(credential)) {

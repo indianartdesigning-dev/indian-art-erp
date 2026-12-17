@@ -3,8 +3,15 @@
 import { useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { clearReferenceFetchCache } from "@/lib/reference-fetch-cache";
 
-type LoginResult = { user?: { role?: string; fullAccess?: boolean }; error?: string };
+type LoginResult = {
+  user?: { role?: string; fullAccess?: boolean };
+  error?: string;
+  otpRequired?: boolean;
+  challenge?: string;
+  expiresInSeconds?: number;
+};
 
 function subscribeToLocation(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -39,12 +46,30 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [recoveryCompleted, setRecoveryCompleted] = useState(false);
+  const [otpChallenge, setOtpChallenge] = useState("");
+  const [otp, setOtp] = useState("");
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    clearReferenceFetchCache();
     setSubmitting(true);
     try {
+      if (otpChallenge) {
+        const response = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "verifyAdminOtp", challenge: otpChallenge, otp }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const result = await response.json() as LoginResult;
+        if (!response.ok) throw new Error(result.error || "OTP verification failed.");
+        const role = result.user?.role;
+        if (role !== "admin") throw new Error("The verified account does not have administrator access.");
+        const next = new URLSearchParams(window.location.search).get("next") ?? "/";
+        router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
+        return;
+      }
       const response = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -53,6 +78,13 @@ export default function LoginPage() {
       });
       const result = await response.json() as LoginResult;
       if (!response.ok) throw new Error(result.error || "PIN sign-in failed.");
+      if (result.otpRequired && result.challenge) {
+        setOtpChallenge(result.challenge);
+        setOtp("");
+        setPin("");
+        setMessage(`A 6-digit OTP was sent to indianarterp@gmail.com and indianart.admin@gmail.com. Enter it below before it expires.${result.expiresInSeconds ? ` (${Math.floor(result.expiresInSeconds / 60)} minutes)` : ""}`);
+        return;
+      }
       const role = result.user?.role;
       if (role === "gsb_worker") {
         router.replace("/gsb-amc");
@@ -170,7 +202,12 @@ export default function LoginPage() {
           <button type="button" onClick={() => { setLoginMode("pin"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "pin" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Admin PIN</button>
           <button type="button" onClick={() => { setLoginMode("worker"); setError(""); }} className={`rounded-md px-3 py-2 text-sm font-semibold ${loginMode === "worker" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500"}`}>Staff ID</button>
         </div>
-        {loginMode === "pin" ? (
+        {otpChallenge ? (
+          <>
+            <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="admin-otp">Administrator OTP</label>
+            <input id="admin-otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-center text-xl tracking-[0.4em] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" placeholder="6-digit OTP" />
+          </>
+        ) : loginMode === "pin" ? (
           <label className="mt-6 block text-sm font-semibold text-slate-700" htmlFor="pin">Admin PIN</label>
         ) : loginMode === "worker" ? (
           <>
@@ -180,7 +217,7 @@ export default function LoginPage() {
             <input id="worker-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" placeholder="Password" />
           </>
         ) : null}
-        {loginMode === "pin" && (
+        {loginMode === "pin" && !otpChallenge && (
         <input
           id="pin"
           type="password"
@@ -194,7 +231,7 @@ export default function LoginPage() {
         />
         )}
         <button type="submit" disabled={submitting} className="mt-5 w-full rounded-lg bg-indigo-700 px-4 py-3 font-bold text-white hover:bg-indigo-600 disabled:opacity-60">
-          {submitting ? "Verifying…" : loginMode === "pin" ? "Sign In" : "Staff Sign In"}
+          {submitting ? "Verifying…" : otpChallenge ? "Verify OTP" : loginMode === "pin" ? "Sign In" : "Staff Sign In"}
         </button>
         {loginMode === "pin" && (
         <>

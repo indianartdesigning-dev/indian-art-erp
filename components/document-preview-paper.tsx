@@ -12,6 +12,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type CSSProperties,
 } from "react";
 import {
   DocumentItemPreviewTable,
@@ -28,11 +29,53 @@ import {
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
   type DocumentLetterheadSettings,
+  type DocumentFontSettings,
   type QuotationAnnexurePhoto,
 } from "@/lib/company-types";
 
 const annexurePhotosPerPage = 6;
 const executiveDocumentDesignStyles = `
+  [data-document-preview] {
+    font-family: var(--doc-font-full, Arial, sans-serif);
+  }
+  [data-document-preview] [data-document-font-section="header"],
+  [data-document-preview] header {
+    font-family: var(--doc-font-header, Arial, sans-serif);
+  }
+  [data-document-preview] [data-document-font-section="bill-to"] {
+    font-family: var(--doc-font-bill-to, Arial, sans-serif);
+  }
+  [data-document-preview] [data-document-font-section="ship-to"] {
+    font-family: var(--doc-font-ship-to, Arial, sans-serif);
+  }
+  [data-document-preview] table,
+  [data-document-preview] [data-document-font-section="table"] {
+    font-family: var(--doc-font-table, Arial, sans-serif);
+  }
+  [data-document-preview] [data-document-font-section="totals-notes"],
+  [data-document-preview] footer {
+    font-family: var(--doc-font-totals-notes, Arial, sans-serif);
+  }
+  [data-document-design="classic"] table { border: 1px solid #64748b !important; border-collapse: collapse !important; }
+  [data-document-design="classic"] th { border: 1px solid #64748b !important; background: #f1f5f9 !important; }
+  [data-document-design="modern"] table { border: 0 !important; border-top: 3px solid #155e75 !important; }
+  [data-document-design="modern"] th { border-bottom: 2px solid #155e75 !important; }
+  [data-document-design="modern"] tbody tr:nth-child(even) { background: #f0f9ff !important; }
+  [data-document-design="premium-dark"] table { border: 1px solid #334155 !important; }
+  [data-document-design="premium-dark"] th { background: #17212b !important; color: #f4d47c !important; }
+  [data-document-design="premium-dark"] tbody tr:nth-child(even) { background: #f8fafc !important; }
+  [data-document-design="minimal"] table { border: 0 !important; }
+  [data-document-design="minimal"] th { border-bottom: 1px solid #94a3b8 !important; background: transparent !important; }
+  [data-document-design="minimal"] td { border-bottom: 1px solid #e2e8f0 !important; }
+  [data-document-design="corporate"] table { border: 2px solid #984321 !important; }
+  [data-document-design="corporate"] th { background: #fff7ed !important; border: 1px solid #fdba74 !important; }
+  [data-document-design="bold-header"] table { border: 2px solid #263b63 !important; }
+  [data-document-design="bold-header"] th { background: #263b63 !important; color: #fff !important; }
+  [data-document-design="elegant-gold"] table { border: 1px solid #b45309 !important; }
+  [data-document-design="elegant-gold"] th { background: #fffbeb !important; color: #78350f !important; border-bottom: 2px solid #d97706 !important; }
+  [data-document-design="simple-gst"] table { border: 1px solid #17623f !important; border-collapse: separate !important; }
+  [data-document-design="simple-gst"] th { background: #dcfce7 !important; color: #14532d !important; }
+  [data-document-design="simple-gst"] tbody tr:nth-child(odd) { background: #f8fafc !important; }
   [data-document-design="royal-bank-ledger"] table {
     border: 1px solid #475569 !important;
     border-collapse: collapse !important;
@@ -87,6 +130,7 @@ type DocumentPreviewPaperProps = {
   useLetterheadOnAnnexure?: boolean;
   calibrationApiRef?: { current: DocumentPreviewCalibrationApi | null };
   isDraggingCalibrationRef?: { current: boolean };
+  fontSettings?: DocumentFontSettings;
   onPageCountChange?: (pageCount: number, contentScalePercent: number, contentDensityPercent: number, measurementVersion: number) => void;
   children: ReactNode;
 };
@@ -115,7 +159,7 @@ export function DocumentDescriptionBlock({
   return (
     <p
       data-document-page-one-only={pageOneOnly || undefined}
-      className="mt-2 mb-2.5 whitespace-pre-line text-[10.5pt] font-semibold leading-snug text-slate-900"
+      className="mt-1 mb-1 whitespace-pre-line text-[10.5pt] font-semibold leading-snug text-slate-900"
       style={{
         paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined,
         paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined,
@@ -181,6 +225,7 @@ export default function DocumentPreviewPaper({
   useLetterheadOnAnnexure = false,
   calibrationApiRef,
   isDraggingCalibrationRef,
+  fontSettings,
   onPageCountChange,
   children,
 }: DocumentPreviewPaperProps) {
@@ -268,7 +313,8 @@ export default function DocumentPreviewPaper({
   ]));
   const hasAnySize = hasAnyDocumentItemSize(items);
   const itemCount = items.length;
-  const annexurePageCount = Math.ceil(annexurePhotos.length / annexurePhotosPerPage);
+  const previewAnnexurePhotos = annexurePhotos.slice(0, 24);
+  const annexurePageCount = Math.ceil(previewAnnexurePhotos.length / annexurePhotosPerPage);
   const allAfterTable = tableIndex >= 0 ? childElements.slice(tableIndex + 1) : [];
   const repeatedFooterChild = tallyGSTStandard
     ? allAfterTable.find((child) => hasDataAttribute(child, "data-document-repeated-footer"))
@@ -750,6 +796,14 @@ export default function DocumentPreviewPaper({
       className="flex w-[210mm] flex-col gap-4 print:gap-0"
       style={{
         ...paperStyle,
+        ...({
+          "--doc-font-full": fontSettings?.fullDocument ?? "Arial",
+          "--doc-font-header": fontSettings?.header ?? "Arial",
+          "--doc-font-bill-to": fontSettings?.billTo ?? "Arial",
+          "--doc-font-ship-to": fontSettings?.shipTo ?? "Arial",
+          "--doc-font-table": fontSettings?.table ?? "Arial",
+          "--doc-font-totals-notes": fontSettings?.totalsNotes ?? "Arial",
+        } as CSSProperties),
         transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
         transformOrigin: "top left",
       }}
@@ -918,7 +972,7 @@ export default function DocumentPreviewPaper({
       {Array.from({ length: annexurePageCount }, (_, pageIndex) => (
         <TallyGSTStandardAnnexurePage
           key={`${documentNumber}-annexure-${pageIndex}`}
-          photos={annexurePhotos.slice(
+          photos={previewAnnexurePhotos.slice(
             pageIndex * annexurePhotosPerPage,
             (pageIndex + 1) * annexurePhotosPerPage,
           )}

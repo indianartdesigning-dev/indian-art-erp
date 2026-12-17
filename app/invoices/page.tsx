@@ -16,9 +16,10 @@ import {
   TallyGSTStandardTaxSummary,
 } from "@/components/tally-gst-standard-document";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { calculateDocumentRoundOff, customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type DocumentRoundOffFields, type DocumentShipToLabelFields, type InvoiceAnnexureFields, type QuotationAnnexurePhoto, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
-import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
+import { calculateDocumentRoundOff, customLetterheadDocumentSettings, defaultCompanyDocumentSettings, defaultDocumentLetterheadSettings, normalizeDocumentFontSettings, type CompanyProfile, type CompanySnapshot, type DocumentLetterheadSettings, type DocumentPartyRepeatSettings, type DocumentRoundOffFields, type DocumentShipToLabelFields, type DocumentFontFields, type DocumentFontSettings, type InvoiceAnnexureFields, type QuotationAnnexurePhoto, type QuotationSettings, validateDocumentLetterheadSettings } from "@/lib/company-types";
+import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentFontControls, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
+import { cachedReferenceFetch, invalidateReferenceFetch } from "@/lib/reference-fetch-cache";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount } from "@/lib/item-calculations";
 import { compressAnnexurePhotos } from "@/lib/annexure-photos";
@@ -120,19 +121,24 @@ type InvoiceStatus = "Draft" | "Sent" | "Paid" | "Partially Paid" | "Overdue" | 
 type InvoicePaymentFilter = "All" | "Unpaid" | "Partially Paid" | "Paid";
 type TaxMode = "local" | "interstate" | "without-gst";
 function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
-  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst", "executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(templateId);
+  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(templateId);
 }
 
 const retiredExecutiveTemplateIds: readonly string[] = [
   "architectural-minimal",
   "corporate-double-frame",
   "modern-accent-sidebar",
+  "simple-gst",
+  "elegant-gold",
+  "bold-header",
 ];
 const availableQuotationTemplates = quotationTemplates.filter(
   (template) => !retiredExecutiveTemplateIds.includes(template.id),
 );
 
 function availableTemplateId(value: unknown): QuotationTemplateId {
+  if (String(value) === "bold-header") return "classic";
+  if (String(value) === "simple-gst" || String(value) === "elegant-gold") return "classic";
   if (retiredExecutiveTemplateIds.includes(String(value))) return "executive-striped";
   return isQuotationTemplateId(value) ? value : "classic";
 }
@@ -182,7 +188,7 @@ type InvoiceItem = {
   amount: number;
   customValues?: Record<string, string>;
 };
-type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
+type Invoice = DocumentPartyRepeatSettings & InvoiceAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & DocumentFontFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -595,13 +601,28 @@ export default function InvoicesPage() {
           : [...current, fullCompany]);
         return fullCompany;
       })
+      .catch(() => {
+        const fallback = company ?? companies[0] ?? ({
+          id: companyId,
+          code: "",
+          companyName: "Indian Art",
+          legalName: "",
+          active: false,
+          ...defaultCompanyDocumentSettings(),
+        } as unknown as CompanyProfile);
+        companyAssetCache.current.set(companyId, fallback);
+        setCompanies((current) => current.some((entry) => entry.id === companyId)
+          ? current.map((entry) => entry.id === companyId ? fallback : entry)
+          : [...current, fallback]);
+        return fallback;
+      })
       .finally(() => companyAssetRequests.current.delete(companyId));
     companyAssetRequests.current.set(companyId, request);
     return request;
   }, []);
 
   const loadInvoiceDetails = useCallback(async (invoiceId: number) => {
-    const response = await fetch(`/api/invoices?id=${invoiceId}`, { cache: "no-store" });
+    const response = await fetch(`/api/invoices?id=${invoiceId}`, { cache: "no-cache" });
     const data: unknown = await response.json();
     if (!response.ok) {
       const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
@@ -692,7 +713,7 @@ export default function InvoicesPage() {
     const conversionId = Number(query.get("convertQuotationId")) || 0;
     const requestedInvoiceId = Number(query.get("invoiceId")) || 0;
     const requestedInvoiceNumber = query.get("invoiceNumber")?.trim().toLowerCase() ?? "";
-    void fetch("/api/quotations?compact=1", { cache: "no-store" }).then(async (response) => {
+    void fetch("/api/quotations?compact=1", { cache: "no-cache" }).then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Past quotation branches could not be loaded.");
       return Array.isArray(data) ? data as Array<{ clientId: number; shipTo: ShipToDetails }> : [];
@@ -706,11 +727,11 @@ export default function InvoicesPage() {
       if (active) setBranchHistoryError(historyError instanceof Error ? historyError.message : "Past quotation branches could not be loaded.");
     });
     Promise.all([
-      fetch("/api/invoices?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Invoices could not be loaded."); return Array.isArray(data) ? data as Invoice[] : []; }),
-      fetch("/api/companies?compact=1", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Companies could not be loaded."); return Array.isArray(data) ? data as CompanyProfile[] : []; }),
-      fetch("/api/clients", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Clients could not be loaded."); return Array.isArray(data) ? data as Client[] : []; }),
-      fetch("/api/products", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Products could not be loaded."); return Array.isArray(data) ? data as Product[] : []; }),
-      fetch("/api/companies/settings", { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Defaults could not be loaded."); return data as QuotationSettings; }),
+      cachedReferenceFetch<Invoice[]>("invoices:compact", "/api/invoices?compact=1"),
+      cachedReferenceFetch<CompanyProfile[]>("companies:compact", "/api/companies?compact=1"),
+      cachedReferenceFetch<Client[]>("clients:all", "/api/clients"),
+      cachedReferenceFetch<Product[]>("products:all", "/api/products"),
+      cachedReferenceFetch<QuotationSettings>("quotation-settings", "/api/companies/settings"),
       conversionId ? fetch(`/api/quotations?id=${conversionId}`, { cache: "no-store" }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Quotation could not be loaded."); return data as QuotationForConversion; }) : Promise.resolve(null as QuotationForConversion | null),
     ]).then(async ([invoiceData, companyData, clientData, productData, defaultData, quotationData]) => {
       if (!active) return;
@@ -962,7 +983,8 @@ export default function InvoicesPage() {
   };
 
   const refreshInvoices = async () => {
-    const response = await fetch("/api/invoices?compact=1", { cache: "no-store" });
+    invalidateReferenceFetch("invoices:compact");
+    const response = await fetch("/api/invoices?compact=1", { cache: "no-cache" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Invoices could not be loaded.");
     setInvoices(Array.isArray(data) ? data : []);
@@ -1191,7 +1213,33 @@ export default function InvoicesPage() {
     }
   };
 
+  const updateInvoiceDocumentFonts = async (fontSettings: DocumentFontSettings) => {
+    if (!selectedInvoice || previewingDraft) return;
+    const previous = selectedInvoice.fontSettings;
+    setSelectedInvoice({ ...selectedInvoice, fontSettings });
+    setInvoices((current) => current.map((invoice) => invoice.id === selectedInvoice.id
+      ? { ...invoice, fontSettings }
+      : invoice));
+    try {
+      const response = await fetch("/api/invoices", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedInvoice.id, fontSettings }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Document fonts could not be saved.");
+      setSelectedInvoice(data as Invoice);
+    } catch (fontError) {
+      setSelectedInvoice((current) => current ? { ...current, fontSettings: previous } : current);
+      setError(fontError instanceof Error ? fontError.message : "Document fonts could not be saved.");
+    }
+  };
+
   const openInvoiceDetails = async (invoice: Invoice) => {
+    setSelectedInvoice({ ...invoice, items: invoice.items ?? [], templateId: availableTemplateId(invoice.templateId) });
+    setLiveInvoiceCalibration(null);
+    setPreviewingDraft(false);
+    setError("");
     try {
       const fullInvoice = await loadInvoiceDetails(invoice.id);
       await loadCompanyAssets(fullInvoice.companyId);
@@ -2693,6 +2741,7 @@ export default function InvoicesPage() {
           <DocumentPreviewPaper
             kind="invoice"
             documentNumber={selectedInvoice.invoiceNumber}
+            fontSettings={normalizeDocumentFontSettings(selectedInvoice.fontSettings)}
             tallyGSTStandard={isSelectedInvoiceTallyGST}
             customLetterheadOverlay={selectedInvoiceLetterheadMode}
             hideTaxSummary={selectedInvoice.showGstInPrint === false}
@@ -2733,34 +2782,76 @@ export default function InvoicesPage() {
                 title="TAX INVOICE"
                 isInvoice
               />
-              <div data-document-page-one-only data-print-exclude className="flex justify-end gap-2 px-2 py-1">
-                <span data-print-exclude className={`rounded-full px-2 py-1 text-[10px] font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span>
-                <button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-xl leading-none text-slate-400 hover:bg-slate-100">×</button>
-              </div>
+              <div data-document-page-one-only data-print-exclude className="px-2 py-1" />
             </header>
           ) : <header
             data-document-page-header
+            data-document-font-section="header"
             className={selectedInvoiceLetterheadMode
               ? "relative h-0 border-0 p-0"
               : isSelectedInvoiceStandardTemplate
-                ? "relative border-b-2 bg-white px-5 py-4 sm:px-7"
+                ? `relative bg-white px-5 sm:px-7 ${selectedInvoiceTemplate.layout === "modern" ? "py-2" : "py-4"} ${selectedInvoiceTemplate.layout === "classic" || selectedInvoiceTemplate.layout === "modern" ? "border-b-0" : "border-b-2"}`
               : `flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : selectedInvoiceTemplate.layout === "tally-classic" ? "bg-stone-50" : "border-slate-200"}`}
             style={selectedInvoiceLetterheadMode ? undefined : isSelectedInvoiceStandardTemplate ? {
+              fontFamily: normalizeDocumentFontSettings(selectedInvoice.fontSettings).header,
               paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`,
               paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)`,
-              borderBottomColor: selectedInvoiceTemplate.accent,
+              borderBottomColor: "transparent",
               backgroundColor: "#fff",
             } : {
+              fontFamily: normalizeDocumentFontSettings(selectedInvoice.fontSettings).header,
               paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`,
               paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)`,
               backgroundColor: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accent : undefined,
               borderTop: selectedInvoiceTemplate.layout === "indian-business" ? "5px solid transparent" : selectedInvoiceTemplate.layout === "elegant-gold" ? `1px solid ${selectedInvoiceTemplate.accent}` : undefined,
               borderImage: selectedInvoiceTemplate.layout === "indian-business" ? "linear-gradient(to right,#ff9933 33%,#f8fafc 33%,#f8fafc 66%,#138808 66%) 1" : undefined,
-              borderLeft: selectedInvoiceTemplate.layout === "modern" ? `5px solid ${selectedInvoiceTemplate.accent}` : undefined,
             }}
           >
             {isSelectedInvoiceStandardTemplate ? (
-              <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
+              ["classic", "modern"].includes(selectedInvoiceTemplate.layout) ? (
+              <div data-document-page-one-only className={`flex w-full flex-col ${
+                selectedInvoiceTemplate.layout === "modern"
+                  ? "gap-1 items-start text-left"
+                  : "gap-0 items-center text-center"
+              }`}>
+                <div className={`flex flex-col ${
+                  selectedInvoiceTemplate.layout === "modern"
+                    ? "w-full items-start text-left"
+                    : "items-center text-center"
+                }`}>
+                  {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="mb-2 h-14 w-auto max-w-[120px] object-contain" />}
+                  <h1 className="break-words text-[16px] font-extrabold uppercase leading-tight tracking-wide text-slate-900">{selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</h1>
+                  <div className="mt-1 space-y-0.5 text-[11px] leading-[1.35] text-slate-700">
+                    <div>{formatCompanyAddress(selectedInvoiceCompanyDetails) || "-"}</div>
+                    <p>Mob.: {selectedInvoiceCompanyDetails?.mobile || "-"} | Email: {selectedInvoiceCompanyDetails?.email || "-"}</p>
+                    <p>GSTIN: {stripRepeatedGstinPrefix(selectedInvoiceCompanyDetails?.gstin) || "-"} | PAN: {selectedInvoiceCompanyDetails?.pan || "-"}</p>
+                  </div>
+                </div>
+              </div>
+              ) : (
+              <div data-document-page-one-only className={`grid w-full gap-4 ${
+                selectedInvoiceTemplate.layout === "modern"
+                  ? "grid-cols-[minmax(0,1.25fr)_minmax(180px,.75fr)] items-start [&>div:last-child]:text-left"
+                  : selectedInvoiceTemplate.layout === "premium-dark"
+                    ? "grid-cols-[minmax(0,1fr)_220px] items-end [&>div:last-child]:text-right"
+                    : selectedInvoiceTemplate.layout === "minimal"
+                      ? "grid-cols-[minmax(0,1.5fr)_auto] items-start [&>div:last-child]:text-right"
+                      : selectedInvoiceTemplate.layout === "indian-business"
+                        ? "grid-cols-[220px_minmax(0,1fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:last-child]:text-left"
+                        : selectedInvoiceTemplate.layout === "bold-header"
+                          ? "grid-cols-[1fr_1fr] items-center [&>div:first-child]:text-right [&>div:last-child]:text-left"
+                          : selectedInvoiceTemplate.layout === "elegant-gold"
+                            ? "grid-cols-[minmax(0,1.2fr)_minmax(210px,.8fr)] items-center [&>div:last-child]:text-right"
+                            : selectedInvoiceTemplate.layout === "simple-gst"
+                              ? "grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:first-child]:text-right"
+                              : selectedInvoiceTemplate.layout === "executive-striped"
+                                ? "grid-cols-[minmax(0,1fr)_260px] items-center [&>div:last-child]:rounded-lg [&>div:last-child]:border [&>div:last-child]:px-3 [&>div:last-child]:py-2"
+                                : selectedInvoiceTemplate.layout === "royal-bank-ledger"
+                                  ? "grid-cols-[260px_minmax(0,1fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:last-child]:text-left"
+                                  : selectedInvoiceTemplate.layout === "clean-modern-boxed"
+                                    ? "grid-cols-[1fr_1fr] items-end [&>div:last-child]:rounded-md [&>div:last-child]:bg-slate-50 [&>div:last-child]:px-3 [&>div:last-child]:py-2"
+                                    : "grid-cols-[minmax(0,1fr)_auto] items-center"
+              }`}>
                 <div className="flex min-w-0 items-center gap-3.5">
                   {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
                   <div className="min-w-0 flex-1">
@@ -2780,14 +2871,36 @@ export default function InvoicesPage() {
                   {selectedInvoice.dueDate && <p className="text-[10px] text-slate-600">Due Date: {dateLabel(selectedInvoice.dueDate)}</p>}
                 </div>
               </div>
-            ) : !selectedInvoiceLetterheadMode && <>
-              <div>
-                {!isSelectedInvoiceExecutiveDesign && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>}
-                <h2 className={`mt-1 text-xl font-bold ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full border border-slate-300 bg-white px-3 py-1 text-slate-900" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
-                <p className={`mt-1 text-sm ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full bg-white px-3 py-1 text-slate-600" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{`Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
-              </div>
-            </>}
-            <div data-document-page-one-only data-print-exclude className={`flex items-center gap-3 print:hidden ${selectedInvoiceLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`}><span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(selectedInvoice.status)}`}>{selectedInvoice.status}</span><button type="button" data-print-exclude aria-label="Close invoice preview" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button></div>
+              )
+            ) : !selectedInvoiceLetterheadMode && (
+              selectedInvoiceTemplate.layout === "elegant-gold" ? (
+                <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_minmax(210px,.55fr)] items-end gap-5 border-b-2 pb-3" style={{ borderBottomColor: selectedInvoiceTemplate.accent }}>
+                  <div className="flex min-w-0 items-start gap-3">
+                    {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[105px] object-contain" />}
+                    <div className="min-w-0">
+                      <h1 className="text-[15px] font-extrabold uppercase tracking-wide" style={{ color: selectedInvoiceTemplate.accent }}>{selectedInvoiceCompanyDetails?.companyName || "Indian Art"}</h1>
+                      <div className="mt-1 space-y-0.5 text-[9px] leading-[1.35] text-slate-700">
+                        <div>{formatCompanyAddress(selectedInvoiceCompanyDetails) || "-"}</div>
+                        <p>Mob.: {selectedInvoiceCompanyDetails?.mobile || "-"} | Email: {selectedInvoiceCompanyDetails?.email || "-"}</p>
+                        <p>GSTIN: {stripRepeatedGstinPrefix(selectedInvoiceCompanyDetails?.gstin) || "-"} | PAN: {selectedInvoiceCompanyDetails?.pan || "-"}</p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <h2 className="text-[20px] font-black uppercase tracking-[0.18em]" style={{ color: selectedInvoiceTemplate.accent }}>TAX INVOICE</h2>
+                    <p className="mt-1 text-[11px] font-bold text-slate-900">Invoice No.: {selectedInvoice.invoiceNumber}</p>
+                    <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-700">Dated: {dateLabel(selectedInvoice.invoiceDate)}{selectedInvoice.dueDate ? ` | Due Date: ${dateLabel(selectedInvoice.dueDate)}` : ""}</p>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  {!isSelectedInvoiceExecutiveDesign && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? selectedInvoiceTemplate.accentText : selectedInvoiceTemplate.accent }}>{`${selectedInvoiceCompanyDetails?.companyName || "Company"} · ${selectedInvoiceTemplate.name}`}</p>}
+                  <h2 className={`mt-1 text-xl font-bold ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full border border-slate-300 bg-white px-3 py-1 text-slate-900" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-white" : "text-slate-900"}`}>{selectedInvoice.invoiceNumber}</h2>
+                  <p className={`mt-1 text-sm ${selectedInvoiceTemplate.layout === "executive-striped" ? "inline-flex rounded-full bg-white px-3 py-1 text-slate-600" : ""} ${["premium-dark", "bold-header"].includes(selectedInvoiceTemplate.layout) ? "text-slate-200" : "text-slate-500"}`}>{`Invoice ${dateLabel(selectedInvoice.invoiceDate)}${selectedInvoice.dueDate ? ` · Due ${dateLabel(selectedInvoice.dueDate)}` : ""}`}</p>
+                </div>
+              )
+            )}
+            <div data-document-page-one-only data-print-exclude className={`print:hidden ${selectedInvoiceLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`} />
           </header>}
           {isSelectedInvoiceTallyGST ? (
             <TallyGSTStandardPartyBlock
@@ -2825,18 +2938,48 @@ export default function InvoicesPage() {
               <h2 className="text-[11px] font-bold tracking-tight">{selectedInvoice.invoiceNumber}</h2>
               <p className="mt-0.5 text-[10px] text-slate-600">Issued {dateLabel(selectedInvoice.invoiceDate)}</p>
             </div>}
-            <div {...(selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedInvoiceLetterheadMode ? "pt-0 pb-5" : "py-5"} sm:grid-cols-2 ${selectedInvoiceLetterheadMode || isSelectedInvoiceStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+            <div {...(selectedInvoice.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedInvoiceLetterheadMode ? "pt-0 pb-5" : selectedInvoiceTemplate.layout === "modern" ? "py-2.5" : "py-5"} sm:grid-cols-2 ${selectedInvoiceLetterheadMode || isSelectedInvoiceStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
             selectedInvoiceTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             ["simple-gst", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedInvoiceTemplate.id) ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
             selectedInvoiceTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
             selectedInvoiceTemplate.layout === "bold-header" ? "border-t-4 [&>div]:border-l-2 [&>div]:pl-3" :
-            selectedInvoiceTemplate.layout === "modern" ? "[&>div]:border-l-2 [&>div]:pl-3" :
+            selectedInvoiceTemplate.layout === "modern" ? "" :
             selectedInvoiceTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
             ""
-          }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
+          }`} style={{ paddingTop: selectedInvoiceTemplate.layout === "modern" ? "calc(1px * var(--doc-density, 1))" : selectedInvoiceTemplate.layout === "classic" ? "calc(0px * var(--doc-density, 1))" : undefined, paddingBottom: selectedInvoiceTemplate.layout === "modern" ? "calc(8px * var(--doc-density, 1))" : undefined, paddingLeft: `var(--doc-left-padding-mm, ${selectedInvoiceHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedInvoiceRightMarginMm}mm)` }}>
+            {selectedInvoiceTemplate.layout === "modern" && (
+              <div data-document-page-one-only className="col-span-full grid grid-cols-2 items-center py-0.5">
+                <p className="text-left text-[11px] text-slate-700">
+                  <span className="font-bold text-slate-500">Invoice No.:</span>{" "}
+                  <span className="font-extrabold text-slate-900">{selectedInvoice.invoiceNumber}</span>
+                </p>
+                <p className="text-right whitespace-nowrap text-[11px] text-slate-700">
+                  <span className="font-bold text-slate-500">Dated:</span>{" "}
+                  <span className="font-bold text-slate-900">{dateLabel(selectedInvoice.invoiceDate)}</span>
+                  {selectedInvoice.dueDate && (
+                    <>{` | `}<span className="font-bold text-slate-500">Due Date:</span>{" "}<span className="font-bold text-slate-900">{dateLabel(selectedInvoice.dueDate)}</span></>
+                  )}
+                </p>
+              </div>
+            )}
+            {selectedInvoiceTemplate.layout === "classic" && (
+              <div data-document-page-one-only className="col-span-full grid grid-cols-2 items-center border-t-2 border-b-2 py-1" style={{ borderColor: selectedInvoiceTemplate.accent }}>
+                <p className="text-left text-[11px] text-slate-700">
+                  <span className="font-bold text-slate-500">Invoice No.:</span>{" "}
+                  <span className="font-extrabold text-slate-900">{selectedInvoice.invoiceNumber}</span>
+                </p>
+                <p className="text-right whitespace-nowrap text-[11px] text-slate-700">
+                  <span className="font-bold text-slate-500">Dated:</span>{" "}
+                  <span className="font-bold text-slate-900">{dateLabel(selectedInvoice.invoiceDate)}</span>
+                  {selectedInvoice.dueDate && (
+                    <>{` | `}<span className="font-bold text-slate-500">Due Date:</span>{" "}<span className="font-bold text-slate-900">{dateLabel(selectedInvoice.dueDate)}</span></>
+                  )}
+                </p>
+              </div>
+            )}
             {!selectedInvoiceLetterheadMode && !isSelectedInvoiceStandardTemplate && <div><p className="text-xs font-semibold uppercase text-slate-400">Issued by</p><div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedInvoiceCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<strong>{selectedInvoiceCompanyDetails?.companyName}</strong></div>{selectedInvoiceCompanyDetails?.legalName && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.legalName}</p>}{selectedInvoiceCompanyDetails?.taglineBusinessType && <p className="mt-1 text-sm text-slate-600">{selectedInvoiceCompanyDetails.taglineBusinessType}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedInvoiceCompanyDetails?.officeAddress, selectedInvoiceCompanyDetails?.city, selectedInvoiceCompanyDetails?.state, selectedInvoiceCompanyDetails?.pincode].filter(Boolean).join(", ")}</p><p className="mt-1 text-xs text-slate-500">{[selectedInvoiceCompanyDetails?.mobile, selectedInvoiceCompanyDetails?.alternateMobile, selectedInvoiceCompanyDetails?.email, selectedInvoiceCompanyDetails?.website, selectedInvoiceCompanyDetails?.gstin ? `GSTIN ${selectedInvoiceCompanyDetails.gstin}` : "", selectedInvoiceCompanyDetails?.pan ? `PAN ${selectedInvoiceCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p></div>}
-            <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
-            <PartyPreview title={customShipToHeading} party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} />
+            <PartyPreview title="Bill To" party={selectedInvoice.billTo} cleanGstin={isSelectedInvoiceStandardTemplate} fontFamily={normalizeDocumentFontSettings(selectedInvoice.fontSettings).billTo} />
+            <PartyPreview title={customShipToHeading} party={selectedInvoice.shipTo} cleanGstin={isSelectedInvoiceStandardTemplate} fontFamily={normalizeDocumentFontSettings(selectedInvoice.fontSettings).shipTo} />
             </div>
           </>}
           <DocumentDescriptionBlock
@@ -2933,7 +3076,7 @@ export default function InvoicesPage() {
                 selectedInvoiceTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
                 selectedInvoiceTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
                 selectedInvoiceTemplate.layout === "simple-gst" ? "rounded-none border-2 border-slate-300 bg-white" :
-                selectedInvoiceTemplate.layout === "modern" ? "rounded-none border-l-4 bg-white" :
+                selectedInvoiceTemplate.layout === "modern" ? "rounded-none bg-white" :
                 selectedInvoiceTemplate.layout === "bold-header" ? "rounded-none border-2 bg-slate-50" :
                 selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                 "rounded-lg bg-slate-50"
@@ -3044,6 +3187,12 @@ export default function InvoicesPage() {
                 </div>
               )}
             </div>
+            {!previewingDraft && (
+              <DocumentFontControls
+                value={normalizeDocumentFontSettings(selectedInvoice.fontSettings)}
+                onChange={(next) => void updateInvoiceDocumentFonts(next)}
+              />
+            )}
             <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={selectedInvoice.enableRoundOff !== false} onChange={(event) => toggleInvoiceRoundOff(event.target.checked)} className="h-4 w-4 rounded border-slate-300 accent-amber-500" />Round Off</label><button type="button" onClick={() => void downloadInvoiceDocument(selectedInvoice)} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300">Save as PDF</button><button type="button" onClick={() => void printInvoiceDocument(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Print</button>{!previewingDraft && <button type="button" onClick={() => void updateInvoicePreviewSettings()} disabled={savingPreviewSettings} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60">{savingPreviewSettings ? "Updating..." : "Update Invoice"}</button>}{previewingDraft ? <button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Return to Editor</button> : <><button type="button" onClick={() => duplicateInvoice(selectedInvoice)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Duplicate</button><button type="button" onClick={() => openEditInvoice(selectedInvoice)} className="rounded-lg border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-700">Edit Invoice</button></>}<button type="button" onClick={() => { setSelectedInvoice(null); setPreviewingDraft(false); setLiveInvoiceCalibration(null); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">Close</button>
           </footer>
         </article>
@@ -3056,11 +3205,17 @@ function PartyPreview({
   title,
   party,
   cleanGstin = false,
+  fontFamily,
 }: {
   title: string;
   party: PartyDetails | ShipToDetails;
   cleanGstin?: boolean;
+  fontFamily?: string;
 }) {
   const gstin = cleanGstin ? stripRepeatedGstinPrefix(party.gstin) : party.gstin;
-  return <div><p className={`text-xs font-semibold text-slate-400 ${title === "Bill To" ? "uppercase" : ""}`}>{title}</p><p className="mt-1 font-semibold">{party.name || "-"}</p>{party.companyName && <p className="text-sm text-slate-600">{party.companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
+  const companyName = party.companyName?.trim();
+  const partyName = party.name?.trim();
+  const showCompanyName = Boolean(companyName
+    && companyName.toLocaleLowerCase() !== partyName.toLocaleLowerCase());
+  return <div style={{ fontFamily }}><p className={`text-xs font-semibold text-slate-400 ${title === "Bill To" ? "uppercase" : ""}`}>{title}</p><p className="mt-1 font-semibold">{partyName || companyName || "-"}</p>{showCompanyName && <p className="text-sm text-slate-600">{companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
 }

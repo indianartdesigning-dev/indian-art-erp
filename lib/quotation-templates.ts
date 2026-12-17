@@ -40,17 +40,9 @@ export const quotationTemplates = [
     layout: "indian-business",
   },
   {
-    id: "bold-header",
-    name: "Bold Header",
-    description: "A high-contrast title bar that makes the quote easy to scan.",
-    accent: "#263b63",
-    accentText: "#ffffff",
-    layout: "bold-header",
-  },
-  {
     id: "elegant-gold",
     name: "Elegant Gold",
-    description: "Restrained gold accents for polished client proposals.",
+    description: "Legacy restrained gold proposal format.",
     accent: "#8b6a27",
     accentText: "#fffaf0",
     layout: "elegant-gold",
@@ -58,10 +50,18 @@ export const quotationTemplates = [
   {
     id: "simple-gst",
     name: "Simple GST Quote",
-    description: "A straightforward tax-first layout with clearly separated GST.",
+    description: "Legacy simple GST proposal format.",
     accent: "#17623f",
     accentText: "#ffffff",
     layout: "simple-gst",
+  },
+  {
+    id: "bold-header",
+    name: "Bold Header",
+    description: "Legacy bold header proposal format.",
+    accent: "#263b63",
+    accentText: "#ffffff",
+    layout: "bold-header",
   },
   {
     id: "tally-classic",

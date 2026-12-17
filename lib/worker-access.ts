@@ -146,6 +146,16 @@ export function branchKeyForRecord(moduleId: WorkerModuleId, value: unknown): st
     const location = typeof record.workLocation === "string" ? record.workLocation : "";
     return location ? `final-work-records:${normalizedKey(`${company}|${location}`)}` : "";
   }
+  if (moduleId === "quotations" || moduleId === "invoices") {
+    const companyId = typeof record.companyId === "number" ? String(record.companyId) : "";
+    const clientId = typeof record.clientId === "number"
+      ? String(record.clientId)
+      : typeof record.billTo === "object" && record.billTo !== null && "clientId" in record.billTo
+        ? String((record.billTo as { clientId?: unknown }).clientId ?? "")
+        : "";
+    if (!companyId && !clientId) return "";
+    return `${moduleId}:${normalizedKey(`${companyId}|${clientId}`)}`;
+  }
   return "";
 }
 

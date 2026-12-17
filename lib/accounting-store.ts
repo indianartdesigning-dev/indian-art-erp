@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
+import { invalidateJsonReadCache } from "@/lib/json-read-cache";
 
 const dataDir = process.env.TRUST_CORE_DATA_DIR
   ? path.resolve(process.env.TRUST_CORE_DATA_DIR)
@@ -79,4 +80,6 @@ export function writeRecords<T>(fileName: string, records: T[]) {
   const temporaryFile = `${file}.${process.pid}.${randomUUID()}.tmp`;
   fs.writeFileSync(temporaryFile, JSON.stringify(records, null, 2), "utf-8");
   fs.renameSync(temporaryFile, file);
+  if (fileName === "quotations.json") invalidateJsonReadCache("api:quotations");
+  if (fileName === "invoices.json") invalidateJsonReadCache("api:invoices");
 }

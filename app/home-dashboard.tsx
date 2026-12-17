@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import WorkerManagementPanel from "@/app/components/worker-management-panel";
 import { ERP_MODULES } from "@/lib/worker-modules";
 import JarvisAssistant from "@/app/components/jarvis-assistant";
+import { clearReferenceFetchCache } from "@/lib/reference-fetch-cache";
 
 const financeModuleIds = [
   "accounts-finance",
@@ -119,6 +120,7 @@ export default function HomeDashboard() {
 
   const signOut = async () => {
     setSigningOut(true);
+    clearReferenceFetchCache();
     try {
       const response = await fetch("/api/auth", { method: "DELETE" });
       if (!response.ok) {

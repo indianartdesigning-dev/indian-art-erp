@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
+import { clearReferenceFetchCache } from "@/lib/reference-fetch-cache";
 import {
   GSB_SLA_RESPONSE_MATRIX,
   type AmcYearStatus,
@@ -327,6 +328,7 @@ function WorkerFieldPortal({
 
   const signOut = async () => {
     setError("");
+    clearReferenceFetchCache();
     try {
       const response = await fetch("/api/auth", { method: "DELETE" });
       const result: unknown = await response.json();

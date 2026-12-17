@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readRecords, writeRecords } from "@/lib/accounting-store";
+import { workerModuleAccessError } from "@/lib/worker-access";
 
 type Product = {
   id: number;
@@ -28,7 +29,9 @@ function writeProducts(products: Product[]) {
 // GET - Load all products
 // ========================================
 
-export async function GET() {
+export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "products");
+  if (accessError) return accessError;
   try {
     const products = readProducts();
 
@@ -52,6 +55,8 @@ export async function GET() {
 // ========================================
 
 export async function POST(request: Request) {
+  const accessError = workerModuleAccessError(request, "products");
+  if (accessError) return accessError;
   try {
     const data = await request.json();
     const unit = String(data.unit ?? "").trim();
@@ -120,6 +125,8 @@ export async function POST(request: Request) {
 // ========================================
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "products");
+  if (accessError) return accessError;
   try {
     const data = await request.json();
     const unit = String(data.unit ?? "").trim();
@@ -221,6 +228,8 @@ export async function PUT(request: Request) {
 // ========================================
 
 export async function DELETE(request: Request) {
+  const accessError = workerModuleAccessError(request, "products");
+  if (accessError) return accessError;
   try {
     const data = await request.json();
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { uniqueShipToBranches, type ShipToDetails } from "@/lib/ship-to";
+import { workerModuleAccessError } from "@/lib/worker-access";
 
 type Client = {
   id: number;
@@ -135,7 +136,9 @@ function writeClients(clients: Client[]) {
 }
 
 // GET - Load all clients
-export async function GET() {
+export async function GET(request: Request) {
+  const accessError = workerModuleAccessError(request, "clients");
+  if (accessError) return accessError;
   try {
     const clients = readClients();
 
@@ -152,6 +155,8 @@ export async function GET() {
 
 // POST - Add new client
 export async function POST(request: Request) {
+  const accessError = workerModuleAccessError(request, "clients");
+  if (accessError) return accessError;
   try {
     const data = await request.json();
 
@@ -191,6 +196,8 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const accessError = workerModuleAccessError(request, "clients");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as ClientInput;
     const id = Number(data.id);
@@ -228,6 +235,8 @@ export async function PUT(request: Request) {
 
 // DELETE - Permanently delete client
 export async function DELETE(request: Request) {
+  const accessError = workerModuleAccessError(request, "clients");
+  if (accessError) return accessError;
   try {
     const data = (await request.json()) as { id?: unknown };
     const id = Number(data.id);

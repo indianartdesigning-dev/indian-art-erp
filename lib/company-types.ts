@@ -96,6 +96,68 @@ export type DocumentShipToLabelFields = {
   shipToLabel?: string;
 };
 
+export type DocumentFontFamily =
+  | "Times New Roman"
+  | "Comic Sans MS"
+  | "Arial"
+  | "Helvetica"
+  | "Georgia"
+  | "Verdana"
+  | "system-ui";
+
+export type DocumentFontSettings = {
+  header: DocumentFontFamily;
+  billTo: DocumentFontFamily;
+  shipTo: DocumentFontFamily;
+  table: DocumentFontFamily;
+  totalsNotes: DocumentFontFamily;
+  fullDocument: DocumentFontFamily;
+};
+
+export type DocumentFontFields = {
+  fontSettings?: DocumentFontSettings;
+};
+
+export const documentFontChoices: Array<{ label: string; value: DocumentFontFamily }> = [
+  { label: "Times New Roman", value: "Times New Roman" },
+  { label: "Comic Sans MS", value: "Comic Sans MS" },
+  { label: "Arial", value: "Arial" },
+  { label: "Helvetica", value: "Helvetica" },
+  { label: "Georgia", value: "Georgia" },
+  { label: "Verdana", value: "Verdana" },
+  { label: "Clean System", value: "system-ui" },
+];
+
+export function defaultDocumentFontSettings(): DocumentFontSettings {
+  return {
+    header: "Arial",
+    billTo: "Arial",
+    shipTo: "Arial",
+    table: "Arial",
+    totalsNotes: "Arial",
+    fullDocument: "Arial",
+  };
+}
+
+export function normalizeDocumentFontSettings(value: unknown): DocumentFontSettings {
+  const defaults = defaultDocumentFontSettings();
+  if (!value || typeof value !== "object") return defaults;
+  const candidate = value as Partial<DocumentFontSettings>;
+  const allowed = new Set<DocumentFontFamily>(documentFontChoices.map((choice) => choice.value));
+  const normalize = (font: unknown, fallback: DocumentFontFamily) =>
+    typeof font === "string" && allowed.has(font as DocumentFontFamily)
+      ? font as DocumentFontFamily
+      : fallback;
+  return {
+    header: normalize(candidate.header, defaults.header),
+    billTo: normalize(candidate.billTo, defaults.billTo),
+    shipTo: normalize(candidate.shipTo, defaults.shipTo),
+    table: normalize(candidate.table, defaults.table),
+    totalsNotes: normalize(candidate.totalsNotes, defaults.totalsNotes),
+    fullDocument: normalize(candidate.fullDocument, defaults.fullDocument),
+  };
+}
+
 export function calculateDocumentRoundOff(unroundedGrandTotal: number, enableRoundOff = true) {
   const unrounded = Number.isFinite(unroundedGrandTotal) ? unroundedGrandTotal : 0;
   const roundedGrandTotal = enableRoundOff !== false ? Math.round(unrounded) : unrounded;

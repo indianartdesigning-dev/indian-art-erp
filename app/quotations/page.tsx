@@ -22,6 +22,8 @@ import {
   customLetterheadDocumentSettings,
   defaultCompanyDocumentSettings,
   defaultDocumentLetterheadSettings,
+  defaultDocumentFontSettings,
+  normalizeDocumentFontSettings,
   snapshotCompany,
   type CompanyProfile,
   type CompanySnapshot,
@@ -29,6 +31,8 @@ import {
   type DocumentPartyRepeatSettings,
   type DocumentRoundOffFields,
   type DocumentShipToLabelFields,
+  type DocumentFontFields,
+  type DocumentFontSettings,
   type QuoteTemplateRecord,
   type QuotationAnnexureFields,
   type QuotationAnnexurePhoto,
@@ -36,8 +40,9 @@ import {
   type QuotationTemplateFields,
   validateDocumentLetterheadSettings,
 } from "@/lib/company-types";
-import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
+import { AllItemsFontControls, DocumentColumnSettingsButton, DocumentFontControls, DocumentItemPreviewTable, DocumentItemTable, useDocumentColumnSettings } from "@/components/document-column-settings";
 import { activeDocumentColumnLayout } from "@/lib/document-columns";
+import { cachedReferenceFetch, invalidateReferenceFetch } from "@/lib/reference-fetch-cache";
 import { nextDocumentNumber } from "@/lib/document-numbering";
 import { allocateDiscountAmounts, grossItemAmount, roundItemAmount } from "@/lib/item-calculations";
 import { compressAnnexurePhotos } from "@/lib/annexure-photos";
@@ -122,19 +127,24 @@ function quoteTemplatePdfFilename(templateName: string) {
 }
 
 function hasStandardDocumentHeader(templateId: QuotationTemplateId) {
-  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "elegant-gold", "simple-gst", "executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(templateId);
+  return ["classic", "modern", "premium-dark", "minimal", "corporate", "bold-header", "executive-striped", "royal-bank-ledger", "clean-modern-boxed"].includes(templateId);
 }
 
 const retiredExecutiveTemplateIds: readonly string[] = [
   "architectural-minimal",
   "corporate-double-frame",
   "modern-accent-sidebar",
+  "simple-gst",
+  "elegant-gold",
+  "bold-header",
 ];
 const availableQuotationTemplates = quotationTemplates.filter(
   (template) => !retiredExecutiveTemplateIds.includes(template.id),
 );
 
 function availableTemplateId(value: unknown): QuotationTemplateId {
+  if (String(value) === "bold-header") return "classic";
+  if (String(value) === "simple-gst" || String(value) === "elegant-gold") return "classic";
   if (retiredExecutiveTemplateIds.includes(String(value))) return "executive-striped";
   return isQuotationTemplateId(value) ? value : "classic";
 }
@@ -166,7 +176,7 @@ type QuotationItem = {
   customValues?: Record<string, string>;
 };
 
-type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & {
+type Quotation = DocumentPartyRepeatSettings & QuotationTemplateFields & QuotationAnnexureFields & DocumentRoundOffFields & DocumentShipToLabelFields & DocumentFontFields & {
   id: number;
   createdAt?: string;
   updatedAt?: string;
@@ -590,13 +600,28 @@ export default function QuotationsPage() {
           : [...current, fullCompany]);
         return fullCompany;
       })
+      .catch(() => {
+        const fallback = company ?? companies[0] ?? ({
+          id: companyId,
+          code: "",
+          companyName: "Indian Art",
+          legalName: "",
+          active: false,
+          ...defaultCompanyDocumentSettings(),
+        } as unknown as CompanyProfile);
+        companyAssetsLoaded.current.add(companyId);
+        setCompanies((current) => current.some((entry) => entry.id === companyId)
+          ? current.map((entry) => entry.id === companyId ? fallback : entry)
+          : [...current, fallback]);
+        return fallback;
+      })
       .finally(() => companyAssetRequests.current.delete(companyId));
     companyAssetRequests.current.set(companyId, request);
     return request;
   }, [companies]);
 
   const loadQuotationDetails = useCallback(async (quotationId: number) => {
-    const response = await fetch(`/api/quotations?id=${quotationId}`, { cache: "no-store" });
+    const response = await fetch(`/api/quotations?id=${quotationId}`, { cache: "no-cache" });
     const data: unknown = await response.json();
     if (!response.ok) {
       const reason = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
@@ -681,7 +706,7 @@ export default function QuotationsPage() {
     const requestedQuotationId = typeof window === "undefined"
       ? 0
       : Number(new URLSearchParams(window.location.search).get("quotationId")) || 0;
-    void fetch("/api/invoices?compact=1", { cache: "no-store" }).then(async (response) => {
+    void fetch("/api/invoices?compact=1", { cache: "no-cache" }).then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Past invoice branches could not be loaded.");
       return Array.isArray(data) ? data as Array<{ clientId: number; shipTo: ShipToDetails }> : [];
@@ -695,31 +720,11 @@ export default function QuotationsPage() {
       if (active) setBranchHistoryError(historyError instanceof Error ? historyError.message : "Past invoice branches could not be loaded.");
     });
     Promise.all([
-      fetch("/api/quotations?compact=1", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
-        return Array.isArray(data) ? data as Quotation[] : [];
-      }),
-      fetch("/api/clients", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Clients could not be loaded.");
-        return Array.isArray(data) ? data as Client[] : [];
-      }),
-      fetch("/api/products", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Products could not be loaded.");
-        return Array.isArray(data) ? data as Product[] : [];
-      }),
-      fetch("/api/companies?compact=1", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Companies could not be loaded.");
-        return Array.isArray(data) ? data as CompanyProfile[] : [];
-      }),
-      fetch("/api/companies/settings", { cache: "no-store" }).then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Quotation defaults could not be loaded.");
-        return data as QuotationSettings;
-      }),
+      cachedReferenceFetch<Quotation[]>("quotations:compact", "/api/quotations?compact=1"),
+      cachedReferenceFetch<Client[]>("clients:all", "/api/clients"),
+      cachedReferenceFetch<Product[]>("products:all", "/api/products"),
+      cachedReferenceFetch<CompanyProfile[]>("companies:compact", "/api/companies?compact=1"),
+      cachedReferenceFetch<QuotationSettings>("quotation-settings", "/api/companies/settings"),
     ]).then(async ([quotationData, clientData, productData, companyData, settingsData]) => {
       if (active) {
         setQuotations(quotationData);
@@ -1075,7 +1080,8 @@ export default function QuotationsPage() {
   const someFilteredQuotationsSelected = filteredQuotations.some((quotation) => selectedQuotationIds.includes(quotation.id));
 
   const refreshQuotations = async () => {
-    const response = await fetch("/api/quotations?compact=1", { cache: "no-store" });
+    invalidateReferenceFetch("quotations:compact");
+    const response = await fetch("/api/quotations?compact=1", { cache: "no-cache" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Quotations could not be loaded.");
     setQuotations(Array.isArray(data) ? data : []);
@@ -1148,7 +1154,32 @@ export default function QuotationsPage() {
     }
   };
 
+  const updateQuotationDocumentFonts = async (fontSettings: DocumentFontSettings) => {
+    if (!selectedQuotation || selectedQuotation.id < 0) return;
+    const previous = selectedQuotation.fontSettings;
+    setSelectedQuotation({ ...selectedQuotation, fontSettings });
+    setQuotations((current) => current.map((quotation) => quotation.id === selectedQuotation.id
+      ? { ...quotation, fontSettings }
+      : quotation));
+    try {
+      const response = await fetch("/api/quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedQuotation.id, fontSettings }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Document fonts could not be saved.");
+      setSelectedQuotation(data as Quotation);
+    } catch (fontError) {
+      setSelectedQuotation((current) => current ? { ...current, fontSettings: previous } : current);
+      setError(fontError instanceof Error ? fontError.message : "Document fonts could not be saved.");
+    }
+  };
+
   const openQuotationDetails = async (quotation: Quotation) => {
+    setSelectedQuotation({ ...quotation, items: quotation.items ?? [], templateId: availableTemplateId(quotation.templateId) });
+    setLiveQuotationCalibration(null);
+    setError("");
     try {
       const fullQuotation = await loadQuotationDetails(quotation.id);
       await loadCompanyAssets(fullQuotation.companyId);
@@ -1215,75 +1246,37 @@ export default function QuotationsPage() {
       return;
     }
 
-    const client = clients.find((entry) => entry.id === quotation.clientId);
     try {
       setConvertingQuotationId(quotation.id);
       setError("");
-      const fullQuotation = await loadQuotationDetails(quotation.id);
       const response = await fetch("/api/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          action: "convert",
           quotationId: quotation.id,
-          quotationNumber: quotation.quotationNumber,
           invoiceDate: today(),
-          dueDate: "",
           companyId: quotation.companyId,
-          companySnapshot: fullQuotation.companySnapshot,
-          clientId: fullQuotation.clientId,
-          billTo: {
-            name: fullQuotation.clientName,
-            companyName: fullQuotation.companyName,
-            contactPerson: fullQuotation.contactPerson,
-            mobile: fullQuotation.mobile,
-            email: fullQuotation.email,
-            address: fullQuotation.billingAddress,
-            city: fullQuotation.city,
-            state: fullQuotation.state,
-            pincode: fullQuotation.pincode,
-            gstin: fullQuotation.gstin,
-          },
-          shipToSameAsBillTo: fullQuotation.shipToSameAsBillTo,
-          shipTo: {
-            ...fullQuotation.shipTo,
-            email: fullQuotation.shipToSameAsBillTo ? fullQuotation.email : "",
-          },
-          items: fullQuotation.items.map((item) => ({
-            ...item,
-            category: products.find((product) => product.id === item.productId)?.category ?? "",
-            discountPercent: fullQuotation.discountPercent,
-          })),
-          taxMode: fullQuotation.taxMode,
-          repeatPartyOnAllPages: fullQuotation.repeatPartyOnAllPages === true,
-          showPageNumbers: fullQuotation.showPageNumbers !== false,
-          paymentTerms: client?.paymentTerms || "Immediate",
-          paymentReceived: 0,
-          description: "",
-          subject: "",
-          notes: fullQuotation.notes,
           status: "Draft",
-          templateId: fullQuotation.templateId,
-          letterheadSettings: fullQuotation.letterheadSettings,
-          annexurePhotos: (fullQuotation.annexurePhotos ?? []).map((photo) => ({ ...photo })),
-          useLetterheadOnAnnexure: fullQuotation.useLetterheadOnAnnexure,
         }),
       });
       const invoiceData = await response.json();
       if (!response.ok) throw new Error(invoiceData.error || "Quotation could not be converted.");
-      const branchWarning = await rememberShipToBranch(fullQuotation.clientId, fullQuotation.shipTo);
       setSelectedQuotation((current) => current?.id === quotation.id ? {
         ...current,
         status: "Converted",
         convertedInvoiceId: Number(invoiceData.id),
         convertedInvoiceNumber: String(invoiceData.invoiceNumber),
       } : current);
-      try {
-        await refreshQuotations();
-      } catch (refreshError) {
-        console.error(refreshError);
-        setError(`Invoice ${String(invoiceData.invoiceNumber)} was created, but the quotation list could not be refreshed.`);
-      }
-      if (branchWarning) setError(branchWarning);
+      setQuotations((current) => current.map((entry) => entry.id === quotation.id ? {
+        ...entry,
+        status: "Converted",
+        convertedInvoiceId: Number(invoiceData.id),
+        convertedInvoiceNumber: String(invoiceData.invoiceNumber),
+      } : entry));
+      void rememberShipToBranch(quotation.clientId, quotation.shipTo).then((branchWarning) => {
+        if (branchWarning) setError(branchWarning);
+      });
     } catch (conversionError) {
       console.error(conversionError);
       setError(conversionError instanceof Error ? conversionError.message : "Quotation could not be converted.");
@@ -3434,6 +3427,7 @@ export default function QuotationsPage() {
             <DocumentPreviewPaper
               kind="quotation"
               documentNumber={selectedQuotation.quotationNumber}
+              fontSettings={normalizeDocumentFontSettings(selectedQuotation.fontSettings)}
               tallyGSTStandard={isSelectedQuotationTallyGST}
               customLetterheadOverlay={selectedQuotationLetterheadMode}
               hideTaxSummary={selectedQuotation.showGstInPrint === false}
@@ -3473,17 +3467,15 @@ export default function QuotationsPage() {
                   title="QUOTATION"
                   isInvoice={false}
                 />
-                <div data-document-page-one-only data-print-exclude className="flex justify-end gap-2 px-2 py-1">
-                  <span data-print-exclude className={`rounded-full px-2 py-1 text-[10px] font-semibold ${statusClass(selectedQuotation.status)}`}>{selectedQuotation.status}</span>
-                  <button type="button" data-print-exclude aria-label="Close quotation" onClick={() => { setSelectedQuotation(null); setLiveQuotationCalibration(null); }} className="rounded-md px-2 py-1 text-xl leading-none text-slate-400 hover:bg-slate-100">×</button>
-                </div>
+                <div data-document-page-one-only data-print-exclude className="px-2 py-1" />
               </header>
             ) : <header
               data-document-page-header
+              data-document-font-section="header"
               className={selectedQuotationLetterheadMode
                 ? "relative h-0 border-0 p-0"
                 : isSelectedQuotationStandardTemplate
-                  ? "relative border-b-2 bg-white px-5 py-4 sm:px-7"
+                  ? `relative bg-white px-5 sm:px-7 ${selectedQuotationTemplate.layout === "modern" ? "py-2" : "py-4"} ${selectedQuotationTemplate.layout === "classic" || selectedQuotationTemplate.layout === "modern" ? "border-b-0" : "border-b-2"}`
                   : `flex flex-wrap items-start justify-between gap-4 border-b px-5 py-5 sm:px-7 ${
                 selectedQuotationTemplate.layout === "premium-dark" ? "text-white" :
                 selectedQuotationTemplate.layout === "bold-header" ? "text-white" :
@@ -3492,11 +3484,13 @@ export default function QuotationsPage() {
                 "border-slate-200"
               }`}
               style={selectedQuotationLetterheadMode ? undefined : isSelectedQuotationStandardTemplate ? {
+                fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).header,
                 paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`,
                 paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)`,
-                borderBottomColor: selectedQuotationTemplate.accent,
+                borderBottomColor: "transparent",
                 backgroundColor: "#fff",
               } : {
+                fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).header,
                 paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`,
                 paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)`,
                 backgroundColor: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accent : undefined,
@@ -3505,11 +3499,53 @@ export default function QuotationsPage() {
                   : selectedQuotationTemplate.layout === "elegant-gold" ? `1px solid ${selectedQuotationTemplate.accent}`
                     : undefined,
                 borderImage: selectedQuotationTemplate.layout === "indian-business" ? "linear-gradient(to right,#ff9933 33%,#f8fafc 33%,#f8fafc 66%,#138808 66%) 1" : undefined,
-                borderLeft: selectedQuotationTemplate.layout === "modern" ? `5px solid ${selectedQuotationTemplate.accent}` : undefined,
               }}
             >
               {isSelectedQuotationStandardTemplate ? (
-                <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
+                ["classic", "modern"].includes(selectedQuotationTemplate.layout) ? (
+                <div data-document-page-one-only className={`flex w-full flex-col ${
+                  selectedQuotationTemplate.layout === "modern"
+                    ? "gap-1 items-start text-left"
+                    : "gap-0 items-center text-center"
+                }`}>
+                  <div className={`flex flex-col ${
+                    selectedQuotationTemplate.layout === "modern"
+                      ? "w-full items-start text-left"
+                      : "items-center text-center"
+                  }`}>
+                    {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="mb-2 h-14 w-auto max-w-[120px] object-contain" />}
+                    <h1 className="break-words text-[16px] font-extrabold uppercase leading-tight tracking-wide text-slate-900">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</h1>
+                    <div className="mt-1 space-y-0.5 text-[11px] leading-[1.35] text-slate-700">
+                      <div>{formatCompanyAddress(selectedQuotationCompanyDetails) || "-"}</div>
+                      <p>Mob.: {selectedQuotationCompanyDetails?.mobile || "-"} | Email: {selectedQuotationCompanyDetails?.email || "-"}</p>
+                      <p>GSTIN: {stripRepeatedGstinPrefix(selectedQuotationCompanyDetails?.gstin) || "-"} | PAN: {selectedQuotationCompanyDetails?.pan || "-"}</p>
+                    </div>
+                  </div>
+                </div>
+                ) : (
+                <div data-document-page-one-only className={`grid w-full gap-4 ${
+                  selectedQuotationTemplate.layout === "modern"
+                    ? "grid-cols-[minmax(0,1.25fr)_minmax(180px,.75fr)] items-start [&>div:last-child]:text-left"
+                    : selectedQuotationTemplate.layout === "premium-dark"
+                      ? "grid-cols-[minmax(0,1fr)_220px] items-end [&>div:last-child]:text-right"
+                      : selectedQuotationTemplate.layout === "minimal"
+                        ? "grid-cols-[minmax(0,1.5fr)_auto] items-start [&>div:last-child]:text-right"
+                        : selectedQuotationTemplate.layout === "indian-business"
+                          ? "grid-cols-[220px_minmax(0,1fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:last-child]:text-left"
+                          : selectedQuotationTemplate.layout === "bold-header"
+                            ? "grid-cols-[1fr_1fr] items-center [&>div:first-child]:text-right [&>div:last-child]:text-left"
+                            : selectedQuotationTemplate.layout === "elegant-gold"
+                              ? "grid-cols-[minmax(0,1.2fr)_minmax(210px,.8fr)] items-center [&>div:last-child]:text-right"
+                              : selectedQuotationTemplate.layout === "simple-gst"
+                                ? "grid-cols-[minmax(0,.75fr)_minmax(0,1.25fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:first-child]:text-right"
+                                : selectedQuotationTemplate.layout === "executive-striped"
+                                  ? "grid-cols-[minmax(0,1fr)_260px] items-center [&>div:last-child]:rounded-lg [&>div:last-child]:border [&>div:last-child]:px-3 [&>div:last-child]:py-2"
+                                  : selectedQuotationTemplate.layout === "royal-bank-ledger"
+                                    ? "grid-cols-[260px_minmax(0,1fr)] items-center [&>div:first-child]:order-2 [&>div:last-child]:order-1 [&>div:last-child]:text-left"
+                                    : selectedQuotationTemplate.layout === "clean-modern-boxed"
+                                      ? "grid-cols-[1fr_1fr] items-end [&>div:last-child]:rounded-md [&>div:last-child]:bg-slate-50 [&>div:last-child]:px-3 [&>div:last-child]:py-2"
+                                      : "grid-cols-[minmax(0,1fr)_auto] items-center"
+                }`}>
                   <div className="flex min-w-0 items-center gap-3.5">
                     {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[96px] object-contain shrink-0" />}
                     <div className="min-w-0 flex-1">
@@ -3529,17 +3565,36 @@ export default function QuotationsPage() {
                     {selectedQuotation.validUntil && <p className="text-[10px] text-slate-600">Valid Until: {formatDate(selectedQuotation.validUntil)}</p>}
                   </div>
                 </div>
-              ) : !selectedQuotationLetterheadMode && <>
-                <div>
-                  {!isSelectedQuotationExecutiveDesign && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accentText : selectedQuotationTemplate.accent }}>{`${selectedQuotationCompanyDetails?.companyName || "Company"} · ${selectedQuotationTemplate.name}`}</p>}
-                  <h2 className={`mt-1 text-xl font-bold ${selectedQuotationTemplate.layout === "executive-striped" ? "inline-flex rounded-full border border-slate-300 bg-white px-3 py-1 text-slate-900" : ""} ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-white" : "text-slate-900"}`}>{selectedQuotation.quotationNumber}</h2>
-                  <p className={`mt-1 text-sm ${selectedQuotationTemplate.layout === "executive-striped" ? "inline-flex rounded-full bg-white px-3 py-1 text-slate-600" : ""} ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-slate-200" : "text-slate-500"}`}>{`Issued ${formatDate(selectedQuotation.quotationDate)}${selectedQuotation.validUntil ? ` · Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}`}</p>
-                </div>
-              </>}
-              <div data-document-page-one-only data-print-exclude className={`flex items-center gap-3 print:hidden ${selectedQuotationLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`}>
-                <span data-print-exclude className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass(selectedQuotation.status)}`}>{selectedQuotation.status}</span>
-                <button type="button" data-print-exclude aria-label="Close quotation" onClick={() => { setSelectedQuotation(null); setLiveQuotationCalibration(null); }} className="rounded-md px-2 py-1 text-2xl leading-none text-slate-400 hover:bg-slate-100">×</button>
-              </div>
+                )
+              ) : !selectedQuotationLetterheadMode && (
+                selectedQuotationTemplate.layout === "elegant-gold" ? (
+                  <div data-document-page-one-only className="grid w-full grid-cols-[minmax(0,1fr)_minmax(210px,.55fr)] items-end gap-5 border-b-2 pb-3" style={{ borderBottomColor: selectedQuotationTemplate.accent }}>
+                    <div className="flex min-w-0 items-start gap-3">
+                      {resolvedLogoUrl && <img src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company logo"} loading="eager" decoding="sync" className="h-14 w-auto max-w-[105px] object-contain" />}
+                      <div className="min-w-0">
+                        <h1 className="text-[15px] font-extrabold uppercase tracking-wide" style={{ color: selectedQuotationTemplate.accent }}>{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</h1>
+                        <div className="mt-1 space-y-0.5 text-[9px] leading-[1.35] text-slate-700">
+                          <div>{formatCompanyAddress(selectedQuotationCompanyDetails) || "-"}</div>
+                          <p>Mob.: {selectedQuotationCompanyDetails?.mobile || "-"} | Email: {selectedQuotationCompanyDetails?.email || "-"}</p>
+                          <p>GSTIN: {stripRepeatedGstinPrefix(selectedQuotationCompanyDetails?.gstin) || "-"} | PAN: {selectedQuotationCompanyDetails?.pan || "-"}</p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <h2 className="text-[20px] font-black uppercase tracking-[0.18em]" style={{ color: selectedQuotationTemplate.accent }}>QUOTATION</h2>
+                      <p className="mt-1 text-[11px] font-bold text-slate-900">Quotation No.: {selectedQuotation.quotationNumber}</p>
+                      <p className="mt-0.5 whitespace-nowrap text-[10px] text-slate-700">Dated: {formatDate(selectedQuotation.quotationDate)}{selectedQuotation.validUntil ? ` | Valid Until: ${formatDate(selectedQuotation.validUntil)}` : ""}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    {!isSelectedQuotationExecutiveDesign && <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: ["premium-dark", "bold-header"].includes(selectedQuotationTemplate.layout) ? selectedQuotationTemplate.accentText : selectedQuotationTemplate.accent }}>{`${selectedQuotationCompanyDetails?.companyName || "Company"} · ${selectedQuotationTemplate.name}`}</p>}
+                    <h2 className={`mt-1 text-xl font-bold ${selectedQuotationTemplate.layout === "executive-striped" ? "inline-flex rounded-full border border-slate-300 bg-white px-3 py-1 text-slate-900" : ""} ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-white" : "text-slate-900"}`}>{selectedQuotation.quotationNumber}</h2>
+                    <p className={`mt-1 text-sm ${selectedQuotationTemplate.layout === "executive-striped" ? "inline-flex rounded-full bg-white px-3 py-1 text-slate-600" : ""} ${selectedQuotationTemplate.layout === "premium-dark" || selectedQuotationTemplate.layout === "bold-header" ? "text-slate-200" : "text-slate-500"}`}>{`Issued ${formatDate(selectedQuotation.quotationDate)}${selectedQuotation.validUntil ? ` · Valid until ${formatDate(selectedQuotation.validUntil)}` : ""}`}</p>
+                  </div>
+                )
+              )}
+              <div data-document-page-one-only data-print-exclude className={`print:hidden ${selectedQuotationLetterheadMode ? "absolute right-0 top-0 z-10" : ""}`} />
             </header>}
             {isSelectedQuotationTallyGST ? (
               <TallyGSTStandardPartyBlock
@@ -3577,15 +3632,45 @@ export default function QuotationsPage() {
                 <h2 className="text-[11px] font-bold tracking-tight">{selectedQuotation.quotationNumber}</h2>
                 <p className="mt-0.5 text-[10px] text-slate-600">Issued {formatDate(selectedQuotation.quotationDate)}</p>
               </div>}
-              <div {...(selectedQuotation.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedQuotationLetterheadMode ? "pt-0 pb-5" : "py-5"} sm:grid-cols-2 ${selectedQuotationLetterheadMode || isSelectedQuotationStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
+              <div {...(selectedQuotation.repeatPartyOnAllPages !== true ? { "data-document-page-one-only": true } : {})} className={`grid grid-cols-1 gap-5 border-b border-slate-200 ${selectedQuotationLetterheadMode ? "pt-0 pb-5" : selectedQuotationTemplate.layout === "modern" ? "py-2.5" : "py-5"} sm:grid-cols-2 ${selectedQuotationLetterheadMode || isSelectedQuotationStandardTemplate ? "lg:grid-cols-2" : "lg:grid-cols-3"} ${
               selectedQuotationTemplate.layout === "tally-classic" ? "bg-slate-50/60 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
               ["simple-gst", "royal-bank-ledger", "clean-modern-boxed"].includes(selectedQuotationTemplate.id) ? "bg-slate-50 [&>div]:border [&>div]:border-slate-200 [&>div]:p-3" :
               selectedQuotationTemplate.layout === "elegant-gold" ? "bg-amber-50/30 [&>div]:border-b [&>div]:border-amber-200 [&>div]:pb-3" :
               selectedQuotationTemplate.layout === "bold-header" ? "border-t-4 [&>div]:border-l-2 [&>div]:pl-3" :
-              selectedQuotationTemplate.layout === "modern" ? "[&>div]:border-l-2 [&>div]:pl-3" :
+              selectedQuotationTemplate.layout === "modern" ? "" :
               selectedQuotationTemplate.layout === "indian-business" ? "bg-orange-50/30 [&>div]:border-b [&>div]:border-slate-200 [&>div]:pb-3" :
               ""
-            }`} style={{ paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)` }}>
+            }`} style={{ paddingTop: selectedQuotationTemplate.layout === "modern" ? "calc(1px * var(--doc-density, 1))" : selectedQuotationTemplate.layout === "classic" ? "calc(0px * var(--doc-density, 1))" : undefined, paddingBottom: selectedQuotationTemplate.layout === "modern" ? "calc(8px * var(--doc-density, 1))" : undefined, paddingLeft: `var(--doc-left-padding-mm, ${selectedQuotationHorizontalMarginMm}mm)`, paddingRight: `var(--doc-right-padding-mm, ${selectedQuotationRightMarginMm}mm)` }}>
+              {selectedQuotationTemplate.layout === "modern" && (
+                <div data-document-page-one-only className="col-span-full grid grid-cols-2 items-center py-0.5">
+                  <p className="text-left text-[11px] text-slate-700">
+                    <span className="font-bold text-slate-500">Quotation No.:</span>{" "}
+                    <span className="font-extrabold text-slate-900">{selectedQuotation.quotationNumber}</span>
+                  </p>
+                  <p className="text-right whitespace-nowrap text-[11px] text-slate-700">
+                    <span className="font-bold text-slate-500">Dated:</span>{" "}
+                    <span className="font-bold text-slate-900">{formatDate(selectedQuotation.quotationDate)}</span>
+                    {selectedQuotation.validUntil && (
+                      <>{` | `}<span className="font-bold text-slate-500">Valid Until:</span>{" "}<span className="font-bold text-slate-900">{formatDate(selectedQuotation.validUntil)}</span></>
+                    )}
+                  </p>
+                </div>
+              )}
+              {selectedQuotationTemplate.layout === "classic" && (
+                <div data-document-page-one-only className="col-span-full grid grid-cols-2 items-center border-t-2 border-b-2 py-1" style={{ borderColor: selectedQuotationTemplate.accent }}>
+                  <p className="text-left text-[11px] text-slate-700">
+                    <span className="font-bold text-slate-500">Quotation No.:</span>{" "}
+                    <span className="font-extrabold text-slate-900">{selectedQuotation.quotationNumber}</span>
+                  </p>
+                  <p className="text-right whitespace-nowrap text-[11px] text-slate-700">
+                    <span className="font-bold text-slate-500">Dated:</span>{" "}
+                    <span className="font-bold text-slate-900">{formatDate(selectedQuotation.quotationDate)}</span>
+                    {selectedQuotation.validUntil && (
+                      <>{` | `}<span className="font-bold text-slate-500">Valid Until:</span>{" "}<span className="font-bold text-slate-900">{formatDate(selectedQuotation.validUntil)}</span></>
+                    )}
+                  </p>
+                </div>
+              )}
               {!selectedQuotationLetterheadMode && !isSelectedQuotationStandardTemplate && <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Issued by</p>
               <div className="mt-1 flex items-start gap-3">{resolvedLogoUrl && <Image src={resolvedLogoUrl} alt={selectedQuotationCompanyDetails?.companyName || "Company Logo"} width={220} height={96} unoptimized loading="eager" decoding="sync" className="h-12 w-auto max-w-[110px] shrink-0 object-contain" />}<p className="font-semibold">{selectedQuotationCompanyDetails?.companyName || "Indian Art"}</p></div>
@@ -3594,17 +3679,17 @@ export default function QuotationsPage() {
               <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotationCompanyDetails?.officeAddress, selectedQuotationCompanyDetails?.city, selectedQuotationCompanyDetails?.state, selectedQuotationCompanyDetails?.pincode].filter(Boolean).join(", ") || ""}</p>
               <p className="mt-1 text-xs text-slate-500">{[selectedQuotationCompanyDetails?.mobile, selectedQuotationCompanyDetails?.alternateMobile, selectedQuotationCompanyDetails?.email, selectedQuotationCompanyDetails?.website, selectedQuotationCompanyDetails?.gstin ? `GSTIN ${selectedQuotationCompanyDetails.gstin}` : "", selectedQuotationCompanyDetails?.pan ? `PAN ${selectedQuotationCompanyDetails.pan}` : ""].filter(Boolean).join(" · ")}</p>
               </div>}
-              <div>
+              <div data-document-font-section="bill-to" style={{ fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).billTo }}>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Bill to</p>
-                <p className="mt-1 font-semibold">{selectedQuotation.clientName}</p>
-                {selectedQuotation.companyName && <p className="text-sm text-slate-600">{selectedQuotation.companyName}</p>}
+                <p className="mt-1 font-semibold">{selectedQuotation.clientName || selectedQuotation.companyName || "-"}</p>
+                {selectedQuotation.companyName && selectedQuotation.companyName.trim().toLocaleLowerCase() !== selectedQuotation.clientName.trim().toLocaleLowerCase() && <p className="text-sm text-slate-600">{selectedQuotation.companyName}</p>}
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.contactPerson, selectedQuotation.mobile, selectedQuotation.email, selectedQuotation.billingAddress, selectedQuotation.city, selectedQuotation.state, selectedQuotation.pincode].filter(Boolean).join(" · ") || "-"}</p>
                 {selectedQuotation.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {isSelectedQuotationStandardTemplate ? stripRepeatedGstinPrefix(selectedQuotation.gstin) : selectedQuotation.gstin}</p>}
               </div>
-              <div>
+              <div data-document-font-section="ship-to" style={{ fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).shipTo }}>
                 <p className="text-xs font-semibold tracking-wide text-slate-400">{customShipToHeading}</p>
-                <p className="mt-1 font-semibold">{selectedQuotation.shipTo.name || "-"}</p>
-                {selectedQuotation.shipTo.companyName && <p className="text-sm text-slate-600">{selectedQuotation.shipTo.companyName}</p>}
+                <p className="mt-1 font-semibold">{selectedQuotation.shipTo.name || selectedQuotation.shipTo.companyName || "-"}</p>
+                {selectedQuotation.shipTo.companyName && selectedQuotation.shipTo.companyName.trim().toLocaleLowerCase() !== selectedQuotation.shipTo.name.trim().toLocaleLowerCase() && <p className="text-sm text-slate-600">{selectedQuotation.shipTo.companyName}</p>}
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.shipTo.contactPerson, selectedQuotation.shipTo.mobile, selectedQuotation.shipTo.address, selectedQuotation.shipTo.city, selectedQuotation.shipTo.state, selectedQuotation.shipTo.pincode].filter(Boolean).join(" · ") || "-"}</p>
                 {selectedQuotation.shipTo.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {isSelectedQuotationStandardTemplate ? stripRepeatedGstinPrefix(selectedQuotation.shipTo.gstin) : selectedQuotation.shipTo.gstin}</p>}
               </div>
@@ -3678,7 +3763,7 @@ export default function QuotationsPage() {
                   selectedQuotationTemplate.layout === "premium-dark" ? "rounded-none bg-slate-900" :
                   selectedQuotationTemplate.layout === "elegant-gold" ? "rounded-none border border-amber-600 bg-amber-50/50 font-serif" :
                   selectedQuotationTemplate.layout === "simple-gst" ? "rounded-none border-2 border-slate-300 bg-white" :
-                  selectedQuotationTemplate.layout === "modern" ? "rounded-none border-l-4 bg-white" :
+                  selectedQuotationTemplate.layout === "modern" ? "rounded-none bg-white" :
                   selectedQuotationTemplate.layout === "bold-header" ? "rounded-none border-2 bg-slate-50" :
                   selectedQuotationTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                   "rounded-lg bg-slate-50"
@@ -3786,6 +3871,12 @@ export default function QuotationsPage() {
                   </div>
                 )}
               </div>}
+              {!isTemporaryTemplatePreview && (
+                <DocumentFontControls
+                  value={normalizeDocumentFontSettings(selectedQuotation.fontSettings)}
+                  onChange={(next) => void updateQuotationDocumentFonts(next)}
+                />
+              )}
               {!isTemporaryTemplatePreview && !isConvertedOrLinked(selectedQuotation) && selectedQuotation.status !== "Accepted" && <button type="button" onClick={() => void markQuotationAccepted(selectedQuotation)} disabled={acceptingQuotationId === selectedQuotation.id} className="rounded-lg border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60">{acceptingQuotationId === selectedQuotation.id ? "Updating..." : "Mark Accepted"}</button>}
               {!isTemporaryTemplatePreview && selectedQuotation.status === "Accepted" && !selectedQuotation.convertedInvoiceId && !selectedQuotation.convertedInvoiceNumber && <button type="button" onClick={() => void convertToInvoice(selectedQuotation)} disabled={convertingQuotationId === selectedQuotation.id} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{convertingQuotationId === selectedQuotation.id ? "Converting..." : "Convert to Invoice / Bill"}</button>}
               {!isTemporaryTemplatePreview && (selectedQuotation.convertedInvoiceId || selectedQuotation.convertedInvoiceNumber) && <a href={selectedQuotation.convertedInvoiceId ? `/invoices?invoiceId=${selectedQuotation.convertedInvoiceId}` : `/invoices?invoiceNumber=${encodeURIComponent(selectedQuotation.convertedInvoiceNumber)}`} className="self-center rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">View Invoice{selectedQuotation.convertedInvoiceNumber ? ` · ${selectedQuotation.convertedInvoiceNumber}` : ""}</a>}
