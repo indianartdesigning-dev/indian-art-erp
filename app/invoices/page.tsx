@@ -2778,8 +2778,12 @@ export default function InvoicesPage() {
             letterheadSettings={selectedInvoiceLetterheadMode ? selectedInvoiceLetterheadSettings : {
               ...selectedInvoiceLetterheadSettings,
               letterheadImage: "",
-              letterheadTopMarginMm: 0,
-              letterheadBottomMarginMm: 0,
+              letterheadTopMarginMm: isSelectedInvoiceTallyGST
+                ? selectedInvoiceLetterheadSettings.letterheadTopMarginMm
+                : 0,
+              letterheadBottomMarginMm: isSelectedInvoiceTallyGST
+                ? selectedInvoiceLetterheadSettings.letterheadBottomMarginMm
+                : 0,
             }}
             className={selectedInvoiceTemplate.layout === "tally-classic" ? "border border-slate-200" : selectedInvoiceTemplate.layout === "elegant-gold" ? "border border-amber-700 font-serif" : ""}
             style={{ fontFamily: selectedInvoiceTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}

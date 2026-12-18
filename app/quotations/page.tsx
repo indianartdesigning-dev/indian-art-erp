@@ -3463,8 +3463,12 @@ export default function QuotationsPage() {
               letterheadSettings={selectedQuotationLetterheadMode ? selectedQuotationLetterheadSettings : {
                 ...selectedQuotationLetterheadSettings,
                 letterheadImage: "",
-                letterheadTopMarginMm: 0,
-                letterheadBottomMarginMm: 0,
+                letterheadTopMarginMm: isSelectedQuotationTallyGST
+                  ? selectedQuotationLetterheadSettings.letterheadTopMarginMm
+                  : 0,
+                letterheadBottomMarginMm: isSelectedQuotationTallyGST
+                  ? selectedQuotationLetterheadSettings.letterheadBottomMarginMm
+                  : 0,
               }}
               className={selectedQuotationTemplate.layout === "tally-classic" ? "border border-slate-200" : selectedQuotationTemplate.layout === "elegant-gold" ? "border border-amber-700 font-serif" : ""}
               style={{ fontFamily: selectedQuotationTemplate.layout === "elegant-gold" ? "Georgia, serif" : undefined }}
