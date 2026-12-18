@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import {
   isDocumentColor,
+  normalizeOptionalDocumentTextColor,
   type CompanyProfile,
   type QuotationSettings,
 } from "./company-types";
@@ -111,6 +112,8 @@ function normalizeCompany(entry: unknown): CompanyProfile {
     contentScalePercent: Number(company.contentScalePercent ?? 100),
     tableHeaderBgColor: isDocumentColor(company.tableHeaderBgColor) ? company.tableHeaderBgColor : undefined,
     tableHeaderTextColor: isDocumentColor(company.tableHeaderTextColor) ? company.tableHeaderTextColor : undefined,
+    documentTextColor: normalizeOptionalDocumentTextColor(company.documentTextColor),
+    partyNameColor: normalizeOptionalDocumentTextColor(company.partyNameColor),
     businessType: String(company.businessType ?? company.taglineBusinessType ?? ""),
     taglineBusinessType: String(company.taglineBusinessType ?? company.businessType ?? ""),
     officeAddress: String(company.officeAddress ?? ""),

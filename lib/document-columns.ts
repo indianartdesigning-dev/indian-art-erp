@@ -32,6 +32,7 @@ export type DocumentColumnLayout = {
   id: string;
   name: string;
   columns: DocumentColumn[];
+  columnsCustomized?: boolean;
 };
 
 export type DocumentColumnSettings = {
@@ -141,23 +142,22 @@ export function activeDocumentColumnLayout(settings: DocumentColumnSettings | nu
     ?? settings?.layouts.find((layout) => layout.id === settings.defaultLayoutId)
     ?? defaults.layouts[0];
   const columns = layout.columns.filter((column) => !isDiscountDocumentColumn(column));
-  const existingSizeColumn = columns.find((column) => column.id === "size");
-  const sizeColumn = existingSizeColumn
-    ? { ...existingSizeColumn, ...systemColumn("size", "Size", "Text") }
-    : systemColumn("size", "Size", "Text");
-  const columnsWithoutSize = columns.filter((column) => column.id !== "size");
-  const descriptionIndex = columnsWithoutSize.findIndex((column) => column.id === "description");
-  const unitIndex = columnsWithoutSize.findIndex((column) => column.id === "unit");
+  if (layout.columnsCustomized || columns.some((column) => column.id === "size")) {
+    return { ...layout, columns };
+  }
+  const legacySizeColumn = systemColumn("size", "Size", "Text");
+  const descriptionIndex = columns.findIndex((column) => column.id === "description");
+  const unitIndex = columns.findIndex((column) => column.id === "unit");
   const insertionIndex = descriptionIndex >= 0 ? descriptionIndex + 1 : unitIndex >= 0 ? unitIndex : 0;
-  columnsWithoutSize.splice(insertionIndex, 0, sizeColumn);
-  return { ...layout, columns: columnsWithoutSize };
+  columns.splice(insertionIndex, 0, legacySizeColumn);
+  return { ...layout, columns };
 }
 
 export function documentColumnLabel(column: DocumentColumn, items: DocumentItemValues[]) {
-  if (column.id === "quantity") {
+  if (column.id === "quantity" && column.label === "SQ.FT / QTY") {
     return "SQ.FT / QTY";
   }
-  if (column.id === "rate") {
+  if (column.id === "rate" && column.label === "Rate / Sq.ft or Unit") {
     if (items.length > 0 && items.every((item) => isSqFt(item.unit))) return "Rate / Sq.ft";
     if (items.length > 0 && items.every((item) => isSqInch(item.unit))) return "Rate / Sq.inch";
     return "Rate / Unit or Sq.ft";

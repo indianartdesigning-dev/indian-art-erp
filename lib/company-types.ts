@@ -21,6 +21,8 @@ export type CompanyProfile = {
   contentScalePercent?: number;
   tableHeaderBgColor?: string;
   tableHeaderTextColor?: string;
+  documentTextColor?: string;
+  partyNameColor?: string;
   businessType: string;
   taglineBusinessType: string;
   officeAddress: string;
@@ -62,6 +64,8 @@ export type CompanyDocumentSettings = Pick<
   | "contentScalePercent"
   | "tableHeaderBgColor"
   | "tableHeaderTextColor"
+  | "documentTextColor"
+  | "partyNameColor"
 >;
 export type DocumentLetterheadSettings = CompanyDocumentSettings;
 export type DocumentPartyRepeatSettings = {
@@ -201,9 +205,18 @@ export type QuotationSettings = {
 
 export const DEFAULT_TABLE_HEADER_BG_COLOR = "#e2e8f0";
 export const DEFAULT_TABLE_HEADER_TEXT_COLOR = "#0f172a";
+export const DEFAULT_DOCUMENT_TEXT_COLOR = "#000000";
 
 export function isDocumentColor(value: unknown): value is string {
   return typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+}
+
+export function normalizeDocumentTextColor(value: unknown): string {
+  return isDocumentColor(value) ? value : DEFAULT_DOCUMENT_TEXT_COLOR;
+}
+
+export function normalizeOptionalDocumentTextColor(value: unknown): string | undefined {
+  return isDocumentColor(value) ? value : undefined;
 }
 
 export function contrastingTableHeaderTextColor(backgroundColor: string): string {
@@ -257,6 +270,8 @@ export function defaultCompanyDocumentSettings(): CompanyDocumentSettings {
     contentScalePercent: 100,
     tableHeaderBgColor: DEFAULT_TABLE_HEADER_BG_COLOR,
     tableHeaderTextColor: DEFAULT_TABLE_HEADER_TEXT_COLOR,
+    documentTextColor: DEFAULT_DOCUMENT_TEXT_COLOR,
+    partyNameColor: undefined,
   };
 }
 
@@ -277,6 +292,8 @@ export function defaultDocumentLetterheadSettings(
       settings.tableHeaderTextColor,
       normalizeTableHeaderBgColor(settings.tableHeaderBgColor),
     ),
+    documentTextColor: normalizeDocumentTextColor(settings.documentTextColor),
+    partyNameColor: normalizeOptionalDocumentTextColor(settings.partyNameColor),
     continuationTopMarginMm: settings.continuationTopMarginMm !== undefined
       && Number.isFinite(continuationTopMarginMm)
       && continuationTopMarginMm >= 44
@@ -330,6 +347,12 @@ export function validateDocumentLetterheadSettings(value: unknown, required = fa
   }
   if (settings.tableHeaderTextColor !== undefined && !isDocumentColor(settings.tableHeaderTextColor)) {
     return "Table header text color must be a valid hex color.";
+  }
+  if (settings.documentTextColor !== undefined && !isDocumentColor(settings.documentTextColor)) {
+    return "Document text color must be a valid hex color.";
+  }
+  if (settings.partyNameColor !== undefined && !isDocumentColor(settings.partyNameColor)) {
+    return "Party name color must be a valid hex color.";
   }
   const image = typeof settings.letterheadImage === "string" ? settings.letterheadImage : "";
   if (required && !image) return "Upload a letterhead image for the Custom Letterhead Overlay template.";

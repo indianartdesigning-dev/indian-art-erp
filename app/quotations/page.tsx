@@ -400,6 +400,8 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     contentScalePercent: company.contentScalePercent ?? 100,
     tableHeaderBgColor: company.tableHeaderBgColor,
     tableHeaderTextColor: company.tableHeaderTextColor,
+    documentTextColor: company.documentTextColor,
+    partyNameColor: company.partyNameColor,
   } : {};
   return customLetterheadActive
     ? customLetterheadDocumentSettings({
@@ -929,6 +931,12 @@ export default function QuotationsPage() {
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
   const selectedQuotationSavedLetterheadSettings = {
     ...selectedQuotationSavedLetterheadSettingsBase,
+    documentTextColor: selectedQuotationCompany?.documentTextColor
+      ?? selectedQuotation?.letterheadSettings?.documentTextColor
+      ?? selectedQuotationSavedLetterheadSettingsBase.documentTextColor,
+    partyNameColor: selectedQuotationCompany
+      ? selectedQuotationCompany.partyNameColor
+      : selectedQuotation?.letterheadSettings?.partyNameColor,
     tableHeaderBgColor: selectedQuotation?.tableHeaderBgColor
       ?? selectedQuotation?.letterheadSettings?.tableHeaderBgColor
       ?? selectedQuotationSavedLetterheadSettingsBase.tableHeaderBgColor,
@@ -3681,14 +3689,14 @@ export default function QuotationsPage() {
               </div>}
               <div data-document-font-section="bill-to" style={{ fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).billTo }}>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Bill to</p>
-                <p className="mt-1 font-semibold">{selectedQuotation.clientName || selectedQuotation.companyName || "-"}</p>
+                <p data-document-party-name className="mt-1 font-semibold">{selectedQuotation.clientName || selectedQuotation.companyName || "-"}</p>
                 {selectedQuotation.companyName && selectedQuotation.companyName.trim().toLocaleLowerCase() !== selectedQuotation.clientName.trim().toLocaleLowerCase() && <p className="text-sm text-slate-600">{selectedQuotation.companyName}</p>}
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.contactPerson, selectedQuotation.mobile, selectedQuotation.email, selectedQuotation.billingAddress, selectedQuotation.city, selectedQuotation.state, selectedQuotation.pincode].filter(Boolean).join(" · ") || "-"}</p>
                 {selectedQuotation.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {isSelectedQuotationStandardTemplate ? stripRepeatedGstinPrefix(selectedQuotation.gstin) : selectedQuotation.gstin}</p>}
               </div>
               <div data-document-font-section="ship-to" style={{ fontFamily: normalizeDocumentFontSettings(selectedQuotation.fontSettings).shipTo }}>
                 <p className="text-xs font-semibold tracking-wide text-slate-400">{customShipToHeading}</p>
-                <p className="mt-1 font-semibold">{selectedQuotation.shipTo.name || selectedQuotation.shipTo.companyName || "-"}</p>
+                <p data-document-party-name className="mt-1 font-semibold">{selectedQuotation.shipTo.name || selectedQuotation.shipTo.companyName || "-"}</p>
                 {selectedQuotation.shipTo.companyName && selectedQuotation.shipTo.companyName.trim().toLocaleLowerCase() !== selectedQuotation.shipTo.name.trim().toLocaleLowerCase() && <p className="text-sm text-slate-600">{selectedQuotation.shipTo.companyName}</p>}
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[selectedQuotation.shipTo.contactPerson, selectedQuotation.shipTo.mobile, selectedQuotation.shipTo.address, selectedQuotation.shipTo.city, selectedQuotation.shipTo.state, selectedQuotation.shipTo.pincode].filter(Boolean).join(" · ") || "-"}</p>
                 {selectedQuotation.shipTo.gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {isSelectedQuotationStandardTemplate ? stripRepeatedGstinPrefix(selectedQuotation.shipTo.gstin) : selectedQuotation.shipTo.gstin}</p>}
@@ -3768,7 +3776,7 @@ export default function QuotationsPage() {
                   selectedQuotationTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                   "rounded-lg bg-slate-50"
                 }`} style={{ borderColor: selectedQuotationTemplate.accent, gap: 6, padding: 8 }}>
-                  <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #e2e8f0)", color: "var(--doc-table-header-text, #0f172a)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                  <div data-document-table-header className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #e2e8f0)", color: "var(--doc-table-header-text, #0f172a)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
                   {renderSummaryRow("Subtotal", selectedQuotation.subtotal, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.discountAmount > 0 && renderSummaryRow(`Discount (${selectedQuotation.discountPercent}%)`, -selectedQuotation.discountAmount, false, selectedQuotationTemplate.layout, true)}
                   {selectedQuotation.taxMode !== "without-gst" && (selectedQuotation.taxMode === "local" ? <>{renderSummaryRow("CGST", selectedQuotation.cgst, false, selectedQuotationTemplate.layout, true)}{renderSummaryRow("SGST", selectedQuotation.sgst, false, selectedQuotationTemplate.layout, true)}</> : renderSummaryRow("IGST", selectedQuotation.igst, false, selectedQuotationTemplate.layout, true))}
@@ -3804,6 +3812,8 @@ export default function QuotationsPage() {
                 company={selectedQuotationCompany}
                 documentHeaderBgColor={selectedQuotationLetterheadSettings.tableHeaderBgColor}
                 documentHeaderTextColor={selectedQuotationLetterheadSettings.tableHeaderTextColor}
+                documentTextColor={selectedQuotationLetterheadSettings.documentTextColor}
+                partyNameColor={selectedQuotationLetterheadSettings.partyNameColor}
                 activeLetterheadUrl={selectedQuotationLetterheadSettings.letterheadImage}
                 showSealOnLetterhead={selectedQuotationLetterheadSettings.showSealOnLetterhead === true}
                 letterheadSealPosition={selectedQuotationLetterheadSettings.letterheadSealPosition ?? "bottom-right"}

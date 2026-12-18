@@ -15,7 +15,7 @@ import {
 } from "@/lib/document-columns";
 
 const settingsFile = path.join(process.cwd(), "data", "document-column-settings.json");
-const requiredSystemColumns = ["description", "unit", "quantity", "rate", "gst", "amount"];
+const systemColumnIds = ["description", "size", "unit", "quantity", "rate", "gst", "amount"];
 
 type StoredSettings = DocumentColumnSettings[];
 
@@ -53,7 +53,7 @@ function sanitizeColumn(value: unknown): DocumentColumn | null {
     : [];
   if (column.type === "Dropdown" && options.length === 0) return null;
   if (column.affectsTotals !== (column.id === "amount" && !column.custom)) return null;
-  if (column.custom === false && !requiredSystemColumns.includes(column.id)) return null;
+  if (column.custom === false && !systemColumnIds.includes(column.id)) return null;
   return {
     id: column.id,
     label: column.label.trim(),
@@ -80,15 +80,20 @@ function sanitizeSettings(value: unknown): DocumentColumnSettings | null {
     const layout = rawLayout as Partial<DocumentColumnLayout>;
     if (typeof layout.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(layout.id)) return null;
     if (typeof layout.name !== "string" || !layout.name.trim() || layout.name.length > 60) return null;
-    if (!Array.isArray(layout.columns) || layout.columns.length < requiredSystemColumns.length || layout.columns.length > 30) return null;
+    if (!Array.isArray(layout.columns) || layout.columns.length > 30) return null;
+    if (layout.columnsCustomized !== undefined && typeof layout.columnsCustomized !== "boolean") return null;
     const columns = layout.columns
       .filter((column) => !column || typeof column !== "object" || !isDiscountDocumentColumn(column as Pick<DocumentColumn, "id" | "label" | "type">))
       .map(sanitizeColumn);
     if (columns.some((column) => column === null)) return null;
     const safeColumns = columns as DocumentColumn[];
     if (new Set(safeColumns.map((column) => column.id)).size !== safeColumns.length) return null;
-    if (requiredSystemColumns.some((id) => !safeColumns.some((column) => column.id === id && !column.custom))) return null;
-    layouts.push({ id: layout.id, name: layout.name.trim(), columns: safeColumns });
+    layouts.push({
+      id: layout.id,
+      name: layout.name.trim(),
+      columns: safeColumns,
+      ...(layout.columnsCustomized === true ? { columnsCustomized: true } : {}),
+    });
   }
 
   if (new Set(layouts.map((layout) => layout.id)).size !== layouts.length) return null;

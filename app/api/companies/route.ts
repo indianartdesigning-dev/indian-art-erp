@@ -12,13 +12,16 @@ import {
 import {
   isDocumentColor,
   isSupportedLetterheadImageReference,
+  normalizeOptionalDocumentTextColor,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
 } from "@/lib/company-types";
 import { readRecords } from "@/lib/accounting-store";
 import { workerModuleAccessError } from "@/lib/worker-access";
 
-type CompanyInput = Partial<CompanyProfile>;
+type CompanyInput = Omit<Partial<CompanyProfile>, "partyNameColor"> & {
+  partyNameColor?: string | null;
+};
 
 function normalizeCompany(data: CompanyInput, id: number, code: string): CompanyProfile {
   const letterheadImage = String(data.letterheadImage ?? "");
@@ -52,6 +55,8 @@ function normalizeCompany(data: CompanyInput, id: number, code: string): Company
       data.tableHeaderTextColor,
       normalizeTableHeaderBgColor(data.tableHeaderBgColor),
     ),
+    documentTextColor: normalizeOptionalDocumentTextColor(data.documentTextColor),
+    partyNameColor: normalizeOptionalDocumentTextColor(data.partyNameColor),
     businessType: String(data.businessType ?? data.taglineBusinessType ?? "").trim(),
     taglineBusinessType: String(data.taglineBusinessType ?? data.businessType ?? "").trim(),
     officeAddress: String(data.officeAddress ?? "").trim(),
@@ -132,6 +137,12 @@ function validateCompany(data: CompanyInput) {
   }
   if (data.tableHeaderTextColor !== undefined && !isDocumentColor(data.tableHeaderTextColor)) {
     return "Table header text color must be a valid hex color.";
+  }
+  if (data.documentTextColor !== undefined && !isDocumentColor(data.documentTextColor)) {
+    return "Document text color must be a valid hex color.";
+  }
+  if (data.partyNameColor !== undefined && data.partyNameColor !== null && !isDocumentColor(data.partyNameColor)) {
+    return "Party name color must be a valid hex color.";
   }
   if (!Number.isFinite(topMargin) || topMargin < 0 || topMargin > 90) return "Letterhead top margin must be between 0 and 90 mm.";
   if (!Number.isFinite(continuationTopMargin) || continuationTopMargin < 44 || continuationTopMargin > 90) return "Page 2+ top margin must be between 44 and 90 mm.";
@@ -216,6 +227,10 @@ export async function PUT(request: Request) {
       ...data,
       logoUrl: data.logoUrl ?? companies[index].logoUrl,
       contentScalePercent: data.contentScalePercent ?? companies[index].contentScalePercent,
+      documentTextColor: data.documentTextColor ?? companies[index].documentTextColor,
+      partyNameColor: Object.hasOwn(data, "partyNameColor")
+        ? data.partyNameColor
+        : companies[index].partyNameColor,
     }, id, companies[index].code || uniqueCode(String(data.companyName), companies, id));
     companies[index] = updated;
     writeCompanies(companies);

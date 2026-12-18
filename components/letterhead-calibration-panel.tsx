@@ -4,14 +4,17 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSPro
 import {
   DEFAULT_TABLE_HEADER_BG_COLOR,
   DEFAULT_TABLE_HEADER_TEXT_COLOR,
+  DEFAULT_DOCUMENT_TEXT_COLOR,
   contrastingTableHeaderTextColor,
+  normalizeDocumentTextColor,
+  normalizeOptionalDocumentTextColor,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
   type CompanyProfile,
   type DocumentLetterheadSettings,
 } from "@/lib/company-types";
 
-type LetterheadSettings = Required<Pick<
+type LetterheadSettings = Omit<Required<Pick<
   CompanyProfile,
   | "letterheadImage"
   | "letterheadTopMarginMm"
@@ -25,7 +28,9 @@ type LetterheadSettings = Required<Pick<
   | "contentScalePercent"
   | "tableHeaderBgColor"
   | "tableHeaderTextColor"
->>;
+  | "documentTextColor"
+  | "partyNameColor"
+>>, "partyNameColor"> & Pick<CompanyProfile, "partyNameColor">;
 
 const defaultSettings: LetterheadSettings = {
   letterheadImage: "",
@@ -40,6 +45,8 @@ const defaultSettings: LetterheadSettings = {
   contentScalePercent: 100,
   tableHeaderBgColor: DEFAULT_TABLE_HEADER_BG_COLOR,
   tableHeaderTextColor: DEFAULT_TABLE_HEADER_TEXT_COLOR,
+  documentTextColor: DEFAULT_DOCUMENT_TEXT_COLOR,
+  partyNameColor: undefined,
 };
 
 const headerColorSwatches = [
@@ -53,6 +60,13 @@ const headerColorSwatches = [
   { name: "Warm Cream / Sand", background: "#fef3c7" },
 ];
 
+const documentTextColorSwatches = [
+  { name: "Black", color: "#000000" },
+  { name: "Dark Ink", color: "#1f2937" },
+  { name: "Charcoal", color: "#334155" },
+  { name: "Navy Ink", color: "#1e3a8a" },
+];
+
 const controlClass = "w-full accent-amber-500";
 const numberClass = "w-20 rounded-md border border-slate-300 px-2 py-1.5 text-sm tabular-nums";
 
@@ -62,6 +76,8 @@ function settingsForCompany(
   activeLetterheadUrl: string,
   documentHeaderBgColor?: string,
   documentHeaderTextColor?: string,
+  documentTextColor?: string,
+  partyNameColor?: string,
 ): LetterheadSettings {
   const tableHeaderBgColor = normalizeTableHeaderBgColor(
     documentHeaderBgColor ?? company?.tableHeaderBgColor ?? DEFAULT_TABLE_HEADER_BG_COLOR,
@@ -70,10 +86,12 @@ function settingsForCompany(
     documentHeaderTextColor ?? company?.tableHeaderTextColor,
     tableHeaderBgColor,
   );
+  const resolvedDocumentTextColor = normalizeDocumentTextColor(documentTextColor ?? company?.documentTextColor);
+  const resolvedPartyNameColor = normalizeOptionalDocumentTextColor(partyNameColor ?? company?.partyNameColor);
   if (!company) {
     return customLetterheadActive
-      ? { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor, letterheadImage: activeLetterheadUrl, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
-      : { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor };
+      ? { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor, documentTextColor: resolvedDocumentTextColor, partyNameColor: resolvedPartyNameColor, letterheadImage: activeLetterheadUrl, letterheadTopMarginMm: 38, letterheadBottomMarginMm: 15 }
+      : { ...defaultSettings, tableHeaderBgColor, tableHeaderTextColor, documentTextColor: resolvedDocumentTextColor, partyNameColor: resolvedPartyNameColor };
   }
   const topMarginMm = customLetterheadActive
     ? company.letterheadTopMarginMm ?? 38
@@ -93,6 +111,8 @@ function settingsForCompany(
     contentScalePercent: company.contentScalePercent ?? 100,
     tableHeaderBgColor,
     tableHeaderTextColor,
+    documentTextColor: resolvedDocumentTextColor,
+    partyNameColor: resolvedPartyNameColor,
   };
   return settings;
 }
@@ -117,6 +137,8 @@ export default function LetterheadCalibrationPanel({
   customLetterheadActive,
   documentHeaderBgColor,
   documentHeaderTextColor,
+  documentTextColor,
+  partyNameColor,
 }: {
   company: CompanyProfile | null;
   activeLetterheadUrl: string;
@@ -137,11 +159,17 @@ export default function LetterheadCalibrationPanel({
   customLetterheadActive: boolean;
   documentHeaderBgColor?: string;
   documentHeaderTextColor?: string;
+  documentTextColor?: string;
+  partyNameColor?: string;
 }) {
   const [settings, setSettings] = useState<LetterheadSettings>(() =>
-    settingsForCompany(company, customLetterheadActive, activeLetterheadUrl, documentHeaderBgColor, documentHeaderTextColor)
+    settingsForCompany(company, customLetterheadActive, activeLetterheadUrl, documentHeaderBgColor, documentHeaderTextColor, documentTextColor, partyNameColor)
   );
-  const [headerTextColorMode, setHeaderTextColorMode] = useState<"auto" | "light" | "dark">("auto");
+  const [headerTextColorMode, setHeaderTextColorMode] = useState<"auto" | "light" | "dark">(() => {
+    const textColor = settings.tableHeaderTextColor.toLowerCase();
+    if (textColor === contrastingTableHeaderTextColor(settings.tableHeaderBgColor).toLowerCase()) return "auto";
+    return textColor === "#ffffff" ? "light" : textColor === "#0f172a" ? "dark" : "auto";
+  });
   const [scaleInputDraft, setScaleInputDraft] = useState(String(settings.contentScalePercent));
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -260,6 +288,16 @@ export default function LetterheadCalibrationPanel({
       : mode === "light" ? "#ffffff" : "#0f172a";
     applySettings({ ...settingsRef.current, tableHeaderTextColor: textColor }, true);
     setHeaderTextColorMode(mode);
+    setNotice("");
+  };
+
+  const updateDocumentTextColor = (color: string) => {
+    applySettings({ ...settingsRef.current, documentTextColor: color }, true);
+    setNotice("");
+  };
+
+  const updatePartyNameColor = (color: string | undefined) => {
+    applySettings({ ...settingsRef.current, partyNameColor: color }, true);
     setNotice("");
   };
 
@@ -383,7 +421,11 @@ export default function LetterheadCalibrationPanel({
       const response = await fetch("/api/companies", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...company, ...settingsToSave }),
+        body: JSON.stringify({
+          ...company,
+          ...settingsToSave,
+          partyNameColor: settingsToSave.partyNameColor ?? null,
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Letterhead settings could not be saved.");
@@ -494,6 +536,75 @@ export default function LetterheadCalibrationPanel({
                   {label}
                 </button>
               ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-xs font-semibold text-slate-700">Document Text Color</legend>
+            <p className="text-[10px] text-slate-500">Applies to document body, addresses, descriptions, and table text.</p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {documentTextColorSwatches.map((swatch) => (
+                <button
+                  key={swatch.name}
+                  type="button"
+                  aria-label={swatch.name}
+                  aria-pressed={settings.documentTextColor.toLowerCase() === swatch.color}
+                  onClick={() => updateDocumentTextColor(swatch.color)}
+                  className="rounded border border-slate-300 px-2 py-1 text-[10px] font-semibold"
+                  style={{ color: swatch.color }}
+                >
+                  {swatch.name}
+                </button>
+              ))}
+              <label title="Choose a custom document text color" className="flex h-7 items-center gap-1 rounded border border-slate-300 px-1.5 text-[10px] font-medium text-slate-600">
+                Custom
+                <input
+                  type="color"
+                  aria-label="Custom document text color"
+                  value={settings.documentTextColor}
+                  onChange={(event) => updateDocumentTextColor(event.target.value)}
+                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                />
+              </label>
+              <button type="button" onClick={() => updateDocumentTextColor(DEFAULT_DOCUMENT_TEXT_COLOR)} className="rounded border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Reset</button>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-xs font-semibold text-slate-700">Party Name Color</legend>
+            <p className="text-[10px] text-slate-500">Applies only to party names in Bill To and Ship To.</p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={!settings.partyNameColor}
+                onClick={() => updatePartyNameColor(undefined)}
+                className={`rounded border px-2 py-1 text-[10px] font-semibold ${!settings.partyNameColor ? "border-amber-500 bg-amber-50" : "border-slate-300"}`}
+              >
+                Use document text color
+              </button>
+              {documentTextColorSwatches.map((swatch) => (
+                <button
+                  key={swatch.name}
+                  type="button"
+                  aria-label={`Party name ${swatch.name}`}
+                  aria-pressed={settings.partyNameColor?.toLowerCase() === swatch.color}
+                  onClick={() => updatePartyNameColor(swatch.color)}
+                  className="rounded border border-slate-300 px-2 py-1 text-[10px] font-semibold"
+                  style={{ color: swatch.color }}
+                >
+                  {swatch.name}
+                </button>
+              ))}
+              <label title="Choose a custom party name color" className="flex h-7 items-center gap-1 rounded border border-slate-300 px-1.5 text-[10px] font-medium text-slate-600">
+                Custom
+                <input
+                  type="color"
+                  aria-label="Custom party name color"
+                  value={settings.partyNameColor ?? settings.documentTextColor}
+                  onChange={(event) => updatePartyNameColor(event.target.value)}
+                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                />
+              </label>
             </div>
           </fieldset>
 

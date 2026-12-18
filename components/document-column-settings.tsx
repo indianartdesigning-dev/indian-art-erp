@@ -299,8 +299,11 @@ export function DocumentColumnSettingsButton({
   const [notice, setNotice] = useState("");
 
   if (!companyId) return null;
-  const activeLayout = settings?.companyId === companyId
+  const activeLayoutEntry = settings?.companyId === companyId
     ? settings.layouts.find((entry) => entry.id === layout.id)
+    : undefined;
+  const activeLayout = activeLayoutEntry
+    ? { ...activeLayoutEntry, columns: layout.columns }
     : undefined;
   if (!settings || !activeLayout) {
     return <span className="text-xs text-slate-500">{loading ? "Loading column layouts..." : error || "Column layouts unavailable."}</span>;
@@ -314,7 +317,9 @@ export function DocumentColumnSettingsButton({
   const updateActiveLayout = (updater: (current: DocumentColumnLayout) => DocumentColumnLayout) => {
     updateSettings((current) => ({
       ...current,
-      layouts: current.layouts.map((entry) => entry.id === current.activeLayoutId ? updater(entry) : entry),
+      layouts: current.layouts.map((entry) => entry.id === current.activeLayoutId
+        ? { ...updater({ ...entry, columns: activeLayout.columns }), columnsCustomized: true }
+        : entry),
     }));
   };
 
@@ -367,7 +372,12 @@ export function DocumentColumnSettingsButton({
       setNotice(name ? "A company can have up to 20 named layouts per document type." : "Enter a name for the layout.");
       return;
     }
-    const nextLayout = { id: newId(), name, columns: activeLayout.columns.map((column) => ({ ...column, options: [...column.options] })) };
+    const nextLayout = {
+      id: newId(),
+      name,
+      columns: activeLayout.columns.map((column) => ({ ...column, options: [...column.options] })),
+      columnsCustomized: true,
+    };
     updateSettings((current) => ({
       ...current,
       activeLayoutId: nextLayout.id,
@@ -391,7 +401,7 @@ export function DocumentColumnSettingsButton({
       ...current,
       defaultLayoutId: current.activeLayoutId,
       layouts: current.layouts.map((entry) => entry.id === current.activeLayoutId
-        ? { ...entry, columns: defaultDocumentColumnSettings(companyId, current.documentType).layouts[0].columns }
+        ? { ...entry, columns: defaultDocumentColumnSettings(companyId, current.documentType).layouts[0].columns, columnsCustomized: true }
         : entry),
     }));
     setNotice("Default columns restored in the selected layout. Save to apply them.");
@@ -425,6 +435,10 @@ export function DocumentColumnSettingsButton({
   };
 
   const previewColumns = activeLayout.columns.filter((column) => column.visibleInForm && !isDiscountDocumentColumn(column));
+  const removeAllColumns = () => {
+    if (!window.confirm(`Remove every column from the "${activeLayout.name}" layout? Documents using this layout will show an empty columns state.`)) return;
+    updateActiveLayout((current) => ({ ...current, columns: [] }));
+  };
 
   return (
     <>
@@ -455,7 +469,9 @@ export function DocumentColumnSettingsButton({
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full min-w-[1150px] text-left text-xs">
                 <thead className="bg-slate-50 uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Order</th><th className="px-3 py-3">Column name</th><th className="px-3 py-3">Type</th><th className="px-3 py-3">Form</th><th className="px-3 py-3">PDF</th><th className="px-3 py-3">Print</th><th className="px-3 py-3">Options / Info</th><th className="px-3 py-3">Manage</th></tr></thead>
-                <tbody>{activeLayout.columns.map((column, index) => <tr key={column.id} className="border-t border-slate-100">
+                <tbody>{activeLayout.columns.length === 0
+                  ? <tr><td colSpan={8} className="border-t border-slate-100 px-3 py-5 text-center text-slate-600">No columns in this layout. Add a column below or restore the defaults.</td></tr>
+                  : activeLayout.columns.map((column, index) => <tr key={column.id} className="border-t border-slate-100">
                   <td className="whitespace-nowrap px-3 py-2"><button type="button" aria-label={`Move ${column.label} up`} disabled={index === 0} onClick={() => moveColumn(index, -1)} className="px-1 text-slate-600 disabled:opacity-30">↑</button><button type="button" aria-label={`Move ${column.label} down`} disabled={index === activeLayout.columns.length - 1} onClick={() => moveColumn(index, 1)} className="px-1 text-slate-600 disabled:opacity-30">↓</button></td>
                   <td className="px-3 py-2"><input className={inputClass} maxLength={80} value={column.label} onChange={(event) => {
                     if (event.target.value.trim().toLowerCase().startsWith("discount")) {
@@ -467,9 +483,13 @@ export function DocumentColumnSettingsButton({
                   <td className="px-3 py-2"><select className={inputClass} disabled={!column.custom} value={column.type} onChange={(event) => updateColumn(column.id, (entry) => ({ ...entry, type: event.target.value as DocumentColumnType, options: event.target.value === "Dropdown" ? entry.options : [] }))}>{documentColumnTypes.map((type) => <option key={type}>{type}</option>)}</select></td>
                   {(["visibleInForm", "visibleInPdf", "visibleInPrint"] as const).map((surface) => <td key={surface} className="px-3 py-2 text-center"><input aria-label={`${column.label} ${surface.replace("visibleIn", "")}`} type="checkbox" checked={column[surface]} onChange={(event) => updateColumn(column.id, (entry) => ({ ...entry, [surface]: event.target.checked }))} /></td>)}
                   <td className="max-w-56 px-3 py-2">{column.type === "Dropdown" && column.custom ? <input className={inputClass} placeholder="Option 1, Option 2" value={column.options.join(", ")} onChange={(event) => updateColumn(column.id, (entry) => ({ ...entry, options: event.target.value.split(",").map((option) => option.trim()).filter(Boolean).slice(0, 50) }))} /> : column.affectsTotals ? <span className="text-emerald-700">Calculated item amount feeds subtotal and GST.</span> : column.custom ? <span className="text-slate-500">Informational only; does not change totals.</span> : <span className="text-slate-500">Built-in document field</span>}</td>
-                  <td className="px-3 py-2">{column.custom ? <button type="button" className="font-semibold text-red-700 hover:underline" onClick={() => updateActiveLayout((current) => ({ ...current, columns: current.columns.filter((entry) => entry.id !== column.id) }))}>Remove</button> : <span className="text-slate-400">Required</span>}</td>
+                  <td className="px-3 py-2"><button type="button" className="font-semibold text-red-700 hover:underline" onClick={() => updateActiveLayout((current) => ({ ...current, columns: current.columns.filter((entry) => entry.id !== column.id) }))}>Remove</button></td>
                 </tr>)}</tbody>
               </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-500">{activeLayout.columns.length} column{activeLayout.columns.length === 1 ? "" : "s"} in this layout.</p>
+              <button type="button" className={`${buttonClass} text-red-700`} disabled={activeLayout.columns.length === 0} onClick={removeAllColumns}>Remove All Columns</button>
             </div>
             <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 md:grid-cols-[1fr_1fr_2fr_auto]">
               <label><span className="mb-1 block text-xs font-semibold">New column name</span><input className={inputClass} value={newColumnName} maxLength={80} onChange={(event) => setNewColumnName(event.target.value)} /></label>
@@ -479,7 +499,7 @@ export function DocumentColumnSettingsButton({
             </div>
             <div className="overflow-x-auto rounded-lg border border-amber-200 bg-amber-50 p-3">
               <p className="mb-2 text-xs font-semibold text-amber-900">Live form preview</p>
-              <table className="min-w-full text-left text-xs"><thead><tr>{previewColumns.map((column) => <th key={column.id} className="whitespace-nowrap px-2 py-2">{column.id === "quantity" ? "Total Sq.ft / Qty" : column.label}</th>)}</tr></thead><tbody><tr>{previewColumns.map((column) => <td key={column.id} className="whitespace-nowrap px-2 py-2 text-slate-700">{previewValue(column)}</td>)}</tr></tbody></table>
+              <table className="min-w-full text-left text-xs"><thead><tr>{previewColumns.map((column) => <th key={column.id} className="whitespace-nowrap px-2 py-2">{column.id === "quantity" && column.label === "SQ.FT / QTY" ? "Total Sq.ft / Qty" : column.label}</th>)}</tr></thead><tbody><tr>{previewColumns.map((column) => <td key={column.id} className="whitespace-nowrap px-2 py-2 text-slate-700">{previewValue(column)}</td>)}</tr></tbody></table>
               {previewColumns.length === 0 && <p className="text-xs text-slate-600">No columns are set to appear in the form.</p>}
             </div>
             {(notice || error) && <p role="status" className={`text-sm ${error ? "text-red-700" : "text-slate-600"}`}>{error || notice}</p>}
@@ -611,7 +631,11 @@ export function DocumentItemTable({
     ? `calc(100% - ${fixedFormWidth}px)`
     : formColumnWidths[column.id] ?? (column.custom ? "110px" : undefined);
 
-  return <div className="rounded-lg border border-slate-200 md:overflow-x-auto"><table className="block w-full min-w-0 md:table md:min-w-[980px] md:table-auto"><colgroup className="hidden md:table-column-group">{columns.map((column) => <col key={column.id} style={{ width: formColumnWidth(column) }} />)}<col style={{ width: "24px" }} /></colgroup><thead className="hidden bg-slate-50 md:table-header-group"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className={`${column.id === "quantity" || column.id === "rate" ? "leading-tight text-center" : "whitespace-nowrap"} px-1.5 py-2`}>{column.id === "quantity" ? <span className="block leading-tight text-center">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-tight text-center">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}<th className="w-6 px-1 py-2"><span className="sr-only">Actions</span></th></tr></thead><tbody className="flex flex-col gap-2.5 md:table-row-group md:gap-0">{items.map((item, index) => {
+  if (columns.length === 0) {
+    return <p className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-600">No item columns are configured. Use Customize Columns to add columns before editing item details.</p>;
+  }
+
+  return <div className="rounded-lg border border-slate-200 md:overflow-x-auto"><table className="block w-full min-w-0 md:table md:min-w-[980px] md:table-auto"><colgroup className="hidden md:table-column-group">{columns.map((column) => <col key={column.id} style={{ width: formColumnWidth(column) }} />)}<col style={{ width: "24px" }} /></colgroup><thead className="hidden bg-slate-50 md:table-header-group"><tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{columns.map((column) => <th key={column.id} className={`${column.id === "quantity" || column.id === "rate" ? "leading-tight text-center" : "whitespace-nowrap"} px-1.5 py-2`}>{column.id === "quantity" && column.label === "SQ.FT / QTY" ? <span className="block leading-tight text-center">SQ.FT<br />/ QTY</span> : column.id === "rate" && column.label === "Rate / Sq.ft or Unit" ? <span className="block leading-tight text-center">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}<th className="w-6 px-1 py-2"><span className="sr-only">Actions</span></th></tr></thead><tbody className="flex flex-col gap-2.5 md:table-row-group md:gap-0">{items.map((item, index) => {
     const amounts = calculated(item, index);
     const sizeValues = itemSizeValues(item);
     const showSizeEditor = Boolean(item.width || item.height || item.size || expandedSizeRows[item.id]);
@@ -638,7 +662,7 @@ export function DocumentItemTable({
           );
           const productDescription = renderProductDescriptionHtml(productDescriptionSource);
           return <td key={column.id} className="col-span-2 block min-w-0 px-0 py-0 md:table-cell md:col-span-1 md:px-2 md:py-2">
-            <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">ITEM DESCRIPTION</span>
+            <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, items)}</span>
             <select ref={(element) => { productSelectRefs.current[item.id] = element; }} aria-label={column.label} value={item.productId ?? ""} onChange={(event) => {
               const productId = event.target.value;
               if (productId === "__add_new_product__") {
@@ -677,7 +701,7 @@ export function DocumentItemTable({
           </td>;
         }
         case "size": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:px-1.5 md:py-2">
-          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SIZE</span>
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, items)}</span>
           <div className="flex flex-wrap gap-2">
             {!showSizeEditor && <button
               type="button"
@@ -764,7 +788,7 @@ export function DocumentItemTable({
           </div>}
         </td>;
         case "unit": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[82px] md:min-w-[82px] md:shrink-0 md:px-1 md:py-2">
-          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">UNIT</span>
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, items)}</span>
           <select
             aria-label="Unit"
             className={`${inputClass} w-full min-w-[82px] text-base sm:text-sm md:shrink-0`}
@@ -791,11 +815,11 @@ export function DocumentItemTable({
             />
           )}
         </td>;
-        case "quantity": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[68px] md:min-w-[68px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">SQ.FT / QTY</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="any" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={`${inputClass} min-w-[68px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[68px] md:shrink-0`} /></td>;
-        case "rate": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[92px] md:min-w-[92px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">RATE / UNIT</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="any" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={`${inputClass} min-w-[92px] w-full px-2 text-base text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[92px] md:shrink-0`} /></td>;
-        case "gst": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[64px] md:min-w-[64px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">GST (%)</span><input aria-label="GST rate" type="number" min="0" max="100" step="any" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={`${inputClass} min-w-[64px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[64px] md:shrink-0`} /></td>;
+        case "quantity": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[68px] md:min-w-[68px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, [item])}</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0.01" step="any" required value={item.quantity} onChange={(event) => onFieldChange(item.id, "quantity", event.target.value)} className={`${inputClass} min-w-[68px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[68px] md:shrink-0`} /></td>;
+        case "rate": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[92px] md:min-w-[92px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, [item])}</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" step="any" value={item.rate} onChange={(event) => onFieldChange(item.id, "rate", event.target.value)} className={`${inputClass} min-w-[92px] w-full px-2 text-base text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[92px] md:shrink-0`} /></td>;
+        case "gst": return <td key={column.id} className="block min-w-0 px-0 py-0 md:table-cell md:w-[64px] md:min-w-[64px] md:shrink-0 md:px-1 md:py-2"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, [item])}</span><input aria-label={documentColumnLabel(column, [item])} type="number" min="0" max="100" step="any" value={item.gstRate} onChange={(event) => onFieldChange(item.id, "gstRate", event.target.value)} className={`${inputClass} min-w-[64px] w-full px-2 text-base text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none sm:text-sm md:w-[64px] md:shrink-0`} /></td>;
         case "amount": return <td key={column.id} className="block min-w-0 whitespace-nowrap px-0 py-0 text-left text-base font-semibold tabular-nums md:table-cell md:px-1 md:py-2 md:text-right md:text-sm">
-          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">AMOUNT</span>
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">{documentColumnLabel(column, items)}</span>
           <div className="flex flex-col items-end gap-1">
             <span className="self-start md:self-auto">{currency(amounts.total)}</span>
             <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>
@@ -807,7 +831,7 @@ export function DocumentItemTable({
       <button type="button" aria-label={`Remove ${item.productName || "item"}`} disabled={items.length === 1} onClick={() => onRemove(item.id)} className="w-6 text-lg leading-none text-slate-400 hover:text-red-600 disabled:opacity-30">×</button>
       {!hasAmountColumn && <button type="button" title="Insert new item right below this row" onClick={() => insertItemAfter(item.id)} className="mt-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100">+ Add</button>}
     </td></tr>;
-  })}</tbody></table>{columns.length === 0 && <p className="p-3 text-sm text-slate-600">No columns are shown in this form. Use Customize Columns to select columns.</p>}</div>;
+  })}</tbody></table></div>;
 }
 
 export type DocumentItemPreviewTableProps = {
@@ -890,8 +914,17 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
     );
   }
 
-  const visibleColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface)
-    .filter((column) => column.id !== "unit" && (column.id !== "size" || hasAnySize));
+  const documentColumns = documentColumnsForTemplate(columns, templateId, taxMode, surface);
+  const unitColumn = documentColumns.find((column) => column.id === "unit");
+  const showUnitWithQuantity = unitColumn?.label === "Unit";
+  const visibleColumns = documentColumns
+    .filter((column) => (column.id !== "unit" || (unitColumn !== undefined && !showUnitWithQuantity))
+      && (column.id !== "size" || hasAnySize));
+  if (visibleColumns.length === 0) {
+    return <div className="w-full max-w-full box-border py-1" style={{ paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
+      <p className="py-3 text-sm text-slate-600">No columns are configured for {surface === "pdf" ? "PDF" : "print"} output.</p>
+    </div>;
+  }
   const layout = template.layout;
   const executiveStriped = templateId === "executive-striped";
   const architecturalMinimal = templateId === "architectural-minimal";
@@ -921,7 +954,7 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
     const numericColumn = numericCustomColumn || tallyNumericColumn;
     return `align-top ${numericColumn ? "w-[1%] whitespace-nowrap text-right" : "w-auto text-left"}`;
   };
-  const isNowrapColumn = (column: DocumentColumn) => ["quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
+  const isNowrapColumn = (column: DocumentColumn) => ["unit", "quantity", "rate", "gst", "amount", "tally-quantity", "tally-rate", "taxable-value", "cgst-value", "sgst-value", "igst-value"].includes(column.id)
     || ["Number", "Quantity", "Total Sq.ft", "Rate per Sq.ft", "Rate per Unit", "GST (%)", "Calculated Amount"].includes(column.type);
   const spacingClass = (column: DocumentColumn) => column.id === "description" ? "pl-2 pr-2 py-1.5" : "px-1.5 py-1.5";
   return <div className="w-full max-w-full box-border py-1" style={{ paddingBlock: "calc(4px * var(--doc-density, 1))", marginTop: "0", paddingLeft: leftPaddingMm ? `var(--doc-left-padding-mm, ${leftPaddingMm}mm)` : undefined, paddingRight: rightPaddingMm ? `var(--doc-right-padding-mm, ${rightPaddingMm}mm)` : undefined }}>
@@ -929,7 +962,7 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
       <thead style={tableHeaderStyle}>
         <tr className={`text-[10.5px] font-bold uppercase tracking-wide ${architecturalMinimal ? "text-slate-700" : "text-white"}`}>
           <th className={`w-[1%] whitespace-nowrap px-1.5 py-2 text-center align-top leading-[1.1] font-bold ${architecturalMinimal ? "border-0 border-b-2 border-slate-400" : corporateDoubleFrame ? "border border-slate-500" : "border-r border-b border-slate-600"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>S.<br />NO.</th>
-          {visibleColumns.map((column) => <th key={column.id} className={`${architecturalMinimal ? "border-0 border-b-2 border-slate-400" : corporateDoubleFrame ? "border border-slate-500" : "border-r border-b border-slate-600"} ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 ${architecturalMinimal || corporateDoubleFrame ? "" : "last:border-r-0"} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{column.id === "quantity" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
+          {visibleColumns.map((column) => <th key={column.id} className={`${architecturalMinimal ? "border-0 border-b-2 border-slate-400" : corporateDoubleFrame ? "border border-slate-500" : "border-r border-b border-slate-600"} ${column.id === "description" ? "w-auto min-w-0 px-2.5 text-center align-middle" : `px-1.5 ${alignmentClass(column)}`} py-2 ${architecturalMinimal || corporateDoubleFrame ? "" : "last:border-r-0"} ${isNowrapColumn(column) ? "whitespace-nowrap" : "whitespace-normal break-words"}`} style={{ ...documentPreviewCellStyle(), ...tableHeaderStyle }}>{column.id === "quantity" && column.label === "SQ.FT / QTY" ? <span className="block leading-[1.1]">SQ.FT<br />/ QTY</span> : column.id === "rate" && column.label === "Rate / Sq.ft or Unit" ? <span className="block leading-[1.1]">RATE<br />/ UNIT</span> : documentColumnLabel(column, items)}</th>)}
         </tr>
       </thead>
       <tbody>{items.map((item, index) => <tr key={index} className={`text-slate-700 ${architecturalMinimal ? "border-0 border-b border-slate-200 bg-white" : corporateDoubleFrame ? "border-b border-slate-500" : executiveStriped ? "border-b border-slate-300 odd:bg-white even:bg-slate-50/90" : modernAccentSidebar ? "border-b border-slate-200 odd:bg-white even:bg-teal-50/40" : "border-b border-slate-300 odd:bg-white even:bg-slate-50/70"}`} style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
@@ -947,12 +980,11 @@ export function DocumentItemPreviewTable({ columns, items, hasAnySize: providedH
               {(itemSize.pieces > 1 || item.piecesExplicit) && <span className="block whitespace-nowrap text-slate-600" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>({itemSize.pieces} Pcs)</span>}
             </> : column.id === "quantity" ? <>
               <span className="block">{documentColumnValue(column, item, currency)}</span>
-              <span className="block font-normal text-slate-500" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>{item.unit || "-"}</span>
+              {showUnitWithQuantity && <span className="block font-normal text-slate-500" style={{ fontSize: "calc(8.5pt * var(--doc-scale, 1))" }}>{item.unit || "-"}</span>}
             </> : documentColumnValue(column, item, currency)}
           </td>;
         })}
       </tr>)}</tbody>
     </table>
-    {visibleColumns.length === 0 && <p className="py-3 text-sm text-slate-600">No columns are configured for {surface === "pdf" ? "PDF" : "print"} output.</p>}
   </div>;
 }

@@ -25,7 +25,10 @@ import {
 } from "@/components/tally-gst-standard-document";
 import {
   calibratedTableScale,
+  DEFAULT_DOCUMENT_TEXT_COLOR,
   DEFAULT_TABLE_HEADER_BG_COLOR,
+  isDocumentColor,
+  normalizeDocumentTextColor,
   normalizeTableHeaderBgColor,
   normalizeTableHeaderTextColor,
   type DocumentLetterheadSettings,
@@ -37,6 +40,18 @@ const annexurePhotosPerPage = 6;
 const executiveDocumentDesignStyles = `
   [data-document-preview] {
     font-family: var(--doc-font-full, Arial, sans-serif);
+  }
+  [data-document-preview] :not(thead):not(thead *) {
+    color: var(--doc-text-color, #000000) !important;
+  }
+  [data-document-preview] thead th {
+    color: var(--doc-table-header-text, #0f172a) !important;
+  }
+  [data-document-preview] [data-document-table-header] {
+    color: var(--doc-table-header-text, #0f172a) !important;
+  }
+  [data-document-preview] [data-document-party-name] {
+    color: var(--doc-party-name-color, var(--doc-text-color, #000000)) !important;
   }
   [data-document-preview] [data-document-font-section="header"],
   [data-document-preview] header {
@@ -57,24 +72,24 @@ const executiveDocumentDesignStyles = `
     font-family: var(--doc-font-totals-notes, Arial, sans-serif);
   }
   [data-document-design="classic"] table { border: 1px solid #64748b !important; border-collapse: collapse !important; }
-  [data-document-design="classic"] th { border: 1px solid #64748b !important; background: #f1f5f9 !important; }
+  [data-document-design="classic"] th { border: 1px solid #64748b !important; background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; }
   [data-document-design="modern"] table { border: 0 !important; border-top: 3px solid #155e75 !important; }
   [data-document-design="modern"] th { border-bottom: 2px solid #155e75 !important; }
   [data-document-design="modern"] tbody tr:nth-child(even) { background: #f0f9ff !important; }
   [data-document-design="premium-dark"] table { border: 1px solid #334155 !important; }
-  [data-document-design="premium-dark"] th { background: #17212b !important; color: #f4d47c !important; }
+  [data-document-design="premium-dark"] th { background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; }
   [data-document-design="premium-dark"] tbody tr:nth-child(even) { background: #f8fafc !important; }
   [data-document-design="minimal"] table { border: 0 !important; }
-  [data-document-design="minimal"] th { border-bottom: 1px solid #94a3b8 !important; background: transparent !important; }
+  [data-document-design="minimal"] th { border-bottom: 1px solid #94a3b8 !important; background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; }
   [data-document-design="minimal"] td { border-bottom: 1px solid #e2e8f0 !important; }
   [data-document-design="corporate"] table { border: 2px solid #984321 !important; }
-  [data-document-design="corporate"] th { background: #fff7ed !important; border: 1px solid #fdba74 !important; }
+  [data-document-design="corporate"] th { background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; border: 1px solid #fdba74 !important; }
   [data-document-design="bold-header"] table { border: 2px solid #263b63 !important; }
-  [data-document-design="bold-header"] th { background: #263b63 !important; color: #fff !important; }
+  [data-document-design="bold-header"] th { background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; }
   [data-document-design="elegant-gold"] table { border: 1px solid #b45309 !important; }
-  [data-document-design="elegant-gold"] th { background: #fffbeb !important; color: #78350f !important; border-bottom: 2px solid #d97706 !important; }
+  [data-document-design="elegant-gold"] th { background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; border-bottom: 2px solid #d97706 !important; }
   [data-document-design="simple-gst"] table { border: 1px solid #17623f !important; border-collapse: separate !important; }
-  [data-document-design="simple-gst"] th { background: #dcfce7 !important; color: #14532d !important; }
+  [data-document-design="simple-gst"] th { background-color: var(--doc-table-header-bg, #1e293b) !important; color: var(--doc-table-header-text, #ffffff) !important; }
   [data-document-design="simple-gst"] tbody tr:nth-child(odd) { background: #f8fafc !important; }
   [data-document-design="royal-bank-ledger"] table {
     border: 1px solid #475569 !important;
@@ -252,6 +267,8 @@ export default function DocumentPreviewPaper({
     "--doc-bottom-margin-mm": string;
     "--doc-table-header-bg": string;
     "--doc-table-header-text": string;
+    "--doc-text-color": string;
+    "--doc-party-name-color": string;
     width: string;
   } = {
     "--doc-density": String(contentDensity),
@@ -268,6 +285,10 @@ export default function DocumentPreviewPaper({
       letterheadSettings.tableHeaderTextColor,
       normalizeTableHeaderBgColor(letterheadSettings.tableHeaderBgColor ?? DEFAULT_TABLE_HEADER_BG_COLOR),
     ),
+    "--doc-text-color": normalizeDocumentTextColor(letterheadSettings.documentTextColor ?? DEFAULT_DOCUMENT_TEXT_COLOR),
+    "--doc-party-name-color": isDocumentColor(letterheadSettings.partyNameColor)
+      ? letterheadSettings.partyNameColor
+      : "var(--doc-text-color, #000000)",
     width: "100%",
     lineHeight: "var(--doc-line-height)",
     fontSize: "calc(8.5pt * var(--doc-scale, 1))",
@@ -421,6 +442,13 @@ export default function DocumentPreviewPaper({
       element.style.setProperty(
         "--doc-table-header-text",
         normalizeTableHeaderTextColor(settings.tableHeaderTextColor, headerBackground),
+      );
+      element.style.setProperty("--doc-text-color", normalizeDocumentTextColor(settings.documentTextColor));
+      element.style.setProperty(
+        "--doc-party-name-color",
+        isDocumentColor(settings.partyNameColor)
+          ? settings.partyNameColor
+          : "var(--doc-text-color, #000000)",
       );
     });
     contentAreaRefs.current.forEach((element, index) => {

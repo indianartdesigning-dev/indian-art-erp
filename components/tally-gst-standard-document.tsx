@@ -346,7 +346,7 @@ export function TallyGSTStandardPartyBlock({
       <div className="grid grid-cols-2 border-t border-slate-800">
         <div className="border-r border-slate-800 px-4 py-2" style={densityPadding(8)}>
           <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>Bill To</h3>
-          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{billTo.name || billTo.companyName || "-"}</p>
+          <p data-document-party-name className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{billTo.name || billTo.companyName || "-"}</p>
           {billTo.companyName && billTo.companyName.trim().toLocaleLowerCase() !== billTo.name.trim().toLocaleLowerCase() && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{billTo.companyName}</p>}
           <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(billTo) || "-"}</p>
           <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {billToGstin || "-"}</p>
@@ -354,7 +354,7 @@ export function TallyGSTStandardPartyBlock({
         </div>
         <div className="px-4 py-2" style={densityPadding(8)}>
           <h3 className="text-[10.5px] font-bold uppercase tracking-wide text-slate-700" style={{ fontSize: "calc(10.5px * var(--doc-scale, 1))" }}>{customShipToHeading}</h3>
-          <p className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || shipTo.companyName || "-"}</p>
+          <p data-document-party-name className="mt-1 text-[12.5px] font-bold leading-snug text-slate-900" style={{ fontSize: "calc(12.5px * var(--doc-scale, 1))" }}>{shipTo.name || shipTo.companyName || "-"}</p>
           {shipTo.companyName && shipTo.companyName.trim().toLocaleLowerCase() !== shipTo.name.trim().toLocaleLowerCase() && <p className="text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{shipTo.companyName}</p>}
           <p className="mt-1 whitespace-pre-line text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}>{partyAddress(shipTo) || "-"}</p>
           {shipToGstin && <p className="mt-1 text-[11px] leading-[1.4] text-slate-800" style={{ fontSize: "calc(11px * var(--doc-scale, 1))" }}><span className="font-bold">GSTIN:</span> {shipToGstin}</p>}
@@ -471,7 +471,7 @@ export function TallyGSTStandardSummary({
           {summaryRows.map(([label, amount, isGrandTotal]) => (
             <tr key={label} className={isGrandTotal ? "font-bold" : "text-[11.5px] font-semibold"}>
               {label === "GRAND TOTAL" ? (
-                <th colSpan={3} className="border border-black px-3 py-2.5 text-right text-[14px] font-extrabold uppercase tracking-wide" style={grandTotalLabelStyle}>{label}</th>
+                <th data-document-table-header colSpan={3} className="border border-black px-3 py-2.5 text-right text-[14px] font-extrabold uppercase tracking-wide" style={grandTotalLabelStyle}>{label}</th>
               ) : (
                 <>
                   <td colSpan={2} className="border-b border-slate-300 p-0" />
@@ -479,7 +479,7 @@ export function TallyGSTStandardSummary({
                   <td className="border-b border-slate-300 px-2 py-0.5 text-right text-[11.5px] font-semibold" style={summaryDetailStyle}>-</td>
                 </>
               )}
-              <td colSpan={label === "GRAND TOTAL" ? 2 : 1} className={`border border-black text-right ${label === "GRAND TOTAL" ? "overflow-visible whitespace-nowrap px-2.5 py-2.5 tabular-nums text-[14.5px] font-extrabold" : "whitespace-nowrap border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
+              <td data-document-table-header={label === "GRAND TOTAL" ? true : undefined} colSpan={label === "GRAND TOTAL" ? 2 : 1} className={`border border-black text-right ${label === "GRAND TOTAL" ? "overflow-visible whitespace-nowrap px-2.5 py-2.5 tabular-nums text-[14.5px] font-extrabold" : "whitespace-nowrap border-slate-300 px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"}`} style={label === "GRAND TOTAL" ? grandTotalAmountStyle : summaryDetailStyle}>
                 {label === "Round Off"
                   ? amount > 0
                     ? `+ ${currency(amount)}`

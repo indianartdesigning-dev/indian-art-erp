@@ -405,6 +405,8 @@ function letterheadSettingsForCompany(company: CompanyProfile | null | undefined
     contentScalePercent: company.contentScalePercent ?? 100,
     tableHeaderBgColor: company.tableHeaderBgColor,
     tableHeaderTextColor: company.tableHeaderTextColor,
+    documentTextColor: company.documentTextColor,
+    partyNameColor: company.partyNameColor,
   } : {};
   return customLetterheadActive
     ? customLetterheadDocumentSettings({
@@ -2001,6 +2003,12 @@ export default function InvoicesPage() {
       : defaultDocumentLetterheadSettings({ ...defaultCompanyDocumentSettings(), letterheadBottomMarginMm: 0 });
   const selectedInvoiceSavedLetterheadSettings = {
     ...selectedInvoiceSavedLetterheadSettingsBase,
+    documentTextColor: selectedInvoiceCompany?.documentTextColor
+      ?? selectedInvoice?.letterheadSettings?.documentTextColor
+      ?? selectedInvoiceSavedLetterheadSettingsBase.documentTextColor,
+    partyNameColor: selectedInvoiceCompany
+      ? selectedInvoiceCompany.partyNameColor
+      : selectedInvoice?.letterheadSettings?.partyNameColor,
     tableHeaderBgColor: selectedInvoice?.tableHeaderBgColor
       ?? selectedInvoice?.letterheadSettings?.tableHeaderBgColor
       ?? selectedInvoiceSavedLetterheadSettingsBase.tableHeaderBgColor,
@@ -3081,7 +3089,7 @@ export default function InvoicesPage() {
                 selectedInvoiceTemplate.layout === "indian-business" ? "rounded-sm border-t-2 bg-orange-50/50" :
                 "rounded-lg bg-slate-50"
               }`} style={{ borderColor: selectedInvoiceTemplate.accent, gap: 6, padding: 8 }}>
-                <div className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #e2e8f0)", color: "var(--doc-table-header-text, #0f172a)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
+                <div data-document-table-header className="-mx-2 -mt-2 mb-1 px-2.5 py-2 text-[10.5px] font-bold uppercase tracking-wide" style={{ backgroundColor: "var(--doc-table-header-bg, #e2e8f0)", color: "var(--doc-table-header-text, #0f172a)", fontSize: "calc(8.5pt * var(--doc-scale, 1))", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>Totals</div>
                 {renderSummary("Subtotal", selectedInvoice.subtotal, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.discountAmount > 0 && renderSummary("Discount", -selectedInvoice.discountAmount, false, selectedInvoiceTemplate.layout, true)}
                 {selectedInvoice.taxMode !== "without-gst" && (selectedInvoice.taxMode === "local" ? <>{renderSummary("CGST", selectedInvoice.cgst, false, selectedInvoiceTemplate.layout, true)}{renderSummary("SGST", selectedInvoice.sgst, false, selectedInvoiceTemplate.layout, true)}</> : renderSummary("IGST", selectedInvoice.igst, false, selectedInvoiceTemplate.layout, true))}
@@ -3119,6 +3127,8 @@ export default function InvoicesPage() {
               company={selectedInvoiceCompany}
               documentHeaderBgColor={selectedInvoiceLetterheadSettings.tableHeaderBgColor}
               documentHeaderTextColor={selectedInvoiceLetterheadSettings.tableHeaderTextColor}
+              documentTextColor={selectedInvoiceLetterheadSettings.documentTextColor}
+              partyNameColor={selectedInvoiceLetterheadSettings.partyNameColor}
               activeLetterheadUrl={selectedInvoiceLetterheadSettings.letterheadImage}
               showSealOnLetterhead={selectedInvoiceLetterheadSettings.showSealOnLetterhead === true}
               letterheadSealPosition={selectedInvoiceLetterheadSettings.letterheadSealPosition ?? "bottom-right"}
@@ -3217,5 +3227,5 @@ function PartyPreview({
   const partyName = party.name?.trim();
   const showCompanyName = Boolean(companyName
     && companyName.toLocaleLowerCase() !== partyName.toLocaleLowerCase());
-  return <div style={{ fontFamily }}><p className={`text-xs font-semibold text-slate-400 ${title === "Bill To" ? "uppercase" : ""}`}>{title}</p><p className="mt-1 font-semibold">{partyName || companyName || "-"}</p>{showCompanyName && <p className="text-sm text-slate-600">{companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
+  return <div style={{ fontFamily }}><p className={`text-xs font-semibold text-slate-400 ${title === "Bill To" ? "uppercase" : ""}`}>{title}</p><p data-document-party-name className="mt-1 font-semibold">{partyName || companyName || "-"}</p>{showCompanyName && <p className="text-sm text-slate-600">{companyName}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{[party.contactPerson, party.mobile, "email" in party ? party.email : "", party.address, party.city, party.state, party.pincode].filter(Boolean).join(" · ")}</p>{gstin && <p className="mt-1 text-xs text-slate-500">GSTIN {gstin}</p>}</div>;
 }
